@@ -88,6 +88,10 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   /// this collection's own sub-collections.
   List<MediaItem> _relatedSubCollections = const [];
 
+  /// Title of this collection's library ("Filme", "Serien", …) when the
+  /// collection row did not carry it.
+  String? _resolvedLibraryTitle;
+
   @override
   MediaItem get mediaItem => widget.collection;
 
@@ -196,7 +200,14 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       // Rows from some lists (e.g. the library grid) omit the library id;
       // the collection's own details always carry it.
       var libraryId = widget.collection.libraryId;
-      libraryId ??= (await mediaClient.fetchItem(widget.collection.id))?.libraryId;
+      if (libraryId == null || widget.collection.libraryTitle == null) {
+        final details = await mediaClient.fetchItem(widget.collection.id);
+        libraryId ??= details?.libraryId;
+        final title = details?.libraryTitle;
+        if (title != null && widget.collection.libraryTitle == null && mounted) {
+          setState(() => _resolvedLibraryTitle = title);
+        }
+      }
       if (libraryId == null) {
         appLogger.w('Sub-collections: no library id for ${widget.collection.title}');
         return _SubCollectionInfo.empty;
@@ -290,21 +301,8 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     final titleInset = isTv ? inset : 16.0;
     final slivers = <Widget>[];
     var offset = totalSize;
-    if (subs.isNotEmpty) {
-      slivers.add(_buildSectionTitle(context, t.collections.title, inset: titleInset, isTv: isTv));
-      slivers.add(
-        SliverPadding(
-          padding: gridPadding,
-          sliver: buildFocusableGrid(
-            items: subs,
-            onRefresh: (_) {},
-            onListRefresh: loadItems,
-            indexOffset: offset,
-          ),
-        ),
-      );
-      offset += subs.length;
-    }
+    // Same-named collections of other libraries first ("Serien" below
+    // "Filme"), sub-collections always last.
     for (final section in _relatedSections) {
       slivers.add(_buildSectionTitle(context, section.title, inset: titleInset, isTv: isTv));
       slivers.add(
@@ -319,6 +317,21 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         ),
       );
       offset += section.items.length;
+    }
+    if (subs.isNotEmpty) {
+      slivers.add(_buildSectionTitle(context, t.collections.title, inset: titleInset, isTv: isTv));
+      slivers.add(
+        SliverPadding(
+          padding: gridPadding,
+          sliver: buildFocusableGrid(
+            items: subs,
+            onRefresh: (_) {},
+            onListRefresh: loadItems,
+            indexOffset: offset,
+          ),
+        ),
+      );
+      offset += subs.length;
     }
     return slivers;
   }
@@ -733,7 +746,12 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         ...buildStateSlivers(),
         // "Alle" heading only when further sections follow below the items.
         if (totalSize > 0 && (subs.isNotEmpty || _relatedSections.isNotEmpty))
-          _buildSectionTitle(context, t.libraries.groupings.all, inset: isTv ? inset : 16, isTv: isTv),
+          _buildSectionTitle(
+            context,
+            widget.collection.libraryTitle ?? _resolvedLibraryTitle ?? t.libraries.groupings.all,
+            inset: isTv ? inset : 16,
+            isTv: isTv,
+          ),
         if (totalSize > 0)
           SliverPadding(
             padding: gridPadding,

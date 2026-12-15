@@ -10,8 +10,10 @@ Eine Sammlung mit dem Label `parent:<Titel>` wird als Untersammlung der
 Sammlung `<Titel>` (gleiche Bibliothek, Groß-/Kleinschreibung egal) behandelt:
 
 - In der Sammlungsübersicht der Bibliothek wird sie **ausgeblendet**.
-- In der übergeordneten Sammlung erscheint **unten** ein Abschnitt
-  **„Sammlungen“** mit allen Untersammlungen, darüber wie gewohnt alle Titel.
+- In der übergeordneten Sammlung erscheint **ganz unten** ein Abschnitt
+  **„Sammlungen“** mit allen Untersammlungen. Reihenfolge: eigene Titel
+  (Überschrift = Name der Bibliothek, z. B. „Filme“) → gleichnamige Sammlung
+  der anderen Bibliothek (z. B. „Serien“) → „Sammlungen“.
 
 ## Gleichnamige Sammlungen anderer Bibliotheken
 
