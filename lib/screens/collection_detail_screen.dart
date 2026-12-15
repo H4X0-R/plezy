@@ -150,41 +150,17 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   }
 
   /// Every item of this collection except those that sit in one of its
-  /// sub-collections. Members missing from this collection on the server are
-  /// added to it, so the library grid hides them behind this collection.
+  /// sub-collections; those are reached through the sub-collection instead.
   Future<List<MediaItem>> _loadItemsWithoutSubMembers(_SubCollectionInfo info) async {
     final page = await mediaClient.fetchCollectionPage(
       widget.collection.id,
       libraryId: widget.collection.libraryId,
       libraryTitle: widget.collection.libraryTitle,
     );
-    final ownIds = {for (final item in page.items) item.id};
-    final missing = [
-      for (final entry in info.members.entries)
-        if (!ownIds.contains(entry.key)) entry.value,
-    ];
-    if (missing.isNotEmpty) _addMissingMembers(missing);
     return [
       for (final item in page.items)
         if (!info.members.containsKey(item.id)) item,
     ];
-  }
-
-  Future<void> _addMissingMembers(List<MediaItem> missing) async {
-    try {
-      final ok = await mediaClient.addToCollection(collectionId: widget.collection.id, items: missing);
-      appLogger.i('Sub-collections: added ${missing.length} member(s) to ${widget.collection.title}: $ok');
-      if (ok && mounted) {
-        showSuccessSnackBar(
-          context,
-          missing.length == 1
-              ? '1 Titel aus Untersammlungen zu „${widget.collection.displayTitle}“ hinzugefügt'
-              : '${missing.length} Titel aus Untersammlungen zu „${widget.collection.displayTitle}“ hinzugefügt',
-        );
-      }
-    } catch (e) {
-      appLogger.w('Sub-collections: could not add members to ${widget.collection.title}', error: e);
-    }
   }
 
   @override

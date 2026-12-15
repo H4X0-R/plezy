@@ -28,19 +28,19 @@ Beispiel in Plex:
 | Iron Man – Filmreihe     | `parent:Marvel`  |
 | Avengers – Filmreihe     | `parent:Marvel`  |
 
-Damit die Untersammlungen auch in der normalen Filmliste nicht auftauchen, in
-Plex bei jeder Untersammlung unter *Bearbeiten → Erweitert → Sammlungsmodus*
-**„Sammlung ausblenden“** wählen.
+In der normalen Filmliste blendet die App Untersammlungen ebenfalls aus: Sie
+bittet Plex, Einträge mit einer `parent:`-Beschriftung gar nicht erst zu
+liefern, damit Scrollen und Buchstaben-Sprung stimmen. Dafür die Untersammlung
+in Plex auf **„Objekte ausblenden, Sammlung anzeigen“** stellen – ihre Filme
+verschwinden dann hinter der (ausgeblendeten) Untersammlung.
 
-Beim Öffnen der übergeordneten Sammlung ergänzt die App fehlende Titel der
-Untersammlungen automatisch in Plex (so versteckt die übergeordnete Sammlung sie
-in der Filmliste) und blendet sie unter „Alle“ aus, damit nichts doppelt
-erscheint. Wird ein Titel später aus einer Untersammlung entfernt, bleibt er in
-der übergeordneten Sammlung, bis er dort ebenfalls entfernt wird.
+Unter „Alle“ der übergeordneten Sammlung werden Titel, die in einer
+Untersammlung stecken, ausgeblendet, damit nichts doppelt erscheint.
 
 Code: `lib/services/sub_collections.dart`, Anpassungen in
 `lib/screens/collection_detail_screen.dart` und
-`lib/screens/libraries/tabs/library_collections_tab.dart`.
+`lib/screens/libraries/tabs/library_collections_tab.dart`,
+`lib/services/plex_client.dart` (Filter in `fetchLibraryPagedContent`).
 
 ## Build
 

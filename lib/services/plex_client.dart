@@ -4482,6 +4482,14 @@ class PlexClient
     // Browse tab always asked for collections; preserve as Plex's default
     // server behaviour can vary across versions.
     filters['includeCollections'] = '1';
+    // Custom fork: sub-collections (label "parent:…") are listed inside their
+    // parent collection only. Plex leaves them out server-side, so paging and
+    // the alphabet jump keep matching positions.
+    final hiddenLabels = await _subCollectionLabelKeys(libraryId);
+    if (hiddenLabels.isNotEmpty) {
+      final existing = filters['label!']?.toString() ?? '';
+      filters['label!'] = [if (existing.isNotEmpty) existing, ...hiddenLabels].join(',');
+    }
     final result = await fetchLibraryPage(
       libraryId,
       start: query.offset,
@@ -4490,6 +4498,39 @@ class PlexClient
       abort: abort,
     );
     return LibraryPage<MediaItem>(items: result.items, totalCount: result.totalSize, offset: query.offset);
+  }
+
+  // Custom fork: label keys of "parent:…" labels per library section.
+  final Map<String, ({DateTime fetchedAt, List<String> keys})> _subCollectionLabelCache = {};
+
+  /// Keys of the section's labels that start with "parent:" (sub-collection
+  /// markers), cached briefly. Reads collection labels (type 18) and the
+  /// section's default labels. Never throws: on failure nothing is hidden.
+  Future<List<String>> _subCollectionLabelKeys(String libraryId) async {
+    final cached = _subCollectionLabelCache[libraryId];
+    if (cached != null && DateTime.now().difference(cached.fetchedAt) < const Duration(minutes: 2)) {
+      return cached.keys;
+    }
+    final keys = <String>{};
+    for (final params in <Map<String, dynamic>?>[
+      {'type': 18},
+      null,
+    ]) {
+      try {
+        final response = await _getWithFailover('/library/sections/$libraryId/label', queryParameters: params);
+        final entries = _extractDirectoryList(response, (json) => json);
+        for (final entry in entries) {
+          final title = entry['title']?.toString().trim().toLowerCase() ?? '';
+          final key = entry['key']?.toString() ?? '';
+          if (title.startsWith('parent:') && key.isNotEmpty) keys.add(key.split('/').last);
+        }
+      } catch (e) {
+        appLogger.w('Sub-collection labels unavailable for section $libraryId', error: e);
+      }
+    }
+    final list = keys.toList();
+    _subCollectionLabelCache[libraryId] = (fetchedAt: DateTime.now(), keys: list);
+    return list;
   }
 
   /// [excludedLibraryIds] is unused: `/library/search` has no section-scoping
