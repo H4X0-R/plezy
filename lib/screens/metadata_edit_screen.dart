@@ -91,6 +91,28 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
     }
   }
 
+  /// Custom fork: unsaved edits on back → save (and leave) or discard.
+  Future<void> _confirmLeave() async {
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Änderungen speichern?'),
+        content: const Text('Du hast Änderungen, die noch nicht gespeichert sind.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Verwerfen')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: Text(t.common.save)),
+        ],
+      ),
+    );
+    if (!mounted || save == null) return;
+    if (save) {
+      await _save(); // pops the screen on success
+    } else {
+      setState(() => _draft = null);
+      Navigator.pop(context);
+    }
+  }
+
   bool get _hasChanges {
     final adapter = _adapter;
     final draft = _draft;
@@ -311,7 +333,11 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
 
     final sections = adapter.schemaFor(draft).where((section) => section.fields.isNotEmpty).toList();
     return PopScope(
-      canPop: !_isCommitting,
+      // Custom fork: leaving with unsaved edits asks whether to save them.
+      canPop: !_isCommitting && !_hasChanges,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_isCommitting && _hasChanges) unawaited(_confirmLeave());
+      },
       child: FocusedScrollScaffold(
         title: Text(t.metadataEdit.screenTitle),
         focusableAppBarActions: true,
