@@ -157,6 +157,13 @@ class SubCollectionIndex {
           if (page.items.isEmpty || start >= page.totalCount) break;
         }
       }
+      // Sub-collection indexes of all these libraries, so captions can count
+      // the sub-collections of same-named collections too.
+      final libraryIds = {for (final list in counts.values) for (final e in list) e.libraryId};
+      await Future.wait([
+        for (final id in libraryIds)
+          forLibrary(client, id).then<void>((_) {}, onError: (Object _) {}),
+      ]);
       _titleCounts = counts;
       _titleCountsAt = DateTime.now();
     } catch (e) {
@@ -178,7 +185,11 @@ class SubCollectionIndex {
     final count = collection.childCount ?? collection.leafCount ?? own.count;
     if (count > 0) parts.add('$count${letter(own.kind)}');
 
-    final subs = libraryId == null ? 0 : (_latestByLibrary[libraryId]?.childrenOf(collection).length ?? 0);
+    var subs = libraryId == null ? 0 : (_latestByLibrary[libraryId]?.childrenOf(collection).length ?? 0);
+    for (final entry in entries) {
+      if (entry.id == collection.id || entry.libraryId == own.libraryId) continue;
+      subs += _latestByLibrary[entry.libraryId]?.childrenOf(collection).length ?? 0;
+    }
     if (subs > 0) parts.add('${subs}US');
 
     for (final entry in entries) {

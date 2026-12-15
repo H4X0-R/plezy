@@ -84,6 +84,10 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   /// a "Marvel" collection in TV Shows), one section per library.
   List<({String title, String collectionId, List<MediaItem> items})> _relatedSections = const [];
 
+  /// Sub-collections of those same-named collections; listed together with
+  /// this collection's own sub-collections.
+  List<MediaItem> _relatedSubCollections = const [];
+
   @override
   MediaItem get mediaItem => widget.collection;
 
@@ -94,7 +98,8 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   String get emptyMessage => t.collections.empty;
 
   @override
-  bool get hasItems => totalSize > 0 || _subCollections.isNotEmpty || _relatedSections.isNotEmpty;
+  bool get hasItems =>
+      totalSize > 0 || _subCollections.isNotEmpty || _relatedSubCollections.isNotEmpty || _relatedSections.isNotEmpty;
 
   /// Sub-collection info for the current load; [fetchPage] waits for it so
   /// sub-collection members can be left out of "Alle".
@@ -228,19 +233,47 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       final client = mediaClient;
       final matches = await SubCollectionIndex.sameNamedInOtherLibraries(client, widget.collection, libraryId);
       final sections = <({String title, String collectionId, List<MediaItem> items})>[];
+      final relatedSubs = <MediaItem>[];
       for (final match in matches) {
+        // Sub-collections of the same-named collection, and their members,
+        // which are then left out of that library's section.
+        final members = <String>{};
+        try {
+          final index = await SubCollectionIndex.forLibrary(
+            client,
+            match.library.id,
+            maxAge: const Duration(seconds: 30),
+          );
+          for (final sub in index.childrenOf(match.collection)) {
+            relatedSubs.add(sub);
+            final subPage = await client.fetchCollectionPage(
+              sub.id,
+              libraryId: match.library.id,
+              libraryTitle: match.library.title,
+            );
+            members.addAll(subPage.items.map((item) => item.id));
+          }
+        } catch (e) {
+          appLogger.w('Could not load sub-collections of ${match.library.title}', error: e);
+        }
+
         final page = await client.fetchCollectionPage(
           match.collection.id,
-          start: 0,
-          size: 500,
           libraryId: match.library.id,
           libraryTitle: match.library.title,
         );
-        if (page.items.isEmpty) continue;
-        sections.add((title: match.library.title, collectionId: match.collection.id, items: page.items));
+        final items = [
+          for (final item in page.items)
+            if (!members.contains(item.id)) item,
+        ];
+        if (items.isEmpty) continue;
+        sections.add((title: match.library.title, collectionId: match.collection.id, items: items));
       }
       if (!mounted) return;
-      setState(() => _relatedSections = sections);
+      setState(() {
+        _relatedSections = sections;
+        _relatedSubCollections = relatedSubs;
+      });
     } catch (e) {
       appLogger.w('Could not load same-named collections for ${widget.collection.title}', error: e);
     }
@@ -677,7 +710,12 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     final compact = size.width < ScreenBreakpoints.mobile;
     final inset = isTv ? TvLayoutConstants.horizontalInset : 16.0;
     final artHeight = compact ? size.height * 0.62 : (isTv ? size.height * 0.7 : 460.0);
-    final subs = _subCollections;
+    // Own sub-collections first, then those of same-named collections.
+    final subs = [
+      ..._subCollections,
+      for (final sub in _relatedSubCollections)
+        if (!_subCollections.any((own) => own.id == sub.id)) sub,
+    ];
     final gridPadding = EdgeInsets.symmetric(horizontal: isTv ? inset - 8 : 8);
 
     return buildDetailScaffold(
