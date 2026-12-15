@@ -956,7 +956,12 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
     final client = context.getMediaClientForLibrary(widget.library);
     // Custom fork: in the plain mixed view (collections + titles), leave out
     // sub-collections (label "parent:…"); they are listed inside their parent.
-    if (_selectedGrouping == browseGroupingAll && _selectedFilters.isEmpty && _mediaBrowserAlphaPrefix == null) {
+    // Movie and show libraries default to the "movies"/"shows" grouping,
+    // which still mixes in collections.
+    const mixedGroupings = {browseGroupingAll, browseGroupingMovies, browseGroupingShows};
+    if (mixedGroupings.contains(_selectedGrouping) &&
+        _selectedFilters.isEmpty &&
+        _mediaBrowserAlphaPrefix == null) {
       final hidden = await _hiddenSubCollectionIds(client);
       if (hidden.isNotEmpty) {
         final all = await _browseWithoutSubCollections(client, hidden);
