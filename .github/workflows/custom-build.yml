@@ -121,12 +121,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # Die projekteigene Aktion klont Flutter in der exakt gepinnten Version;
+      # subosito/flutter-action schlägt auf Windows ohne Zusatzkonfiguration fehl.
       - name: Setup Flutter
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
-        with:
-          channel: "stable"
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
+        uses: ./.github/actions/setup-flutter-git
 
       - name: Install dependencies
         shell: pwsh
