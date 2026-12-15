@@ -94,7 +94,14 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   String get emptyMessage => t.collections.empty;
 
   @override
-  bool get hasItems => totalSize > 0;
+  bool get hasItems => totalSize > 0 || _subCollections.isNotEmpty || _relatedSections.isNotEmpty;
+
+  /// Sub-collection info for the current load; [fetchPage] waits for it so
+  /// sub-collection members can be left out of "Alle".
+  Future<_SubCollectionInfo>? _subInfoFuture;
+
+  /// "Alle" without sub-collection members, read once per load.
+  List<MediaItem>? _filteredItems;
 
   bool get _isMusic {
     final loaded = loadedItems.values;
@@ -127,19 +134,70 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       final items = context.read<DownloadProvider>().downloadedCollectionItems(widget.collection.globalKey);
       return LibraryPage(items: items.skip(start).take(size).toList(), totalCount: items.length, offset: start);
     }
-    return mediaClient.fetchCollectionPage(
+    final info = await (_subInfoFuture ?? Future.value(_SubCollectionInfo.empty));
+    if (info.members.isEmpty) {
+      return mediaClient.fetchCollectionPage(
+        widget.collection.id,
+        start: start,
+        size: size,
+        abort: abort,
+        libraryId: widget.collection.libraryId,
+        libraryTitle: widget.collection.libraryTitle,
+      );
+    }
+    final all = _filteredItems ??= await _loadItemsWithoutSubMembers(info);
+    return LibraryPage(items: all.skip(start).take(size).toList(), totalCount: all.length, offset: start);
+  }
+
+  /// Every item of this collection except those that sit in one of its
+  /// sub-collections. Members missing from this collection on the server are
+  /// added to it, so the library grid hides them behind this collection.
+  Future<List<MediaItem>> _loadItemsWithoutSubMembers(_SubCollectionInfo info) async {
+    final page = await mediaClient.fetchCollectionPage(
       widget.collection.id,
-      start: start,
-      size: size,
-      abort: abort,
       libraryId: widget.collection.libraryId,
       libraryTitle: widget.collection.libraryTitle,
     );
+    final ownIds = {for (final item in page.items) item.id};
+    final missing = [
+      for (final entry in info.members.entries)
+        if (!ownIds.contains(entry.key)) entry.value,
+    ];
+    if (missing.isNotEmpty) _addMissingMembers(missing);
+    return [
+      for (final item in page.items)
+        if (!info.members.containsKey(item.id)) item,
+    ];
+  }
+
+  Future<void> _addMissingMembers(List<MediaItem> missing) async {
+    try {
+      final ok = await mediaClient.addToCollection(collectionId: widget.collection.id, items: missing);
+      appLogger.i('Sub-collections: added ${missing.length} member(s) to ${widget.collection.title}: $ok');
+      if (ok && mounted) {
+        showSuccessSnackBar(
+          context,
+          missing.length == 1
+              ? '1 Titel aus Untersammlungen zu „${widget.collection.displayTitle}“ hinzugefügt'
+              : '${missing.length} Titel aus Untersammlungen zu „${widget.collection.displayTitle}“ hinzugefügt',
+        );
+      }
+    } catch (e) {
+      appLogger.w('Sub-collections: could not add members to ${widget.collection.title}', error: e);
+    }
+  }
+
+  @override
+  List<Widget> buildStateSlivers() {
+    // A collection whose own items all sit in sub-collections is not empty.
+    if (totalSize == 0 && !isLoading && errorMessage == null && hasItems) return const [];
+    return super.buildStateSlivers();
   }
 
   @override
   Future<void> loadItems() {
-    _loadSubCollections();
+    _filteredItems = null;
+    _subInfoFuture = _loadSubCollections();
     return loadStandardPaginatedItems(
       pageSize: _pageSize,
       errorMessageFor: (error, stackTrace) =>
@@ -151,8 +209,8 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     );
   }
 
-  Future<void> _loadSubCollections() async {
-    if (widget.isOffline) return;
+  Future<_SubCollectionInfo> _loadSubCollections() async {
+    if (widget.isOffline) return _SubCollectionInfo.empty;
     try {
       // Rows from some lists (e.g. the library grid) omit the library id;
       // the collection's own details always carry it.
@@ -160,17 +218,29 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       libraryId ??= (await mediaClient.fetchItem(widget.collection.id))?.libraryId;
       if (libraryId == null) {
         appLogger.w('Sub-collections: no library id for ${widget.collection.title}');
-        return;
+        return _SubCollectionInfo.empty;
       }
       // Short reuse window so freshly edited labels show up when the
       // collection is reopened.
       _loadRelatedSections(libraryId);
       final index = await SubCollectionIndex.forLibrary(mediaClient, libraryId, maxAge: const Duration(seconds: 30));
       final subs = index.childrenOf(widget.collection);
-      if (!mounted) return;
-      setState(() => _subCollections = subs);
+      final members = <String, MediaItem>{};
+      for (final sub in subs) {
+        final page = await mediaClient.fetchCollectionPage(
+          sub.id,
+          libraryId: libraryId,
+          libraryTitle: widget.collection.libraryTitle,
+        );
+        for (final item in page.items) {
+          members[item.id] = item;
+        }
+      }
+      if (mounted) setState(() => _subCollections = subs);
+      return _SubCollectionInfo(members);
     } catch (e) {
       appLogger.w('Could not load sub-collections for ${widget.collection.title}', error: e);
+      return _SubCollectionInfo.empty;
     }
   }
 
@@ -204,7 +274,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     required double inset,
     required bool isTv,
   }) {
-    if (!hasItems) return const [];
+    if (widget.isOffline) return const [];
     final titleInset = isTv ? inset : 16.0;
     final slivers = <Widget>[];
     var offset = totalSize;
@@ -216,7 +286,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
           sliver: buildFocusableGrid(
             items: subs,
             onRefresh: (_) {},
-            onListRefresh: _loadSubCollections,
+            onListRefresh: loadItems,
             indexOffset: offset,
           ),
         ),
@@ -628,7 +698,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     final compact = size.width < ScreenBreakpoints.mobile;
     final inset = isTv ? TvLayoutConstants.horizontalInset : 16.0;
     final artHeight = compact ? size.height * 0.62 : (isTv ? size.height * 0.7 : 460.0);
-    final subs = hasItems ? _subCollections : const <MediaItem>[];
+    final subs = _subCollections;
     final gridPadding = EdgeInsets.symmetric(horizontal: isTv ? inset - 8 : 8);
 
     return buildDetailScaffold(
@@ -639,9 +709,9 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         ),
         ...buildStateSlivers(),
         // "Alle" heading only when further sections follow below the items.
-        if (hasItems && (subs.isNotEmpty || _relatedSections.isNotEmpty))
+        if (totalSize > 0 && (subs.isNotEmpty || _relatedSections.isNotEmpty))
           _buildSectionTitle(context, t.libraries.groupings.all, inset: isTv ? inset : 16, isTv: isTv),
-        if (hasItems)
+        if (totalSize > 0)
           SliverPadding(
             padding: gridPadding,
             sliver: buildSparseFocusableGrid(
@@ -663,4 +733,13 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       above: _buildChrome(context),
     );
   }
+}
+
+/// Members of a collection's sub-collections, keyed by item id.
+class _SubCollectionInfo {
+  const _SubCollectionInfo(this.members);
+
+  static const empty = _SubCollectionInfo({});
+
+  final Map<String, MediaItem> members;
 }

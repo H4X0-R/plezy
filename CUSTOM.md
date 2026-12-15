@@ -30,8 +30,13 @@ Beispiel in Plex:
 
 Damit die Untersammlungen auch in der normalen Filmliste nicht auftauchen, in
 Plex bei jeder Untersammlung unter *Bearbeiten → Erweitert → Sammlungsmodus*
-**„Sammlung ausblenden“** wählen. Die übergeordnete Sammlung sollte alle Filme
-enthalten und auf **„Titel ausblenden“** (bzw. Bibliotheksstandard) stehen.
+**„Sammlung ausblenden“** wählen.
+
+Beim Öffnen der übergeordneten Sammlung ergänzt die App fehlende Titel der
+Untersammlungen automatisch in Plex (so versteckt die übergeordnete Sammlung sie
+in der Filmliste) und blendet sie unter „Alle“ aus, damit nichts doppelt
+erscheint. Wird ein Titel später aus einer Untersammlung entfernt, bleibt er in
+der übergeordneten Sammlung, bis er dort ebenfalls entfernt wird.
 
 Code: `lib/services/sub_collections.dart`, Anpassungen in
 `lib/screens/collection_detail_screen.dart` und
