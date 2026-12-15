@@ -52,7 +52,11 @@ class SubCollectionIndex {
   List<MediaItem> childrenOf(MediaItem collection) =>
       _children[_normalize(collection.title ?? '')] ?? const <MediaItem>[];
 
-  static String _normalize(String value) => value.trim().toLowerCase();
+  /// Type suffixes some server UIs append to a collection's name in dialogs
+  /// (e.g. Plex: "Marvel (Sammlung) bearbeiten"); ignored when matching.
+  static final RegExp _typeSuffix = RegExp(r'\s*\((sammlung|collection)\)\s*$', caseSensitive: false);
+
+  static String _normalize(String value) => value.trim().toLowerCase().replaceFirst(_typeSuffix, '').trim();
 
   /// Parent titles named by [item]'s `parent:` labels.
   static List<String> parentTitlesOf(MediaItem item) {

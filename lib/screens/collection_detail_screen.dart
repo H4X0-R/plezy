@@ -151,7 +151,9 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     final libraryId = widget.collection.libraryId;
     if (widget.isOffline || libraryId == null) return;
     try {
-      final index = await SubCollectionIndex.forLibrary(mediaClient, libraryId);
+      // Short reuse window so freshly edited labels show up when the
+      // collection is reopened.
+      final index = await SubCollectionIndex.forLibrary(mediaClient, libraryId, maxAge: const Duration(seconds: 30));
       final subs = index.childrenOf(widget.collection);
       if (!mounted) return;
       setState(() => _subCollections = subs);
