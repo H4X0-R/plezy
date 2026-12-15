@@ -148,9 +148,16 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   }
 
   Future<void> _loadSubCollections() async {
-    final libraryId = widget.collection.libraryId;
-    if (widget.isOffline || libraryId == null) return;
+    if (widget.isOffline) return;
     try {
+      // Rows from some lists (e.g. the library grid) omit the library id;
+      // the collection's own details always carry it.
+      var libraryId = widget.collection.libraryId;
+      libraryId ??= (await mediaClient.fetchItem(widget.collection.id))?.libraryId;
+      if (libraryId == null) {
+        appLogger.w('Sub-collections: no library id for ${widget.collection.title}');
+        return;
+      }
       // Short reuse window so freshly edited labels show up when the
       // collection is reopened.
       final index = await SubCollectionIndex.forLibrary(mediaClient, libraryId, maxAge: const Duration(seconds: 30));
