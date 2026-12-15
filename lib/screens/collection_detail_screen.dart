@@ -208,6 +208,21 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     final titleInset = isTv ? inset : 16.0;
     final slivers = <Widget>[];
     var offset = totalSize;
+    if (subs.isNotEmpty) {
+      slivers.add(_buildSectionTitle(context, t.collections.title, inset: titleInset, isTv: isTv));
+      slivers.add(
+        SliverPadding(
+          padding: gridPadding,
+          sliver: buildFocusableGrid(
+            items: subs,
+            onRefresh: (_) {},
+            onListRefresh: _loadSubCollections,
+            indexOffset: offset,
+          ),
+        ),
+      );
+      offset += subs.length;
+    }
     for (final section in _relatedSections) {
       slivers.add(_buildSectionTitle(context, section.title, inset: titleInset, isTv: isTv));
       slivers.add(
@@ -222,20 +237,6 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         ),
       );
       offset += section.items.length;
-    }
-    if (subs.isNotEmpty) {
-      slivers.add(_buildSectionTitle(context, t.collections.title, inset: titleInset, isTv: isTv));
-      slivers.add(
-        SliverPadding(
-          padding: gridPadding,
-          sliver: buildFocusableGrid(
-            items: subs,
-            onRefresh: (_) {},
-            onListRefresh: _loadSubCollections,
-            indexOffset: offset,
-          ),
-        ),
-      );
     }
     return slivers;
   }
@@ -637,6 +638,9 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
           child: _buildHeader(context, compact: compact, isTv: isTv, inset: inset),
         ),
         ...buildStateSlivers(),
+        // "Alle" heading only when further sections follow below the items.
+        if (hasItems && (subs.isNotEmpty || _relatedSections.isNotEmpty))
+          _buildSectionTitle(context, t.libraries.groupings.all, inset: isTv ? inset : 16, isTv: isTv),
         if (hasItems)
           SliverPadding(
             padding: gridPadding,
