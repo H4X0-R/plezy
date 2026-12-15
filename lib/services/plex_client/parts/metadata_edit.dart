@@ -88,6 +88,47 @@ mixin _PlexMetadataEditMethods on _PlexClientInternals {
     return true;
   }
 
+  /// Custom fork: edits a collection (Plex type 18). With [sectionId] it uses
+  /// the section endpoint like Plex Web; without, the item's own metadata
+  /// endpoint. Only non-null fields are sent.
+  Future<bool> updateCollectionMetadata({
+    required String ratingKey,
+    int? sectionId,
+    String? title,
+    String? titleSort,
+    String? summary,
+    ({List<String> current, List<String> original})? labels,
+  }) async {
+    final params = <String, dynamic>{};
+    void addField(String name, String? value) {
+      if (value == null) return;
+      params['$name.value'] = value;
+      params['$name.locked'] = '1';
+    }
+
+    addField('title', title);
+    addField('titleSort', titleSort);
+    addField('summary', summary);
+    if (labels != null) {
+      for (var index = 0; index < labels.current.length; index++) {
+        params['label[$index].tag.tag'] = labels.current[index];
+      }
+      final removed = labels.original.where((tag) => !labels.current.contains(tag)).toList();
+      if (removed.isNotEmpty) params['label[].tag.tag-'] = removed.join(',');
+      params['label.locked'] = '1';
+    }
+    if (params.isEmpty) return true;
+
+    final ok = await _wrapBoolApiCall(
+      () => sectionId != null
+          ? _http.put('/library/sections/$sectionId/all', queryParameters: {'type': 18, 'id': ratingKey, ...params})
+          : _http.put('/library/metadata/$ratingKey', queryParameters: params),
+      'Failed to update collection metadata',
+    );
+    if (ok) await _deleteMetadataEditCache(ratingKey);
+    return ok;
+  }
+
   Future<List<PlexMatchResult>> findMatches(
     String ratingKey, {
     String? title,

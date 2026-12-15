@@ -91,6 +91,7 @@ class PlexMetadataEditAdapter extends MetadataEditAdapter {
 
   @override
   Future<bool> save(MetadataEditDraft draft) async {
+    if (draft.sourceItem.kind == MediaKind.collection) return _saveCollection(draft);
     final sectionId = int.tryParse(draft.currentItem.libraryId ?? draft.sourceItem.libraryId ?? '');
     if (sectionId == null) return false;
 
@@ -123,6 +124,57 @@ class PlexMetadataEditAdapter extends MetadataEditAdapter {
     );
     if (success) draft.acceptChanges();
     return success;
+  }
+
+  /// Custom fork: saves a collection and checks that Plex applied the change.
+  /// Tries the section endpoint first and falls back to the item endpoint.
+  Future<bool> _saveCollection(MetadataEditDraft draft) async {
+    final ratingKey = draft.sourceItem.id;
+    final sectionId = int.tryParse(draft.currentItem.libraryId ?? draft.sourceItem.libraryId ?? '');
+    final title = _changedString(draft, 'title');
+    final titleSort = _changedString(draft, 'titleSort');
+    final summary = _changedString(draft, 'summary');
+    final labelField = _tagFields(MediaKind.collection).first;
+    final labels = metadataEditFieldChanged(draft, labelField)
+        ? (
+            current: metadataStringList(draft.values['label']),
+            original: metadataStringList(draft.originalValues['label']),
+          )
+        : null;
+
+    Future<bool> applied() async {
+      final item = await client.fetchEditableItem(ratingKey);
+      if (item == null) return false;
+      if (title != null && (item.title ?? '') != title) return false;
+      if (titleSort != null && titleSort.isNotEmpty && (item.titleSort ?? '') != titleSort) return false;
+      if (summary != null && (item.summary ?? '') != summary) return false;
+      if (labels != null) {
+        final now = {...?item.labels};
+        if (now.length != labels.current.toSet().length || !labels.current.every(now.contains)) return false;
+      }
+      return true;
+    }
+
+    for (final section in [?sectionId, null]) {
+      try {
+        final ok = await client.updateCollectionMetadata(
+          ratingKey: ratingKey,
+          sectionId: section,
+          title: title,
+          titleSort: titleSort,
+          summary: summary,
+          labels: labels,
+        );
+        if (ok && await applied()) {
+          draft.acceptChanges();
+          return true;
+        }
+        appLogger.w('Collection edit via ${section == null ? 'metadata' : 'section'} endpoint not applied');
+      } catch (e, st) {
+        appLogger.w('Collection edit failed', error: e, stackTrace: st);
+      }
+    }
+    return false;
   }
 
   @override
