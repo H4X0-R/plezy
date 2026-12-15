@@ -9,6 +9,7 @@ import '../../../media/library_first_character.dart';
 import '../../../media/library_genre.dart';
 import '../../../media/library_query.dart';
 import '../../../media/media_item.dart';
+import '../../../media/media_server_client.dart';
 import '../../../media/media_kind.dart';
 import '../../../media/media_library.dart';
 import '../../../providers/multi_server_provider.dart';
@@ -20,6 +21,7 @@ import '../../../media/media_sort.dart';
 import '../../../widgets/settings_builder.dart';
 import '../../../services/library_query_translator.dart';
 import '../../../services/plex_constants.dart';
+import '../../../services/sub_collections.dart';
 import '../../../utils/error_message_utils.dart';
 import '../../../utils/app_logger.dart';
 import '../../../utils/grid_size_calculator.dart';
@@ -952,12 +954,75 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
   @override
   Future<LibraryPage<MediaItem>> fetchPage(int start, int size, AbortController? abort) async {
     final client = context.getMediaClientForLibrary(widget.library);
+    // Custom fork: in the plain mixed view (collections + titles), leave out
+    // sub-collections (label "parent:…"); they are listed inside their parent.
+    if (_selectedGrouping == browseGroupingAll && _selectedFilters.isEmpty && _mediaBrowserAlphaPrefix == null) {
+      final hidden = await _hiddenSubCollectionIds(client);
+      if (hidden.isNotEmpty) {
+        final all = await _browseWithoutSubCollections(client, hidden);
+        return LibraryPage<MediaItem>(
+          items: all.skip(start).take(size).toList(),
+          totalCount: all.length,
+          offset: start,
+        );
+      }
+    }
     return client.fetchLibraryPagedContent(
       widget.library.id,
       query: _buildQuery(clauses: _selectedFilters, offset: start, limit: size),
       libraryKind: widget.library.kind,
       abort: abort,
     );
+  }
+
+  // ---- Custom fork: sub-collections hidden from the browse grid ----
+
+  /// The full mixed listing minus sub-collections, for one query (sort etc.).
+  /// Paging slices this list, so scroll positions always match.
+  ({LibraryQuery query, Future<List<MediaItem>> items})? _subCollectionFreeListing;
+
+  Future<Set<String>> _hiddenSubCollectionIds(MediaServerClient client) async {
+    try {
+      final index = await SubCollectionIndex.forLibrary(client, widget.library.id);
+      return index.childIds;
+    } catch (e) {
+      appLogger.w('Sub-collection index unavailable for ${widget.library.title}', error: e);
+      return const {};
+    }
+  }
+
+  Future<List<MediaItem>> _browseWithoutSubCollections(MediaServerClient client, Set<String> hidden) {
+    final key = _buildQuery(clauses: _selectedFilters, offset: 0, limit: 0);
+    final cached = _subCollectionFreeListing;
+    if (cached != null && cached.query == key) return cached.items;
+
+    Future<List<MediaItem>> load() async {
+      const chunk = 500;
+      final result = <MediaItem>[];
+      var offset = 0;
+      while (true) {
+        final page = await client.fetchLibraryPagedContent(
+          widget.library.id,
+          query: _buildQuery(clauses: _selectedFilters, offset: offset, limit: chunk),
+          libraryKind: widget.library.kind,
+        );
+        for (final item in page.items) {
+          if (!hidden.contains(item.id)) result.add(item);
+        }
+        offset += page.items.length;
+        if (page.items.isEmpty || offset >= page.totalCount) break;
+      }
+      return result;
+    }
+
+    final future = load();
+    _subCollectionFreeListing = (query: key, items: future);
+    // Do not keep a failed load around.
+    future.catchError((Object _) {
+      if (identical(_subCollectionFreeListing?.items, future)) _subCollectionFreeListing = null;
+      return const <MediaItem>[];
+    });
+    return future;
   }
 
   @override

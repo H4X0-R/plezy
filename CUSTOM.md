@@ -28,11 +28,11 @@ Beispiel in Plex:
 | Iron Man – Filmreihe     | `parent:Marvel`  |
 | Avengers – Filmreihe     | `parent:Marvel`  |
 
-In der normalen Filmliste blendet die App Untersammlungen ebenfalls aus: Sie
-bittet Plex, Einträge mit einer `parent:`-Beschriftung gar nicht erst zu
-liefern, damit Scrollen und Buchstaben-Sprung stimmen. Dafür die Untersammlung
-in Plex auf **„Objekte ausblenden, Sammlung anzeigen“** stellen – ihre Filme
-verschwinden dann hinter der (ausgeblendeten) Untersammlung.
+In der normalen Filmliste („Durchsuchen“, ohne Filter) blendet die App
+Untersammlungen ebenfalls aus. Dafür lädt sie in Bibliotheken mit
+Untersammlungen die Liste einmal komplett und nimmt die Untersammlungen heraus,
+damit Scrollen stimmt. Die Untersammlung in Plex auf **„Objekte ausblenden,
+Sammlung anzeigen“** stellen – ihre Filme verschwinden dann hinter ihr.
 
 Unter „Alle“ der übergeordneten Sammlung werden Titel, die in einer
 Untersammlung stecken, ausgeblendet, damit nichts doppelt erscheint.
@@ -40,7 +40,7 @@ Untersammlung stecken, ausgeblendet, damit nichts doppelt erscheint.
 Code: `lib/services/sub_collections.dart`, Anpassungen in
 `lib/screens/collection_detail_screen.dart` und
 `lib/screens/libraries/tabs/library_collections_tab.dart`,
-`lib/services/plex_client.dart` (Filter in `fetchLibraryPagedContent`).
+`lib/screens/libraries/tabs/library_browse_tab.dart` (`fetchPage`).
 
 ## Build
 
