@@ -80,6 +80,10 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   /// own section above the items. See [SubCollectionIndex].
   List<MediaItem> _subCollections = const [];
 
+  /// Contents of same-named collections in other libraries (e.g. the shows of
+  /// a "Marvel" collection in TV Shows), one section per library.
+  List<({String title, String collectionId, List<MediaItem> items})> _relatedSections = const [];
+
   @override
   MediaItem get mediaItem => widget.collection;
 
@@ -160,6 +164,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       }
       // Short reuse window so freshly edited labels show up when the
       // collection is reopened.
+      _loadRelatedSections(libraryId);
       final index = await SubCollectionIndex.forLibrary(mediaClient, libraryId, maxAge: const Duration(seconds: 30));
       final subs = index.childrenOf(widget.collection);
       if (!mounted) return;
@@ -169,7 +174,73 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     }
   }
 
-  /// Section heading above the sub-collections and above the items.
+  Future<void> _loadRelatedSections(String libraryId) async {
+    try {
+      final client = mediaClient;
+      final matches = await SubCollectionIndex.sameNamedInOtherLibraries(client, widget.collection, libraryId);
+      final sections = <({String title, String collectionId, List<MediaItem> items})>[];
+      for (final match in matches) {
+        final page = await client.fetchCollectionPage(
+          match.collection.id,
+          start: 0,
+          size: 500,
+          libraryId: match.library.id,
+          libraryTitle: match.library.title,
+        );
+        if (page.items.isEmpty) continue;
+        sections.add((title: match.library.title, collectionId: match.collection.id, items: page.items));
+      }
+      if (!mounted) return;
+      setState(() => _relatedSections = sections);
+    } catch (e) {
+      appLogger.w('Could not load same-named collections for ${widget.collection.title}', error: e);
+    }
+  }
+
+  List<Widget> _buildExtraSections(
+    BuildContext context, {
+    required List<MediaItem> subs,
+    required EdgeInsets gridPadding,
+    required double inset,
+    required bool isTv,
+  }) {
+    if (!hasItems) return const [];
+    final titleInset = isTv ? inset : 16.0;
+    final slivers = <Widget>[];
+    var offset = totalSize;
+    for (final section in _relatedSections) {
+      slivers.add(_buildSectionTitle(context, section.title, inset: titleInset, isTv: isTv));
+      slivers.add(
+        SliverPadding(
+          padding: gridPadding,
+          sliver: buildFocusableGrid(
+            items: section.items,
+            onRefresh: (_) {},
+            collectionId: section.collectionId,
+            indexOffset: offset,
+          ),
+        ),
+      );
+      offset += section.items.length;
+    }
+    if (subs.isNotEmpty) {
+      slivers.add(_buildSectionTitle(context, t.collections.title, inset: titleInset, isTv: isTv));
+      slivers.add(
+        SliverPadding(
+          padding: gridPadding,
+          sliver: buildFocusableGrid(
+            items: subs,
+            onRefresh: (_) {},
+            onListRefresh: _loadSubCollections,
+            indexOffset: offset,
+          ),
+        ),
+      );
+    }
+    return slivers;
+  }
+
+  /// Section heading above the extra sections.
   Widget _buildSectionTitle(BuildContext context, String text, {required double inset, required bool isTv}) {
     final style = Theme.of(
       context,
@@ -566,16 +637,6 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
           child: _buildHeader(context, compact: compact, isTv: isTv, inset: inset),
         ),
         ...buildStateSlivers(),
-        // Sub-collections first; they share the screen-global focus index
-        // space with the item grid (indexOffset), so D-pad moves between them.
-        if (subs.isNotEmpty) ...[
-          _buildSectionTitle(context, t.collections.title, inset: isTv ? inset : 16, isTv: isTv),
-          SliverPadding(
-            padding: gridPadding,
-            sliver: buildFocusableGrid(items: subs, onRefresh: (_) {}, onListRefresh: _loadSubCollections),
-          ),
-          _buildSectionTitle(context, t.libraries.groupings.all, inset: isTv ? inset : 16, isTv: isTv),
-        ],
         if (hasItems)
           SliverPadding(
             padding: gridPadding,
@@ -588,9 +649,12 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
               onListRefresh: loadItems,
               isOffline: widget.isOffline,
               shape: _isMusic ? CardShape.square : null,
-              indexOffset: subs.length,
             ),
           ),
+        // Extra sections below the items: same-named collections of other
+        // libraries, then the sub-collections. They share the screen-global
+        // focus index space (indexOffset), so the D-pad moves between them.
+        ..._buildExtraSections(context, subs: subs, gridPadding: gridPadding, inset: inset, isTv: isTv),
       ],
       above: _buildChrome(context),
     );

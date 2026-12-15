@@ -2,6 +2,8 @@ import 'dart:async';
 
 import '../media/library_query.dart';
 import '../media/media_item.dart';
+import '../media/media_kind.dart';
+import '../media/media_library.dart';
 import '../media/media_server_client.dart';
 import '../utils/app_logger.dart';
 import '../utils/library_refresh_notifier.dart';
@@ -67,6 +69,45 @@ class SubCollectionIndex {
       if (!label.toLowerCase().startsWith(labelPrefix)) continue;
       final title = label.substring(labelPrefix.length).trim();
       if (title.isNotEmpty) result.add(title);
+    }
+    return result;
+  }
+
+  /// Collections titled like [collection] in the server's other movie and
+  /// show libraries (case-insensitive, ignoring a "(Sammlung)" suffix), so a
+  /// "Marvel" collection in Movies can also list the "Marvel" collection of
+  /// TV Shows. At most one match per library.
+  static Future<List<({MediaLibrary library, MediaItem collection})>> sameNamedInOtherLibraries(
+    MediaServerClient client,
+    MediaItem collection,
+    String libraryId,
+  ) async {
+    final key = _normalize(collection.title ?? '');
+    if (key.isEmpty) return const [];
+    final libraries = await client.fetchLibraries();
+    final result = <({MediaLibrary library, MediaItem collection})>[];
+    for (final library in libraries) {
+      if (library.id == libraryId || library.hidden) continue;
+      if (library.kind != MediaKind.movie && library.kind != MediaKind.show) continue;
+      try {
+        var start = 0;
+        MediaItem? match;
+        while (match == null) {
+          final page = await client.fetchCollectionsPage(library.id, start: start, size: _listPageSize);
+          for (final c in page.items) {
+            // Jellyfin lists collections server-wide; skip the one we are in.
+            if (c.id != collection.id && _normalize(c.title ?? '') == key) {
+              match = c;
+              break;
+            }
+          }
+          start += page.items.length;
+          if (page.items.isEmpty || start >= page.totalCount) break;
+        }
+        if (match != null) result.add((library: library, collection: match));
+      } catch (e) {
+        appLogger.w('Same-named collections: could not read library ${library.title}', error: e);
+      }
     }
     return result;
   }

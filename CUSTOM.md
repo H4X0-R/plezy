@@ -10,8 +10,15 @@ Eine Sammlung mit dem Label `parent:<Titel>` wird als Untersammlung der
 Sammlung `<Titel>` (gleiche Bibliothek, Groß-/Kleinschreibung egal) behandelt:
 
 - In der Sammlungsübersicht der Bibliothek wird sie **ausgeblendet**.
-- In der übergeordneten Sammlung erscheint oben ein Abschnitt **„Sammlungen“**
-  mit allen Untersammlungen, darunter wie gewohnt alle Titel.
+- In der übergeordneten Sammlung erscheint **unten** ein Abschnitt
+  **„Sammlungen“** mit allen Untersammlungen, darüber wie gewohnt alle Titel.
+
+## Gleichnamige Sammlungen anderer Bibliotheken
+
+Gibt es in einer anderen Film- oder Serien-Bibliothek eine Sammlung mit genau
+demselben Namen (Groß-/Kleinschreibung egal), wird deren Inhalt in der Sammlung
+als eigener Abschnitt (Titel = Name der Bibliothek, z. B. „Serien“) unter den
+eigenen Titeln angezeigt – in beide Richtungen.
 
 Beispiel in Plex:
 
