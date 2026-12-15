@@ -986,6 +986,15 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
 
   // ---- Custom fork: sub-collections hidden from the browse grid ----
 
+  /// Refresh button (desktop) and other external refreshes: drop the cached
+  /// listing so changes on the server show up.
+  @override
+  void refresh() {
+    SubCollectionIndex.invalidate();
+    _subCollectionFreeListing = null;
+    super.refresh();
+  }
+
   Future<void> _pullToRefresh() async {
     SubCollectionIndex.invalidate();
     _subCollectionFreeListing = null;

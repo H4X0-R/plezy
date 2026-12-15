@@ -17,6 +17,7 @@ import '../../media/media_library.dart';
 import '../../providers/hidden_libraries_provider.dart';
 import '../../providers/libraries_provider.dart';
 import '../../providers/multi_server_provider.dart';
+import '../../services/sub_collections.dart';
 import '../../services/settings_service.dart';
 import '../../widgets/settings_builder.dart';
 import '../../utils/app_logger.dart';
@@ -578,6 +579,8 @@ class _LibrariesScreenState extends State<LibrariesScreen>
   /// was empty at startup) it re-runs initialization instead.
   @override
   void refresh() {
+    // Custom fork: the refresh button also re-reads sub-collections.
+    SubCollectionIndex.invalidate();
     if (_selectedLibraryGlobalKey == null) {
       _initializeWithLibraries();
       return;

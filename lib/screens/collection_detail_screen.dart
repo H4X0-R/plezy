@@ -375,6 +375,15 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         showDownload: true,
         onDownload: _downloadCollection,
       ),
+      // Custom fork: reload button (pull-to-refresh needs touch).
+      FocusableAction(
+        icon: Symbols.refresh_rounded,
+        tooltip: t.common.refresh,
+        onPressed: () {
+          SubCollectionIndex.invalidate();
+          loadItems();
+        },
+      ),
       // Custom fork: edit name, sort title and labels right here.
       if (supportsMetadataEdit(mediaClient, MediaKind.collection))
         FocusableAction(icon: Symbols.edit_rounded, tooltip: t.metadataEdit.editMetadata, onPressed: _editCollection),
