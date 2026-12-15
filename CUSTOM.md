@@ -42,6 +42,17 @@ Code: `lib/services/sub_collections.dart`, Anpassungen in
 `lib/screens/libraries/tabs/library_collections_tab.dart`,
 `lib/screens/libraries/tabs/library_browse_tab.dart` (`fetchPage`).
 
+## Kachel-Untertitel
+
+Unter Sammlungs-Kacheln steht zusätzlich, wie viele Untersammlungen und wie
+viele Titel gleichnamiger Sammlungen anderer Bibliotheken dazugehören, z. B.
+„12 Titel + 2 Untersammlungen + 2 Serien“.
+
+## Runterziehen zum Aktualisieren
+
+In „Durchsuchen“ und auf Sammlungsseiten lädt Runterziehen alles neu
+(inklusive Untersammlungen), ohne die App neu zu starten.
+
 ## Build
 
 `.github/workflows/custom-build.yml` baut bei jedem Push auf `custom`:

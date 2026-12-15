@@ -962,7 +962,11 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
     if (mixedGroupings.contains(_selectedGrouping) &&
         _selectedFilters.isEmpty &&
         _mediaBrowserAlphaPrefix == null) {
-      final hidden = await _hiddenSubCollectionIds(client);
+      final results = await Future.wait([
+        _hiddenSubCollectionIds(client),
+        SubCollectionIndex.preloadTitleCounts(client).then((_) => const <String>{}),
+      ]);
+      final hidden = results.first;
       if (hidden.isNotEmpty) {
         final all = await _browseWithoutSubCollections(client, hidden);
         return LibraryPage<MediaItem>(
@@ -981,6 +985,12 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
   }
 
   // ---- Custom fork: sub-collections hidden from the browse grid ----
+
+  Future<void> _pullToRefresh() async {
+    SubCollectionIndex.invalidate();
+    _subCollectionFreeListing = null;
+    await _loadItems();
+  }
 
   /// The full mixed listing minus sub-collections, for one query (sort etc.).
   /// Paging slices this list, so scroll positions always match.
@@ -1893,6 +1903,9 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
     // it now lives at this level since FolderTreeView is a sliver.
     if (isFolders) {
       scrollView = RefreshIndicator(onRefresh: _refreshFolderTree, child: scrollView);
+    } else {
+      // Custom fork: pull down to re-read the library (and sub-collections).
+      scrollView = RefreshIndicator(onRefresh: _pullToRefresh, child: scrollView);
     }
 
     return scrollView;

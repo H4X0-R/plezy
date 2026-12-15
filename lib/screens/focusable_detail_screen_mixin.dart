@@ -101,12 +101,12 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
     required List<Widget> slivers,
     List<Widget> behind = const [],
     List<Widget> above = const [],
+    Future<void> Function()? onRefresh,
   }) {
-    Widget body = SafeArea(
-      top: false,
-      bottom: false,
-      child: CustomScrollView(primary: true, slivers: [...slivers, const SliverSystemBottomInset()]),
-    );
+    Widget scroll = CustomScrollView(primary: true, slivers: [...slivers, const SliverSystemBottomInset()]);
+    // Custom fork: optional pull-to-refresh.
+    if (onRefresh != null) scroll = RefreshIndicator(onRefresh: onRefresh, child: scroll);
+    Widget body = SafeArea(top: false, bottom: false, child: scroll);
     if (behind.isNotEmpty || above.isNotEmpty) {
       body = Stack(children: [...behind, body, ...above]);
     }

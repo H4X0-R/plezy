@@ -59,11 +59,14 @@ class _LibraryCollectionsTabState extends PaginatedCardGridTabState<MediaItem, L
     try {
       // Opening the tab (first page) re-reads the collections unless the
       // index is very fresh, so new labels show up without an app restart.
-      final index = await SubCollectionIndex.forLibrary(
-        client,
-        widget.library.id,
-        maxAge: start == 0 ? const Duration(seconds: 30) : null,
-      );
+      final (index, _) = await (
+        SubCollectionIndex.forLibrary(
+          client,
+          widget.library.id,
+          maxAge: start == 0 ? const Duration(seconds: 30) : null,
+        ),
+        SubCollectionIndex.preloadTitleCounts(client),
+      ).wait;
       final visible = index.topLevel;
       return LibraryPage<MediaItem>(
         items: visible.skip(start).take(size).toList(),

@@ -22,6 +22,7 @@ import '../models/catalog/catalog_labels.dart';
 import '../models/catalog/catalog_metadata.dart';
 import '../providers/download_provider.dart';
 import '../providers/watch_state_store.dart';
+import '../services/sub_collections.dart';
 import '../services/download_storage_service.dart';
 import '../services/settings_service.dart';
 import 'catalog_context_menu.dart';
@@ -95,7 +96,8 @@ String _buildMediaMetadataLine(MediaItem item, {CatalogItem? catalogItem, bool c
     if (count != null && count > 0) {
       parts.add(t.playlists.itemCount(count: count));
     }
-    return parts.join(' • ');
+    final extra = SubCollectionIndex.cardSuffix(item);
+    return [parts.join(' • '), ?extra].where((p) => p.isNotEmpty).join(' + ');
   }
 
   String? ratingPart() {
@@ -1273,7 +1275,9 @@ class _MediaCardHelpers {
 
     if (mi.kind == MediaKind.collection) {
       final count = mi.childCount ?? mi.leafCount;
-      if (count != null && count > 0) return t.playlists.itemCount(count: count);
+      final extra = SubCollectionIndex.cardSuffix(mi);
+      final base = count != null && count > 0 ? t.playlists.itemCount(count: count) : null;
+      if (base != null || extra != null) return [?base, ?extra].join(' + ');
     }
 
     if (mi.kind == MediaKind.album && mi.albumArtistTitle != null) return mi.albumArtistTitle;

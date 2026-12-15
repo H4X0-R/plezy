@@ -199,7 +199,10 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       // Short reuse window so freshly edited labels show up when the
       // collection is reopened.
       _loadRelatedSections(libraryId);
-      final index = await SubCollectionIndex.forLibrary(mediaClient, libraryId, maxAge: const Duration(seconds: 30));
+      final (index, _) = await (
+        SubCollectionIndex.forLibrary(mediaClient, libraryId, maxAge: const Duration(seconds: 30)),
+        SubCollectionIndex.preloadTitleCounts(mediaClient),
+      ).wait;
       final subs = index.childrenOf(widget.collection);
       final members = <String, MediaItem>{};
       for (final sub in subs) {
@@ -678,6 +681,12 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     final gridPadding = EdgeInsets.symmetric(horizontal: isTv ? inset - 8 : 8);
 
     return buildDetailScaffold(
+      onRefresh: widget.isOffline
+          ? null
+          : () async {
+              SubCollectionIndex.invalidate();
+              await loadItems();
+            },
       behind: [_buildBackdropLayer(context, size: size, height: artHeight)],
       slivers: [
         SliverToBoxAdapter(

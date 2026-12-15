@@ -113,7 +113,75 @@ class SubCollectionIndex {
   }
 
   /// Forget every cached index (e.g. after collections changed).
-  static void invalidate() => _cache.clear();
+  static void invalidate() {
+    _cache.clear();
+    _titleCountsAt = null;
+  }
+
+  // ---- Captions for collection cards ("12 Titel + 2 Untersammlungen + 2 Serien") ----
+
+  /// Most recently built index per library id, read synchronously by cards.
+  static final Map<String, SubCollectionIndex> _latestByLibrary = {};
+
+  /// Normalised collection title → collections of that name in movie/show
+  /// libraries, with their item counts.
+  static Map<String, List<({String id, String libraryId, MediaKind kind, int count})>> _titleCounts = {};
+  static DateTime? _titleCountsAt;
+  static Future<void>? _titleCountsLoad;
+
+  /// Reads the collection lists of all movie and show libraries so cards can
+  /// name the contents of same-named collections. Cached for two minutes.
+  static Future<void> preloadTitleCounts(MediaServerClient client) {
+    final at = _titleCountsAt;
+    if (at != null && DateTime.now().difference(at) < const Duration(minutes: 2)) return Future.value();
+    return _titleCountsLoad ??= _loadTitleCounts(client).whenComplete(() => _titleCountsLoad = null);
+  }
+
+  static Future<void> _loadTitleCounts(MediaServerClient client) async {
+    final counts = <String, List<({String id, String libraryId, MediaKind kind, int count})>>{};
+    try {
+      final libraries = await client.fetchLibraries();
+      for (final library in libraries) {
+        if (library.hidden) continue;
+        if (library.kind != MediaKind.movie && library.kind != MediaKind.show) continue;
+        var start = 0;
+        while (true) {
+          final page = await client.fetchCollectionsPage(library.id, start: start, size: _listPageSize);
+          for (final c in page.items) {
+            final count = c.childCount ?? c.leafCount ?? 0;
+            counts
+                .putIfAbsent(_normalize(c.title ?? ''), () => [])
+                .add((id: c.id, libraryId: library.id, kind: library.kind, count: count));
+          }
+          start += page.items.length;
+          if (page.items.isEmpty || start >= page.totalCount) break;
+        }
+      }
+      _titleCounts = counts;
+      _titleCountsAt = DateTime.now();
+    } catch (e) {
+      appLogger.w('SubCollectionIndex: could not read collection counts', error: e);
+    }
+  }
+
+  /// Extra caption for a collection card, e.g. "2 Untersammlungen + 2 Serien",
+  /// from data already loaded; null when there is nothing to add.
+  static String? cardSuffix(MediaItem collection) {
+    final parts = <String>[];
+    final libraryId = collection.libraryId;
+    final subs = libraryId == null ? 0 : (_latestByLibrary[libraryId]?.childrenOf(collection).length ?? 0);
+    if (subs > 0) parts.add(subs == 1 ? '1 Untersammlung' : '$subs Untersammlungen');
+
+    for (final entry in _titleCounts[_normalize(collection.title ?? '')] ?? const []) {
+      if (entry.id == collection.id || entry.libraryId == libraryId || entry.count <= 0) continue;
+      final n = entry.count;
+      parts.add(switch (entry.kind) {
+        MediaKind.show => n == 1 ? '1 Serie' : '$n Serien',
+        _ => n == 1 ? '1 Film' : '$n Filme',
+      });
+    }
+    return parts.isEmpty ? null : parts.join(' + ');
+  }
 
   /// The index for [libraryId] on [client]. Reuses a cached index younger
   /// than [maxAge] (default ten minutes).
@@ -129,6 +197,9 @@ class SubCollectionIndex {
 
     final future = _build(client, libraryId);
     _cache[key] = _CacheEntry(DateTime.now(), future);
+    future.then<void>((index) {
+      _latestByLibrary[libraryId] = index;
+    }, onError: (Object _) {});
     // A failed build must not stay cached.
     future.catchError((Object _) {
       if (identical(_cache[key]?.future, future)) _cache.remove(key);
