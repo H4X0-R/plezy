@@ -55,9 +55,18 @@ viele Titel gleichnamiger Sammlungen anderer Bibliotheken dazugehören, z. B.
 In „Durchsuchen“ und auf Sammlungsseiten lädt Runterziehen alles neu
 (inklusive Untersammlungen), ohne die App neu zu starten.
 
+## Windows: weißes Fenster mit FancyZones
+
+Workaround im Windows-Runner (`windows/runner/flutter_window.cpp`): Kurz nach
+dem Start und nach jeder Größenänderung in den ersten Sekunden wird die
+Flutter-Ansicht um 1 Pixel verkleinert und wiederhergestellt, damit die Engine
+nach dem Einrasten durch FancyZones ein neues Bild zeichnet
+(edde746/plezy#1224, flutter/flutter#159630).
+
 ## Build
 
-`.github/workflows/custom-build.yml` baut bei jedem Push auf `custom`:
+`.github/workflows/custom-build.yml` baut bei jedem Push auf `custom`
+(`[windows-only]` bzw. `[android-only]` in der Commit-Nachricht baut nur eins):
 
 - **PlezyCustom-Android** – eine APK für Handy und Android TV
 - **PlezyCustom-Windows** – portable Version (Ordner entpacken, `plezy.exe` starten)

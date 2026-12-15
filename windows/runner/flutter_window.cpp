@@ -18,6 +18,62 @@ static bool g_suppressPlacementSave = false;
 
 static void SaveWindowPlacement(HWND hwnd);
 
+// ---------------------------------------------------------------------------
+// Custom fork: white-window workaround for window managers such as PowerToys
+// FancyZones (edde746/plezy#1224, flutter/flutter#159630).
+//
+// FancyZones resizes a new window right around Flutter's first frame. The
+// engine's resize synchronisation can then believe it already rendered the
+// current size and never draws again, leaving the window white. Shortly after
+// the window is shown, and after every size change during the first seconds,
+// the Flutter view is shrunk by one pixel and restored. That second, real
+// resize makes the engine render a fresh frame at the correct size.
+// ---------------------------------------------------------------------------
+static constexpr UINT_PTR kNudgeShrinkTimerId = 0x504C01;
+static constexpr UINT_PTR kNudgeRestoreTimerId = 0x504C02;
+static constexpr ULONGLONG kNudgeWindowMs = 6000;  // after the first show
+static ULONGLONG g_shownAtTick = 0;
+
+static bool GetFlutterViewSize(HWND hwnd, HWND* child, int* width, int* height) {
+  // The Flutter view's window class; fall back to the first child.
+  *child = FindWindowExW(hwnd, nullptr, L"FLUTTERVIEW", nullptr);
+  if (*child == nullptr) *child = GetWindow(hwnd, GW_CHILD);
+  if (*child == nullptr || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return false;
+  RECT rc;
+  if (!GetClientRect(hwnd, &rc)) return false;
+  *width = rc.right - rc.left;
+  *height = rc.bottom - rc.top;
+  return *width > 2 && *height > 2;
+}
+
+static void ScheduleResizeNudge(HWND hwnd, UINT delayMs) {
+  KillTimer(hwnd, kNudgeRestoreTimerId);
+  SetTimer(hwnd, kNudgeShrinkTimerId, delayMs, nullptr);
+}
+
+static bool HandleResizeNudgeTimer(HWND hwnd, WPARAM timerId) {
+  HWND child = nullptr;
+  int width = 0;
+  int height = 0;
+  if (timerId == kNudgeShrinkTimerId) {
+    KillTimer(hwnd, kNudgeShrinkTimerId);
+    if (GetFlutterViewSize(hwnd, &child, &width, &height)) {
+      MoveWindow(child, 0, 0, width, height - 1, TRUE);
+      SetTimer(hwnd, kNudgeRestoreTimerId, 80, nullptr);
+    }
+    return true;
+  }
+  if (timerId == kNudgeRestoreTimerId) {
+    KillTimer(hwnd, kNudgeRestoreTimerId);
+    if (GetFlutterViewSize(hwnd, &child, &width, &height)) {
+      MoveWindow(child, 0, 0, width, height, TRUE);
+      InvalidateRect(child, nullptr, FALSE);
+    }
+    return true;
+  }
+  return false;
+}
+
 static void CALLBACK SaveTimerProc(HWND, UINT, UINT_PTR, DWORD) {
   if (g_mainHwnd) SaveWindowPlacement(g_mainHwnd);
   KillTimer(nullptr, g_saveTimerId);
@@ -171,8 +227,13 @@ bool FlutterWindow::OnCreate() {
   HWND hwnd = GetHandle();
   bool maximized = LoadWindowPlacement(hwnd);
 
-  flutter_controller_->engine()->SetNextFrameCallback(
-      [this, maximized]() { ::ShowWindow(this->GetHandle(), maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL); });
+  flutter_controller_->engine()->SetNextFrameCallback([this, maximized]() {
+    HWND handle = this->GetHandle();
+    ::ShowWindow(handle, maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+    // Custom fork: re-drive one resize after window managers had their go.
+    g_shownAtTick = GetTickCount64();
+    ScheduleResizeNudge(handle, 500);
+  });
 
   // Flutter can complete the first frame before the "show window" callback is
   // registered. The following call ensures a frame is pending to ensure the
@@ -226,12 +287,22 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message, WPARAM const wparam
         flutter_controller_->engine()->ReloadSystemFonts();
       }
       break;
-    case WM_WINDOWPOSCHANGED:
+    case WM_WINDOWPOSCHANGED: {
       // Don't persist placement while fullscreen, mid-toggle, or hidden — the
       // rect would overwrite the user's real window position or show state.
       if (flutter_controller_ && !is_fullscreen_ && !g_suppressPlacementSave && IsWindowVisible(hwnd)) {
         DebounceSaveWindowPlacement(hwnd);
       }
+      // Custom fork: a window manager resized us shortly after start-up.
+      const auto* pos = reinterpret_cast<const WINDOWPOS*>(lparam);
+      if (flutter_controller_ && pos != nullptr && (pos->flags & SWP_NOSIZE) == 0 && g_shownAtTick != 0 &&
+          GetTickCount64() - g_shownAtTick < kNudgeWindowMs) {
+        ScheduleResizeNudge(hwnd, 250);
+      }
+      break;
+    }
+    case WM_TIMER:
+      if (HandleResizeNudgeTimer(hwnd, wparam)) return 0;
       break;
   }
 

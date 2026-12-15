@@ -28,6 +28,8 @@ concurrency:
 jobs:
   android:
     name: Android APK (Handy + TV)
+    # "[windows-only]" in the commit message skips this job.
+    if: ${{ !contains(github.event.head_commit.message, '[windows-only]') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -113,6 +115,8 @@ jobs:
 
   windows:
     name: Windows (portable)
+    # "[android-only]" in the commit message skips this job.
+    if: ${{ !contains(github.event.head_commit.message, '[android-only]') }}
     runs-on: windows-latest
     permissions:
       contents: read
