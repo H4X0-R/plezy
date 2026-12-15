@@ -1,0 +1,49 @@
+# Plezy Custom – persönlicher Fork
+
+Dieser Branch (`custom`) enthält eigene Anpassungen gegenüber dem Original
+[edde746/plezy](https://github.com/edde746/plezy). Der Branch `main` bleibt ein
+unveränderter Spiegel des Originals.
+
+## Untersammlungen (verschachtelte Sammlungen)
+
+Eine Sammlung mit dem Label `parent:<Titel>` wird als Untersammlung der
+Sammlung `<Titel>` (gleiche Bibliothek, Groß-/Kleinschreibung egal) behandelt:
+
+- In der Sammlungsübersicht der Bibliothek wird sie **ausgeblendet**.
+- In der übergeordneten Sammlung erscheint oben ein Abschnitt **„Sammlungen“**
+  mit allen Untersammlungen, darunter wie gewohnt alle Titel.
+
+Beispiel in Plex:
+
+| Sammlung                 | Label            |
+|--------------------------|------------------|
+| Marvel                   | –                |
+| Iron Man – Filmreihe     | `parent:Marvel`  |
+| Avengers – Filmreihe     | `parent:Marvel`  |
+
+Damit die Untersammlungen auch in der normalen Filmliste nicht auftauchen, in
+Plex bei jeder Untersammlung unter *Bearbeiten → Erweitert → Sammlungsmodus*
+**„Sammlung ausblenden“** wählen. Die übergeordnete Sammlung sollte alle Filme
+enthalten und auf **„Titel ausblenden“** (bzw. Bibliotheksstandard) stehen.
+
+Code: `lib/services/sub_collections.dart`, Anpassungen in
+`lib/screens/collection_detail_screen.dart` und
+`lib/screens/libraries/tabs/library_collections_tab.dart`.
+
+## Build
+
+`.github/workflows/custom-build.yml` baut bei jedem Push auf `custom`:
+
+- **PlezyCustom-Android** – eine APK für Handy und Android TV
+- **PlezyCustom-Windows** – portable Version (Ordner entpacken, `plezy.exe` starten)
+
+Die App heißt „Plezy Custom“ und hat eine eigene App-ID, damit sie neben der
+offiziellen Plezy-App installiert werden kann. Signiert wird mit dem Secret
+`CUSTOM_KEYSTORE_BASE64`.
+
+## Auf neuen Plezy-Stand bringen
+
+```bash
+git checkout main && git pull upstream main && git push origin main
+git checkout custom && git rebase main && git push --force-with-lease origin custom
+```

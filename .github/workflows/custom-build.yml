@@ -1,0 +1,150 @@
+name: Custom Build
+run-name: Custom Build ${{ github.sha }}
+
+# Eigener Build für den persönlichen Fork (Android-APK + Windows portable).
+# Läuft automatisch bei jedem Push auf den Branch "custom" und lässt sich
+# unter Actions → Custom Build → "Run workflow" auch manuell starten.
+#
+# Die App wird beim Bauen als "Plezy Custom" mit eigener App-ID gebaut,
+# damit sie neben der offiziellen Plezy-App installiert werden kann.
+# Der Quellcode selbst bleibt dafür unverändert.
+
+on:
+  push:
+    branches:
+      - custom
+  workflow_dispatch:
+
+env:
+  FLUTTER_VERSION: "3.47.1"
+  CUSTOM_APP_ID: com.edde746.plezy.custom
+  CUSTOM_APP_NAME: Plezy Custom
+  DART_DEFINES: --dart-define=GIT_COMMIT=${{ github.sha }} --dart-define=SENTRY_ENVIRONMENT=custom
+
+concurrency:
+  group: custom-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android APK (Handy + TV)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Cache Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: custom-${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+
+      - name: Install dependencies
+        run: flutter pub get --enforce-lockfile --no-example
+
+      - name: Eigene App-ID und App-Name setzen (nur für diesen Build)
+        run: |
+          set -euo pipefail
+          sed -i "s/applicationId = \"com.edde746.plezy\"/applicationId = \"${CUSTOM_APP_ID}\"/" android/app/build.gradle.kts
+          sed -i "s/android:label=\"Plezy\"/android:label=\"${CUSTOM_APP_NAME}\"/" android/app/src/main/AndroidManifest.xml
+          # Content-Provider-Kennungen müssen pro App eindeutig sein,
+          # sonst lässt sich die App nicht neben der offiziellen installieren.
+          for f in android/app/src/main/AndroidManifest.xml \
+                   android/app/src/main/kotlin/com/edde746/plezy/ExternalPlayerChannel.kt \
+                   android/app/src/main/kotlin/com/edde746/plezy/watchnext/SystemShelfArtworkProvider.kt; do
+            sed -i "s/com\.edde746\.plezy\.fileprovider/${CUSTOM_APP_ID}.fileprovider/g; s/com\.edde746\.plezy\.systemshelf\.artwork/${CUSTOM_APP_ID}.systemshelf.artwork/g" "$f"
+          done
+          grep -n "applicationId" android/app/build.gradle.kts
+          grep -n "android:label=\|android:authorities=" android/app/src/main/AndroidManifest.xml
+
+      - name: Signatur einrichten
+        env:
+          KEYSTORE_BASE64: ${{ secrets.CUSTOM_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64}" ]; then
+            echo "::error::Secret CUSTOM_KEYSTORE_BASE64 fehlt (Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+          echo "${KEYSTORE_BASE64}" | base64 --decode > android/app/custom-keystore.jks
+          cat > android/key.properties << EOF
+          storePassword=plezycustom
+          keyPassword=plezycustom
+          keyAlias=plezycustom
+          storeFile=custom-keystore.jks
+          EOF
+
+      - name: Build APK
+        run: flutter build apk --release ${{ env.DART_DEFINES }} --dart-define=SENTRY_DIST=custom-android
+
+      - name: Keystore aufräumen
+        if: always()
+        run: rm -f android/app/custom-keystore.jks android/key.properties
+
+      - name: APK umbenennen
+        run: |
+          mkdir -p out
+          cp build/app/outputs/flutter-apk/app-release.apk "out/PlezyCustom-${GITHUB_SHA::7}.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: PlezyCustom-Android
+          path: out/*.apk
+          retention-days: 30
+
+  windows:
+    name: Windows (portable)
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install dependencies
+        shell: pwsh
+        run: flutter pub get --enforce-lockfile --no-example
+
+      - name: Install patched Flutter engine (DComp)
+        shell: pwsh
+        run: |
+          flutter precache --windows
+          .\windows\tool\install-patched-engine.ps1
+
+      - name: Build Windows
+        shell: pwsh
+        run: flutter build windows --release ${{ env.DART_DEFINES }} --dart-define=SENTRY_DIST=custom-windows
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: PlezyCustom-Windows
+          path: build/windows/x64/runner/Release/
+          retention-days: 30

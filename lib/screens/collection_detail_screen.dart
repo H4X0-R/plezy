@@ -37,6 +37,7 @@ import 'base_media_list_detail_screen.dart';
 import 'focusable_detail_screen_mixin.dart';
 import '../mixins/grid_focus_node_mixin.dart';
 import '../services/playlist_items_loader.dart';
+import '../services/sub_collections.dart';
 
 /// Screen to display the contents of a collection.
 ///
@@ -74,6 +75,10 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   static const double _titleFadeDistance = 80;
 
   final FocusNode _summaryFocusNode = FocusNode(debugLabel: 'collection_summary');
+
+  /// Collections labelled `parent:<this collection's title>`, shown as their
+  /// own section above the items. See [SubCollectionIndex].
+  List<MediaItem> _subCollections = const [];
 
   @override
   MediaItem get mediaItem => widget.collection;
@@ -130,6 +135,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
 
   @override
   Future<void> loadItems() {
+    _loadSubCollections();
     return loadStandardPaginatedItems(
       pageSize: _pageSize,
       errorMessageFor: (error, stackTrace) =>
@@ -138,6 +144,32 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         appLogger.d('Loaded $loadedCount of $totalCount items for collection: ${widget.collection.title}');
         autoFocusFirstItemAfterLoad();
       },
+    );
+  }
+
+  Future<void> _loadSubCollections() async {
+    final libraryId = widget.collection.libraryId;
+    if (widget.isOffline || libraryId == null) return;
+    try {
+      final index = await SubCollectionIndex.forLibrary(mediaClient, libraryId);
+      final subs = index.childrenOf(widget.collection);
+      if (!mounted) return;
+      setState(() => _subCollections = subs);
+    } catch (e) {
+      appLogger.w('Could not load sub-collections for ${widget.collection.title}', error: e);
+    }
+  }
+
+  /// Section heading above the sub-collections and above the items.
+  Widget _buildSectionTitle(BuildContext context, String text, {required double inset, required bool isTv}) {
+    final style = Theme.of(
+      context,
+    ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold, fontSize: isTv ? 28 : null);
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(inset, 8, inset, 0),
+        child: Text(text, style: style),
+      ),
     );
   }
 
@@ -515,6 +547,8 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     final compact = size.width < ScreenBreakpoints.mobile;
     final inset = isTv ? TvLayoutConstants.horizontalInset : 16.0;
     final artHeight = compact ? size.height * 0.62 : (isTv ? size.height * 0.7 : 460.0);
+    final subs = hasItems ? _subCollections : const <MediaItem>[];
+    final gridPadding = EdgeInsets.symmetric(horizontal: isTv ? inset - 8 : 8);
 
     return buildDetailScaffold(
       behind: [_buildBackdropLayer(context, size: size, height: artHeight)],
@@ -523,9 +557,19 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
           child: _buildHeader(context, compact: compact, isTv: isTv, inset: inset),
         ),
         ...buildStateSlivers(),
+        // Sub-collections first; they share the screen-global focus index
+        // space with the item grid (indexOffset), so D-pad moves between them.
+        if (subs.isNotEmpty) ...[
+          _buildSectionTitle(context, t.collections.title, inset: isTv ? inset : 16, isTv: isTv),
+          SliverPadding(
+            padding: gridPadding,
+            sliver: buildFocusableGrid(items: subs, onRefresh: (_) {}, onListRefresh: _loadSubCollections),
+          ),
+          _buildSectionTitle(context, t.libraries.groupings.all, inset: isTv ? inset : 16, isTv: isTv),
+        ],
         if (hasItems)
           SliverPadding(
-            padding: EdgeInsets.symmetric(horizontal: isTv ? inset - 8 : 8),
+            padding: gridPadding,
             sliver: buildSparseFocusableGrid(
               totalItems: totalSize,
               itemAt: (index) => loadedItems[index],
@@ -535,6 +579,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
               onListRefresh: loadItems,
               isOffline: widget.isOffline,
               shape: _isMusic ? CardShape.square : null,
+              indexOffset: subs.length,
             ),
           ),
       ],

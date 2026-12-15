@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import '../../../media/library_query.dart';
 import '../../../media/media_item.dart';
+import '../../../services/sub_collections.dart';
+import '../../../utils/app_logger.dart';
 import '../../../utils/library_refresh_notifier.dart';
 import '../../../utils/media_server_http_client.dart';
 import '../../../i18n/strings.g.dart';
@@ -48,10 +50,30 @@ class _LibraryCollectionsTabState extends PaginatedCardGridTabState<MediaItem, L
   @override
   String idOf(MediaItem item) => item.id;
 
+  /// Lists only top-level collections: those labelled `parent:<Title>` show up
+  /// inside their parent instead (see [SubCollectionIndex]). Falls back to the
+  /// plain server list if the index cannot be built.
   @override
-  Future<LibraryPage<MediaItem>> fetchPage(int start, int size, AbortController? abort) {
+  Future<LibraryPage<MediaItem>> fetchPage(int start, int size, AbortController? abort) async {
     final client = getMediaClientForLibrary();
-    return client.fetchCollectionsPage(widget.library.id, start: start, size: size, abort: abort);
+    try {
+      // Opening the tab (first page) re-reads the collections unless the
+      // index is very fresh, so new labels show up without an app restart.
+      final index = await SubCollectionIndex.forLibrary(
+        client,
+        widget.library.id,
+        maxAge: start == 0 ? const Duration(seconds: 30) : null,
+      );
+      final visible = index.topLevel;
+      return LibraryPage<MediaItem>(
+        items: visible.skip(start).take(size).toList(),
+        totalCount: visible.length,
+        offset: start,
+      );
+    } catch (e) {
+      appLogger.w('Sub-collection index unavailable, showing all collections', error: e);
+      return client.fetchCollectionsPage(widget.library.id, start: start, size: size, abort: abort);
+    }
   }
 
   @override
