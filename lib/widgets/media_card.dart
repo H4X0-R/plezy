@@ -92,12 +92,13 @@ String _buildMediaMetadataLine(MediaItem item, {CatalogItem? catalogItem, bool c
   final parts = <String>[];
 
   if (item.kind == MediaKind.collection) {
+    final caption = SubCollectionIndex.cardCaption(item);
+    if (caption != null) return caption;
     final count = item.childCount ?? item.leafCount;
     if (count != null && count > 0) {
       parts.add(t.playlists.itemCount(count: count));
     }
-    final extra = SubCollectionIndex.cardSuffix(item);
-    return [parts.join(' • '), ?extra].where((p) => p.isNotEmpty).join(' + ');
+    return parts.join(' • ');
   }
 
   String? ratingPart() {
@@ -1274,10 +1275,10 @@ class _MediaCardHelpers {
     if (catalogMetadata.isNotEmpty) return catalogMetadata;
 
     if (mi.kind == MediaKind.collection) {
+      final caption = SubCollectionIndex.cardCaption(mi);
+      if (caption != null) return caption;
       final count = mi.childCount ?? mi.leafCount;
-      final extra = SubCollectionIndex.cardSuffix(mi);
-      final base = count != null && count > 0 ? t.playlists.itemCount(count: count) : null;
-      if (base != null || extra != null) return [?base, ?extra].join(' + ');
+      if (count != null && count > 0) return t.playlists.itemCount(count: count);
     }
 
     if (mi.kind == MediaKind.album && mi.albumArtistTitle != null) return mi.albumArtistTitle;

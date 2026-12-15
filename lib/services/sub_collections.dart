@@ -164,21 +164,26 @@ class SubCollectionIndex {
     }
   }
 
-  /// Extra caption for a collection card, e.g. "2 Untersammlungen + 2 Serien",
-  /// from data already loaded; null when there is nothing to add.
-  static String? cardSuffix(MediaItem collection) {
-    final parts = <String>[];
+  /// Short caption for a collection card, e.g. "22F + 2US + 2S"
+  /// (F = Filme, S = Serien, US = Untersammlungen), from data already loaded.
+  /// Null when the collection's library kind is not known yet.
+  static String? cardCaption(MediaItem collection) {
     final libraryId = collection.libraryId;
-    final subs = libraryId == null ? 0 : (_latestByLibrary[libraryId]?.childrenOf(collection).length ?? 0);
-    if (subs > 0) parts.add(subs == 1 ? '1 Untersammlung' : '$subs Untersammlungen');
+    final entries = _titleCounts[_normalize(collection.title ?? '')] ?? const [];
+    final own = entries.where((e) => e.id == collection.id).firstOrNull;
+    if (own == null) return null;
 
-    for (final entry in _titleCounts[_normalize(collection.title ?? '')] ?? const []) {
-      if (entry.id == collection.id || entry.libraryId == libraryId || entry.count <= 0) continue;
-      final n = entry.count;
-      parts.add(switch (entry.kind) {
-        MediaKind.show => n == 1 ? '1 Serie' : '$n Serien',
-        _ => n == 1 ? '1 Film' : '$n Filme',
-      });
+    String letter(MediaKind kind) => kind == MediaKind.show ? 'S' : 'F';
+    final parts = <String>[];
+    final count = collection.childCount ?? collection.leafCount ?? own.count;
+    if (count > 0) parts.add('$count${letter(own.kind)}');
+
+    final subs = libraryId == null ? 0 : (_latestByLibrary[libraryId]?.childrenOf(collection).length ?? 0);
+    if (subs > 0) parts.add('${subs}US');
+
+    for (final entry in entries) {
+      if (entry.id == collection.id || entry.libraryId == own.libraryId || entry.count <= 0) continue;
+      parts.add('${entry.count}${letter(entry.kind)}');
     }
     return parts.isEmpty ? null : parts.join(' + ');
   }

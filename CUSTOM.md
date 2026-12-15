@@ -46,7 +46,7 @@ Code: `lib/services/sub_collections.dart`, Anpassungen in
 
 Unter Sammlungs-Kacheln steht zusätzlich, wie viele Untersammlungen und wie
 viele Titel gleichnamiger Sammlungen anderer Bibliotheken dazugehören, z. B.
-„12 Titel + 2 Untersammlungen + 2 Serien“.
+„22F + 2US + 2S“ (F = Filme, S = Serien, US = Untersammlungen).
 
 ## Runterziehen zum Aktualisieren
 
