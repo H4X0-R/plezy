@@ -55,6 +55,13 @@ viele Titel gleichnamiger Sammlungen anderer Bibliotheken dazugehören, z. B.
 In „Durchsuchen“ und auf Sammlungsseiten lädt Runterziehen alles neu
 (inklusive Untersammlungen), ohne die App neu zu starten.
 
+## Sammlungen bearbeiten
+
+Auf der Sammlungsseite (Stift-Symbol) und im Kontextmenü einer Sammlung lassen
+sich Name, Sortiertitel, Beschreibung, Beschriftungen (Labels) und Bilder
+direkt in Plezy ändern (Plex, Typ 18). Danach werden Untersammlungen neu
+eingelesen.
+
 ## Windows: weißes Fenster mit FancyZones
 
 Workaround im Windows-Runner (`windows/runner/flutter_window.cpp`): Kurz nach

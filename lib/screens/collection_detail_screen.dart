@@ -37,6 +37,9 @@ import 'base_media_list_detail_screen.dart';
 import 'focusable_detail_screen_mixin.dart';
 import '../mixins/grid_focus_node_mixin.dart';
 import '../services/playlist_items_loader.dart';
+import '../metadata_edit/metadata_edit_adapters.dart';
+import 'metadata_edit_screen.dart';
+import '../media/media_kind.dart';
 import '../services/sub_collections.dart';
 
 /// Screen to display the contents of a collection.
@@ -372,6 +375,9 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         showDownload: true,
         onDownload: _downloadCollection,
       ),
+      // Custom fork: edit name, sort title and labels right here.
+      if (supportsMetadataEdit(mediaClient, MediaKind.collection))
+        FocusableAction(icon: Symbols.edit_rounded, tooltip: t.metadataEdit.editMetadata, onPressed: _editCollection),
       FocusableAction(
         icon: Symbols.delete_rounded,
         tooltip: t.common.delete,
@@ -379,6 +385,14 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         iconColor: Colors.red,
       ),
     ];
+  }
+
+  Future<void> _editCollection() async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => MetadataEditScreen(metadata: widget.collection)));
+    if (!mounted) return;
+    // Labels decide sub-collections; re-read everything after an edit.
+    SubCollectionIndex.invalidate();
+    await loadItems();
   }
 
   /// The offline header actions: mark the downloaded titles watched or
