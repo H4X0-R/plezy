@@ -18,8 +18,8 @@ TransportCommand? classifyTransportKey(LogicalKeyboardKey key) {
   // HDMI-CEC) send only MEDIA_PLAY or MEDIA_PAUSE from their single ▶❚❚
   // button. Treat both as a toggle there so the button can also pause.
   if ((key == LogicalKeyboardKey.mediaPlay || key == LogicalKeyboardKey.mediaPause) &&
-      PlatformDetector.isTVDeviceSync() &&
-      !PlatformDetector.isAppleTVSync()) {
+      PlatformDetector.isTVDevice() &&
+      !PlatformDetector.isAppleTV()) {
     return TransportCommand.toggle;
   }
   if (key == LogicalKeyboardKey.mediaPlay) return TransportCommand.play;
