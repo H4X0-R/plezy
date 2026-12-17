@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 
+import '../utils/platform_detector.dart';
+
 /// A user transport intent. `play`/`pause` are *directed* — a remote with
 /// dedicated buttons must not flip the state it explicitly asked for.
 enum TransportCommand { play, pause, toggle }
@@ -12,6 +14,14 @@ enum TransportCommand { play, pause, toggle }
 /// the music hardware-transport handler (#1948); it deliberately lives outside
 /// `lib/widgets/` so the music service layer does not import widget code.
 TransportCommand? classifyTransportKey(LogicalKeyboardKey key) {
+  // Custom fork: on Android TV / Fire TV many remotes (and TV remotes over
+  // HDMI-CEC) send only MEDIA_PLAY or MEDIA_PAUSE from their single ▶❚❚
+  // button. Treat both as a toggle there so the button can also pause.
+  if ((key == LogicalKeyboardKey.mediaPlay || key == LogicalKeyboardKey.mediaPause) &&
+      PlatformDetector.isTVDeviceSync() &&
+      !PlatformDetector.isAppleTVSync()) {
+    return TransportCommand.toggle;
+  }
   if (key == LogicalKeyboardKey.mediaPlay) return TransportCommand.play;
   if (key == LogicalKeyboardKey.mediaPause) return TransportCommand.pause;
   if (key == LogicalKeyboardKey.mediaPlayPause) return TransportCommand.toggle;
