@@ -4,6 +4,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../i18n/strings.g.dart';
 import '../utils/platform_detector.dart';
+import '../utils/custom_fork.dart';
 
 /// Navigation tab identifiers
 enum NavigationTabId { discover, explore, libraries, liveTv, search, downloads, settings }
@@ -50,7 +51,7 @@ class NavigationTab {
       if (isOffline && tab.onlineOnly) return false;
       if (tab.id == NavigationTabId.liveTv && !hasLiveTv) return false;
       if (tab.id == NavigationTabId.explore && !hasExplore) return false;
-      if (tab.id == NavigationTabId.downloads && PlatformDetector.isAppleTV()) return false;
+      if (tab.id == NavigationTabId.downloads && !downloadsAvailable) return false;
       return true;
     }).toList();
   }

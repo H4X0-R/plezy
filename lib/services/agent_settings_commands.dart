@@ -26,6 +26,7 @@ import 'settings_mutation_service.dart';
 import 'settings_service.dart';
 import 'shortcut_action.dart';
 import 'update_service.dart';
+import '../utils/custom_fork.dart';
 
 /// Typed app configuration over the existing preferences and resource owners.
 /// Discovery never reads user-authored documents, paths or integration endpoints.
@@ -206,6 +207,7 @@ class AgentSettingsCommands {
       case 'show_nav_bar_labels':
         if (PlatformDetector.shouldUseSideNavigation(context)) return 'This setting requires bottom navigation.';
       case 'enable_companion_remote_server':
+        if (!companionRemoteEnabled) return 'The companion remote is not part of this build.';
         if (!PlatformDetector.shouldActAsRemoteHost(context)) {
           return 'This device is a companion controller, not a host.';
         }
@@ -264,7 +266,7 @@ class AgentSettingsCommands {
       case 'download_location':
         if (Platform.isIOS) return 'Apple sandbox download location selection is not supported by the current app.';
       case 'download_on_wifi_only' || 'auto_remove_watched_downloads' || 'download_include_specials':
-        if (PlatformDetector.isAppleTV()) return 'Downloads are unavailable on Apple TV.';
+        if (!downloadsAvailable) return 'Downloads are unavailable on this device.';
     }
     return null;
   }

@@ -63,6 +63,7 @@ import 'watchlist_source_chooser.dart';
 import '../widgets/rating_bottom_sheet.dart';
 import '../i18n/strings.g.dart';
 import '../utils/error_message_utils.dart';
+import '../utils/custom_fork.dart';
 
 class _MenuAction {
   final String value;
@@ -607,7 +608,7 @@ class MediaContextMenuState extends State<MediaContextMenu> {
     return [
       _MenuAction(value: 'play', icon: Symbols.play_arrow_rounded, label: t.common.play),
       _MenuAction(value: 'shuffle', icon: Symbols.shuffle_rounded, label: t.mediaMenu.shufflePlay),
-      if ((isDownloadablePlaylist || menu.isCollection) && !PlatformDetector.isAppleTV())
+      if ((isDownloadablePlaylist || menu.isCollection) && downloadsAvailable)
         ..._syncDownloadMenuActions(
           hasSyncRule: Provider.of<DownloadProvider>(context, listen: false).hasSyncRule(_itemSyncRuleKey(context)),
           hasAnyDownload: false,
@@ -775,7 +776,7 @@ class MediaContextMenuState extends State<MediaContextMenu> {
     // one-tap download). Apple TV has no user-accessible file storage —
     // skip entirely.
     final canDownload =
-        !PlatformDetector.isAppleTV() &&
+        downloadsAvailable &&
         (mediaItem.isVideoContent || mediaKind == MediaKind.album || mediaKind == MediaKind.track);
     final downloadProvider = canDownload ? Provider.of<DownloadProvider>(context, listen: false) : null;
     return [

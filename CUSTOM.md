@@ -84,6 +84,14 @@ Flutter-Ansicht um 1 Pixel verkleinert und wiederhergestellt, damit die Engine
 nach dem Einrasten durch FancyZones ein neues Bild zeichnet
 (edde746/plezy#1224, flutter/flutter#159630).
 
+## Abgeschaltet
+
+`lib/utils/custom_fork.dart`:
+- **Companion-Fernbedienung** in allen Versionen aus (kein Knopf, keine
+  Einstellung, kein Server).
+- **Downloads** nur auf Handy/Tablet; auf Windows, Android TV / Fire TV und
+  Apple TV ausgeblendet (Tab, Knöpfe, Menüs, Einstellungen).
+
 ## Build
 
 `.github/workflows/custom-build.yml` baut bei jedem Push auf `custom`

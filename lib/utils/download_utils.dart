@@ -23,6 +23,7 @@ import 'download_version_utils.dart';
 import 'platform_detector.dart';
 import 'snackbar_helper.dart';
 import '../utils/error_message_utils.dart';
+import 'custom_fork.dart';
 
 @visibleForTesting
 String? validateEpisodeCountInput(String text, {required bool allowZero}) {
@@ -601,7 +602,7 @@ List<FocusableAction> buildSyncRuleActions(
   required bool showDownload,
   required VoidCallback onDownload,
 }) {
-  if (PlatformDetector.isAppleTV()) return const [];
+  if (!downloadsAvailable) return const [];
   return [
     if (showDownload)
       FocusableAction(

@@ -69,6 +69,7 @@ import '../watch_together/watch_together.dart';
 import '../providers/companion_remote_provider.dart';
 import '../widgets/companion_remote/remote_session_dialog.dart';
 import 'companion_remote/mobile_remote_screen.dart';
+import '../utils/custom_fork.dart';
 
 class DiscoverScreen extends StatefulWidget {
   const DiscoverScreen({super.key});
@@ -924,7 +925,8 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                       ],
                     ),
                   ),
-                  // Companion Remote
+                  // Companion Remote (removed in this build, see custom_fork.dart)
+                  if (companionRemoteEnabled)
                   FocusableAction(
                     onPressed: openCompanionRemote,
                     child: Stack(

@@ -37,6 +37,7 @@ import '../../widgets/optimized_media_image.dart';
 import '../base_media_list_detail_screen.dart';
 import '../focusable_detail_screen_mixin.dart';
 import '../../utils/error_message_utils.dart';
+import '../../utils/custom_fork.dart';
 
 /// Detail screen for a music album: square cover header, Play/Shuffle/
 /// Instant Mix action row, and the track list rendered as grouped
@@ -205,7 +206,7 @@ class _AlbumDetailScreenState extends BaseMediaListDetailScreen<AlbumDetailScree
   /// and when no [DownloadProvider] is in scope.
   FocusableAction? _downloadAction() {
     if (PlatformDetector.isAppleTV()) return null;
-    if (widget.album.serverId == null || context.read<DownloadProvider?>() == null) return null;
+    if (!downloadsAvailable || widget.album.serverId == null || context.read<DownloadProvider?>() == null) return null;
 
     return FocusableAction(
       debugLabel: 'album_download',

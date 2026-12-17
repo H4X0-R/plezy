@@ -66,6 +66,7 @@ import 'settings_utils.dart';
 import 'supporter_settings_tile.dart';
 import 'tracker_service_info.dart';
 import '../../widgets/loading_indicator_box.dart';
+import '../../utils/custom_fork.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -244,7 +245,7 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
                       ],
                     ),
 
-                  if (!PlatformDetector.isAppleTV()) _buildDownloadsSection(),
+                  if (downloadsAvailable) _buildDownloadsSection(),
 
                   if (_keyboardShortcutsSupported || PlatformDetector.shouldActAsRemoteHost(sheetContext))
                     _buildControlsSection(sheetContext),
@@ -548,7 +549,7 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           subtitle: t.settings.videoPlayerNavigationDescription,
         ),
       ],
-      if (PlatformDetector.shouldActAsRemoteHost(context))
+      if (companionRemoteEnabled && PlatformDetector.shouldActAsRemoteHost(context))
         SettingSwitchTile(
           focusNode: _focusTracker.get(_kCompanionRemoteServer),
           pref: settings.SettingsService.enableCompanionRemoteServer,

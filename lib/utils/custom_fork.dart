@@ -1,0 +1,12 @@
+// Custom fork: feature switches for this personal build.
+
+import 'platform_detector.dart';
+
+/// Companion remote (phone as remote for TV/desktop) is removed in every
+/// build: no remote button, no setting, no host server.
+const bool companionRemoteEnabled = false;
+
+/// Downloads only on phones/tablets. Not on desktop (Windows), Android TV /
+/// Fire TV or Apple TV.
+bool get downloadsAvailable =>
+    !(PlatformDetector.isAppleTV() || PlatformDetector.isTV() || PlatformDetector.isDesktopOS());
