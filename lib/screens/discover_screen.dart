@@ -392,7 +392,6 @@ class _DiscoverScreenState extends State<DiscoverScreen>
 
   @override
   void initState() {
-    _scrollController.addListener(_updateHeaderSolid);
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _heroFocusNode = FocusNode(debugLabel: 'hero_section');
@@ -524,9 +523,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     _indicatorProgress.dispose();
     _heroIndex.dispose();
     _heroController.dispose();
-    _scrollController.removeListener(_updateHeaderSolid);
     _scrollController.dispose();
-    _headerSolid.dispose();
     _heroFocusNode.removeListener(_onHeroFocusChanged);
     _heroFocusNode.dispose();
     _tvRetryFocusNode.dispose();
@@ -852,18 +849,10 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     }
   }
 
-  // Custom fork: opaque header once the content scrolls under it.
-  final ValueNotifier<bool> _headerSolid = ValueNotifier(false);
-  void _updateHeaderSolid() {
-    if (!_scrollController.hasClients) return;
-    _headerSolid.value = _scrollController.offset > 4;
-  }
-
-  Widget _buildOverlaidAppBar({bool solid = false}) {
+  Widget _buildOverlaidAppBar() {
     final colorScheme = Theme.of(context).colorScheme;
     final foregroundColor = colorScheme.onSurface;
     return ToolbarScrim(
-      solid: solid,
       child: Row(
         children: [
           if (!PlatformDetector.isTV())
@@ -1129,14 +1118,22 @@ class _DiscoverScreenState extends State<DiscoverScreen>
           // Overlaid app bar — excluded from default focus traversal so that
           // initial/tab-switch focus lands on content (hero/hubs), not the toolbar.
           // Toolbar buttons are still reachable via explicit UP from hero section.
+          // Custom fork: the header scrolls away with the content (like the
+          // library screen) instead of staying fixed over it.
           Positioned(
             top: 0,
             left: 0,
             right: 0,
             child: ExcludeFocusTraversal(
-              child: ValueListenableBuilder<bool>(
-                valueListenable: _headerSolid,
-                builder: (context, solid, _) => _buildOverlaidAppBar(solid: solid),
+              child: AnimatedBuilder(
+                animation: _scrollController,
+                child: _buildOverlaidAppBar(),
+                builder: (context, child) {
+                  final offset = _scrollController.hasClients ? _scrollController.offset : 0.0;
+                  final shift = offset.clamp(0.0, 400.0);
+                  if (shift >= 400.0) return const SizedBox.shrink();
+                  return Transform.translate(offset: Offset(0, -shift), child: child);
+                },
               ),
             ),
           ),

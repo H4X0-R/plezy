@@ -11,24 +11,16 @@ import 'rasterized_gradient.dart';
 /// iPhone Duo's portrait sensor column) with the standard chrome insets; the
 /// fade itself stays full-bleed.
 class ToolbarScrim extends StatelessWidget {
-  const ToolbarScrim({super.key, required this.child, this.solid = false});
+  const ToolbarScrim({super.key, required this.child});
 
   final Widget child;
-
-  /// Custom fork: when content has scrolled under the toolbar, back it with
-  /// an opaque surface so the header doesn't overlap the content.
-  final bool solid;
 
   @override
   Widget build(BuildContext context) {
     final safePadding = MediaQuery.paddingOf(context);
     final colorScheme = Theme.of(context).colorScheme;
     final overlayColor = colorScheme.brightness == Brightness.dark ? Colors.black : colorScheme.surface;
-    final surface = colorScheme.surface;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 150),
-      color: solid ? surface : surface.withValues(alpha: 0),
-      child: RasterizedGradient(
+    return RasterizedGradient(
       gradient: LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
@@ -49,7 +41,6 @@ class ToolbarScrim extends StatelessWidget {
         ),
         child: child,
       ),
-    ),
     );
   }
 }
