@@ -328,6 +328,20 @@ android {
     }
   }
 
+  // Custom fork: separate builds for phones and TVs. Both keep the same
+  // application id and signing key. Only "tv" carries the Fire TV launcher
+  // helpers (accessibility service, boot receiver) from src/tv/; "phone" gets
+  // a no-op FlavorHooks from src/phone/ and nothing else.
+  flavorDimensions += "device"
+  productFlavors {
+    create("phone") {
+      dimension = "device"
+    }
+    create("tv") {
+      dimension = "device"
+    }
+  }
+
   externalNativeBuild {
     cmake {
       path = file("src/main/cpp/CMakeLists.txt")

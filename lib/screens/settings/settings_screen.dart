@@ -55,6 +55,7 @@ import 'about_screen.dart';
 import 'add_connection_screen.dart';
 import 'account_preferences_screen.dart';
 import 'appearance_settings_screen.dart';
+import 'fire_tv_settings_screen.dart';
 import 'general_settings_screen.dart';
 import 'keyboard_shortcuts_screen.dart';
 import 'logs_screen.dart';
@@ -132,9 +133,13 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
   Map<String, dynamic>? _updateInfo;
 
   @override
+  bool _fireTvAvailable = false;
+
   void initState() {
     super.initState();
     _focusTracker = FocusMemoryTracker(debugLabelPrefix: 'settings');
+    // Custom fork: Fire TV section only in the TV build.
+    FireTvLauncher.isAvailable().then((available) => setStateIfMounted(() => _fireTvAvailable = available));
     if (_keyboardShortcutsSupported) {
       KeyboardShortcutsService.getInstance().then((s) {
         setStateIfMounted(() => _keyboardService = s);
@@ -226,6 +231,18 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
                   ),
 
                   _buildConnectionsSection(sheetContext),
+
+                  if (_fireTvAvailable)
+                    SettingsGroup(
+                      children: [
+                        SettingNavigationTile(
+                          icon: Symbols.tv_rounded,
+                          title: 'Fire TV',
+                          subtitle: 'Beim Einschalten starten, Standby, Home-Taste',
+                          destinationBuilder: (context) => const FireTvSettingsScreen(),
+                        ),
+                      ],
+                    ),
 
                   if (!PlatformDetector.isAppleTV()) _buildDownloadsSection(),
 

@@ -62,6 +62,20 @@ sich Name, Sortiertitel, Beschreibung, Beschriftungen (Labels) und Bilder
 direkt in Plezy ändern (Plex, Typ 18). Danach werden Untersammlungen neu
 eingelesen.
 
+## Fire TV: Autostart, Standby, Home-Taste (nur TV-Build)
+
+Android hat zwei Flavors: `phone` und `tv` (gleiche App-ID, gleicher Schlüssel).
+Nur `tv` enthält aus `android/app/src/tv/`:
+
+- `TvLauncherService` (Bedienungshilfe): reagiert nur auf
+  `com.amazon.tv.launcher.ui.HomeActivity_vNext` (Home-Taste) und auf
+  `SCREEN_ON` (Standby) und holt Plezy nach vorne; liest keine Inhalte.
+- `TvBootReceiver`: startet Plezy nach dem Hochfahren (einmal pro Boot).
+- Kanal `plezy/tv_launcher` für Einstellungen → Fire TV.
+
+`src/phone/` enthält nur ein leeres `FlavorHooks`. Der Build prüft per
+`aapt2`, dass die Handy-APK nichts davon enthält.
+
 ## Windows: weißes Fenster mit FancyZones
 
 Workaround im Windows-Runner (`windows/runner/flutter_window.cpp`): Kurz nach
@@ -75,7 +89,8 @@ nach dem Einrasten durch FancyZones ein neues Bild zeichnet
 `.github/workflows/custom-build.yml` baut bei jedem Push auf `custom`
 (`[windows-only]` bzw. `[android-only]` in der Commit-Nachricht baut nur eins):
 
-- **PlezyCustom-Android** – eine APK für Handy und Android TV
+- **PlezyCustom-Android-Phone** – Handy-APK
+- **PlezyCustom-Android-TV** – APK für Android TV / Fire TV
 - **PlezyCustom-Windows** – portable Version (Ordner entpacken, `plezy.exe` starten)
 
 Die App heißt „Plezy Custom“ und hat eine eigene App-ID, damit sie neben der

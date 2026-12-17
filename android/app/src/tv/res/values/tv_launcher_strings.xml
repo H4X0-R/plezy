@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tv_launcher_service_label">Plezy Start &amp; Home-Taste</string>
+    <string name="tv_launcher_service_description">Startet Plezy beim Einschalten und nach dem Standby und öffnet Plezy, wenn die Home-Taste den Amazon-Startbildschirm zeigt. Liest keine Bildschirminhalte und keine Tasten.</string>
+</resources>

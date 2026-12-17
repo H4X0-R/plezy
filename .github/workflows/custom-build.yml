@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   android:
-    name: Android APK (Handy + TV)
+    name: Android APKs (Handy & TV)
     # "[windows-only]" in the commit message skips this job.
     if: ${{ !contains(github.event.head_commit.message, '[windows-only]') }}
     runs-on: ubuntu-latest
@@ -94,23 +94,56 @@ jobs:
           storeFile=custom-keystore.jks
           EOF
 
-      - name: Build APK
-        run: flutter build apk --release ${{ env.DART_DEFINES }} --dart-define=SENTRY_DIST=custom-android
+      - name: Build APK (Handy)
+        run: flutter build apk --release --flavor phone ${{ env.DART_DEFINES }} --dart-define=SENTRY_DIST=custom-android
+
+      - name: Build APK (TV / Fire TV)
+        run: flutter build apk --release --flavor tv ${{ env.DART_DEFINES }} --dart-define=SENTRY_DIST=custom-android-tv
 
       - name: Keystore aufräumen
         if: always()
         run: rm -f android/app/custom-keystore.jks android/key.properties
 
-      - name: APK umbenennen
+      # Die Handy-APK darf nichts vom Fire-TV-Start enthalten; die TV-APK muss es haben.
+      - name: Manifeste prüfen (Handy ohne TV-Launcher)
         run: |
-          mkdir -p out
-          cp build/app/outputs/flutter-apk/app-release.apk "out/PlezyCustom-${GITHUB_SHA::7}.apk"
+          set -euo pipefail
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          PHONE=build/app/outputs/flutter-apk/app-phone-release.apk
+          TV=build/app/outputs/flutter-apk/app-tv-release.apk
+          "$AAPT2" dump xmltree --file AndroidManifest.xml "$PHONE" > phone-manifest.txt
+          "$AAPT2" dump xmltree --file AndroidManifest.xml "$TV" > tv-manifest.txt
+          fail=0
+          for needle in TvLauncherService TvBootReceiver BIND_ACCESSIBILITY_SERVICE android.accessibilityservice SYSTEM_ALERT_WINDOW; do
+            if grep -q "$needle" phone-manifest.txt; then echo "::error::Handy-APK enthält $needle"; fail=1; fi
+          done
+          for needle in TvLauncherService TvBootReceiver BIND_ACCESSIBILITY_SERVICE; do
+            if ! grep -q "$needle" tv-manifest.txt; then echo "::error::TV-APK fehlt $needle"; fail=1; fi
+          done
+          if grep -q SYSTEM_ALERT_WINDOW tv-manifest.txt; then echo "::error::TV-APK enthält SYSTEM_ALERT_WINDOW"; fail=1; fi
+          # Gleiche App-ID in beiden, damit Updates und Anmeldung erhalten bleiben.
+          grep -o 'package="[^"]*"' phone-manifest.txt | head -1
+          grep -o 'package="[^"]*"' tv-manifest.txt | head -1
+          exit $fail
 
-      - name: Upload APK
+      - name: APKs umbenennen
+        run: |
+          mkdir -p out-phone out-tv
+          cp build/app/outputs/flutter-apk/app-phone-release.apk "out-phone/PlezyCustom-Phone-${GITHUB_SHA::7}.apk"
+          cp build/app/outputs/flutter-apk/app-tv-release.apk "out-tv/PlezyCustom-TV-${GITHUB_SHA::7}.apk"
+
+      - name: Upload Handy-APK
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: PlezyCustom-Android
-          path: out/*.apk
+          name: PlezyCustom-Android-Phone
+          path: out-phone/*.apk
+          retention-days: 30
+
+      - name: Upload TV-APK
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: PlezyCustom-Android-TV
+          path: out-tv/*.apk
           retention-days: 30
 
   windows:
