@@ -62,6 +62,7 @@ extension _VideoPlayerPlaybackPromptMethods on VideoPlayerScreenState {
     }
     if (!_canNavigateMediaItems()) {
       _logVideoCompleted('cannotNavigate');
+      _exitFullscreenAfterCompletion();
       if (!_episode.completionLatch.triggered) _episode.completionLatch.latch();
       return;
     }
@@ -142,10 +143,18 @@ extension _VideoPlayerPlaybackPromptMethods on VideoPlayerScreenState {
     } else if (navigationAction == CompletionNavigationAction.exit && !_episode.completionLatch.triggered) {
       _logVideoCompleted('action=exit');
       _episode.completionLatch.latch();
+      _exitFullscreenAfterCompletion();
       unawaited(_handleBackButton());
     } else {
       _logVideoCompleted('action=${navigationAction.name} latched');
     }
+  }
+
+  /// Custom fork: on desktop, leave fullscreen when the video has played out
+  /// and nothing follows (no next episode is started in place).
+  void _exitFullscreenAfterCompletion() {
+    if (!PlatformDetector.isDesktopOS()) return;
+    unawaited(FullscreenStateManager().exitFullscreen());
   }
 
   /// The completion chain used to run silently; one line per accepted EOF

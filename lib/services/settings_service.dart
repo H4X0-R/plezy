@@ -1007,7 +1007,7 @@ class SettingsService extends BaseSharedPreferencesService {
     defaultValueProvider: PlatformDetector.isDesktopOS,
   );
   static const startInFullscreen = BoolPref('start_in_fullscreen');
-  static const exitFullscreenOnPlayerClose = BoolPref('exit_fullscreen_on_player_close');
+  static const exitFullscreenOnPlayerClose = BoolPref('exit_fullscreen_on_player_close', defaultValue: true);
 
   static const playbackBufferTier = EnumPref<PlaybackBufferTier>(
     'playback_buffer_tier',
