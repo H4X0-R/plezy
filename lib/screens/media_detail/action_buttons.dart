@@ -322,7 +322,7 @@ extension _MediaDetailActionButtons on _MediaDetailScreenState {
         : watchlistStates.contains(false)
         ? false
         : null;
-    final watchlistAction = _watchlistCandidates.isEmpty
+    final watchlistAction = !playlistsAndWatchlistEnabled || _watchlistCandidates.isEmpty
         ? null
         : FocusableAction(
             debugLabel: 'detail_watchlist',

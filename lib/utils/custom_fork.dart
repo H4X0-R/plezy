@@ -10,3 +10,10 @@ const bool companionRemoteEnabled = false;
 /// Fire TV or Apple TV.
 bool get downloadsAvailable =>
     !(PlatformDetector.isAppleTV() || PlatformDetector.isTV() || PlatformDetector.isDesktopOS());
+
+/// Custom fork: no "add to playlist" and no watchlist (Merkliste) anywhere.
+const bool playlistsAndWatchlistEnabled = false;
+
+/// Custom fork: libraries only show the Browse view (no Recommended,
+/// Collections, Playlists or Genres tabs).
+const bool libraryExtraTabsEnabled = false;

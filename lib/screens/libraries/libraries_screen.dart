@@ -40,10 +40,13 @@ import 'tabs/library_collections_tab.dart';
 import 'tabs/library_genres_tab.dart';
 import 'tabs/library_playlists_tab.dart';
 import 'tabs/base_library_tab.dart';
+import '../../utils/custom_fork.dart';
+import '../../navigation/main_screen_scope.dart';
 
 enum LibraryTabType { recommended, browse, collections, playlists, genres }
 
 List<LibraryTabType> visibleLibraryTabs(MediaLibrary library) {
+  if (!libraryExtraTabsEnabled) return const [LibraryTabType.browse];
   if (library.isShared) return [LibraryTabType.browse, LibraryTabType.playlists];
   // Genres filter the library's own type; only movie and show libraries
   // browse a type both backends tag with genres.
@@ -100,11 +103,24 @@ class _LibrariesScreenState extends State<LibrariesScreen>
   final _libraryDropdownKey = GlobalKey<AppMenuButtonState<String>>();
   final _toolbarMenuKey = GlobalKey<AppMenuButtonState<_LibrariesToolbarAction>>();
 
-  List<LibraryTabType> _visibleTabs = LibraryTabType.values;
-  List<FocusNode> _tabFocusNodes = List.generate(
-    LibraryTabType.values.length,
-    (i) => FocusNode(debugLabel: 'tab_chip_${LibraryTabType.values[i].name}'),
+  List<LibraryTabType> _visibleTabs = libraryExtraTabsEnabled ? LibraryTabType.values : const [LibraryTabType.browse];
+  late List<FocusNode> _tabFocusNodes = List.generate(
+    _visibleTabs.length,
+    (i) => FocusNode(debugLabel: 'tab_chip_${_visibleTabs[i].name}'),
   );
+
+  /// Custom fork: with Browse as the only view there is no tab strip.
+  bool get _hasTabStrip => _visibleTabs.length > 1;
+
+  /// Left of the toolbar actions: the last tab chip, or the sidebar when
+  /// there is no tab strip.
+  void _navigateLeftFromActions() {
+    if (_hasTabStrip) {
+      getTabChipFocusNode(_visibleTabs.length - 1).requestFocus();
+    } else {
+      MainScreenFocusScope.focusSidebarOf(context);
+    }
+  }
 
   @override
   List<FocusNode> get tabChipFocusNodes => _tabFocusNodes;
@@ -138,6 +154,10 @@ class _LibrariesScreenState extends State<LibrariesScreen>
   @override
   void focusTabBar() {
     _resetOuterScroll();
+    if (!_hasTabStrip) {
+      _actionBarKey.currentState?.requestFocusOnFirst();
+      return;
+    }
     super.focusTabBar();
   }
 
@@ -762,6 +782,30 @@ class _LibrariesScreenState extends State<LibrariesScreen>
       return Text(t.libraries.title);
     }
 
+    // Custom fork: Browse is the only view, so show the library name instead
+    // of a single tab chip.
+    if (PlatformDetector.shouldUseSideNavigation(context) && !_hasTabStrip) {
+      final library = selectedLibrary ?? visibleLibraries.where((l) => l.globalKey == _selectedLibraryGlobalKey).firstOrNull;
+      return Row(
+        mainAxisSize: .min,
+        children: [
+          if (library != null) ...[
+            AppIcon(ContentTypeHelper.getLibraryIcon(library.kind.id), fill: 1, size: 22),
+            const SizedBox(width: 10),
+          ],
+          Flexible(
+            child: Text(
+              library?.title ?? t.libraries.title,
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: .bold),
+              maxLines: 1,
+              softWrap: false,
+              overflow: .ellipsis,
+            ),
+          ),
+        ],
+      );
+    }
+
     // On desktop/TV with side nav, show tabs in app bar (library name is in side nav)
     if (PlatformDetector.shouldUseSideNavigation(context)) {
       return TabChipStrip(
@@ -876,7 +920,7 @@ class _LibrariesScreenState extends State<LibrariesScreen>
         : null;
 
     final useSideNavigation = PlatformDetector.shouldUseSideNavigation(context);
-    final showMobileTabsRow = selectedLibrary != null && !useSideNavigation;
+    final showMobileTabsRow = selectedLibrary != null && !useSideNavigation && _hasTabStrip;
     final currentTabIndex = _visibleTabs.isEmpty ? 0 : tabController.index.clamp(0, _visibleTabs.length - 1).toInt();
     final currentTabType = _visibleTabs.isEmpty ? null : _visibleTabs[currentTabIndex];
     final useTvRecommendedBackdrop = PlatformDetector.isTV() && currentTabType == LibraryTabType.recommended;
@@ -973,7 +1017,7 @@ class _LibrariesScreenState extends State<LibrariesScreen>
       actions: [
         FocusableActionBar(
           key: _actionBarKey,
-          onNavigateLeft: () => getTabChipFocusNode(_visibleTabs.length - 1).requestFocus(),
+          onNavigateLeft: _navigateLeftFromActions,
           onNavigateDown: _focusCurrentTab,
           actions: appBarActions(),
         ),
@@ -1004,7 +1048,7 @@ class _LibrariesScreenState extends State<LibrariesScreen>
           actions: [
             FocusableActionBar(
               key: _actionBarKey,
-              onNavigateLeft: () => getTabChipFocusNode(_visibleTabs.length - 1).requestFocus(),
+              onNavigateLeft: _navigateLeftFromActions,
               onNavigateDown: _focusCurrentTab,
               actions: appBarActions(),
             ),

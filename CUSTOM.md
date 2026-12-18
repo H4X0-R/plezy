@@ -91,6 +91,11 @@ nach dem Einrasten durch FancyZones ein neues Bild zeichnet
   Einstellung, kein Server).
 - **Downloads** nur auf Handy/Tablet; auf Windows, Android TV / Fire TV und
   Apple TV ausgeblendet (Tab, Knöpfe, Menüs, Einstellungen).
+- **Wiedergabelisten & Merkliste**: kein „Zu Wiedergabeliste hinzufügen“ und
+  keine Merkliste mehr (Kontextmenü, Detailseite, Entdecken). Im Kontextmenü
+  bleibt „Hinzufügen zu Sammlung“.
+- **Mediatheken** zeigen nur noch „Durchsuchen“: keine Tabs Empfohlen,
+  Sammlungen, Wiedergabelisten, Genres und keine Tab-Leiste mehr.
 
 ## Build
 

@@ -786,7 +786,7 @@ class MediaContextMenuState extends State<MediaContextMenu> {
           hasAnyDownload: downloadProvider.getProgress(mediaItem.globalKey) != null,
           downloadValue: 'download',
         ),
-      if (menu.showWatchlistEntry)
+      if (playlistsAndWatchlistEnabled && menu.showWatchlistEntry)
         _MenuAction(
           value: 'toggle_watchlist',
           icon: menu.watchlistRemoveOffered ? Symbols.bookmark_remove_rounded : Symbols.bookmark_add_rounded,
@@ -795,7 +795,15 @@ class MediaContextMenuState extends State<MediaContextMenu> {
       // Add to... (for episodes, movies, shows, and seasons). Every backend
       // implements the playlist and collection create/add calls; which
       // destinations are offered follows [_MenuContext.canManageCollections].
-      if (mediaItem.isVideoContent) _MenuAction(value: 'add_to', icon: Symbols.add_rounded, label: t.common.addTo),
+      if (mediaItem.isVideoContent && playlistsAndWatchlistEnabled)
+        _MenuAction(value: 'add_to', icon: Symbols.add_rounded, label: t.common.addTo),
+      // Custom fork: without playlists the only destination is a collection.
+      if (mediaItem.isVideoContent && !playlistsAndWatchlistEnabled && menu.canManageCollections)
+        _MenuAction(
+          value: 'add_to_collection',
+          icon: Symbols.collections_rounded,
+          label: '${t.common.addTo.replaceAll('…', '').trim()} ${t.collections.collection}',
+        ),
       // Delete media item (for episodes, movies, shows, and seasons). Routed
       // through `MediaServerClient.deleteMediaItem`, which every backend
       // implements (DELETE /library/metadata/{id} for Plex and
@@ -976,6 +984,9 @@ class MediaContextMenuState extends State<MediaContextMenu> {
         break;
       case 'add_to':
         await _showAddToSubmenu(context, offerCollections: menu.canManageCollections);
+        break;
+      case 'add_to_collection':
+        await _showAddToCollectionDialog(context);
         break;
       case 'delete_media':
         await _handleDeleteMediaItem(context, mediaItem.kind);

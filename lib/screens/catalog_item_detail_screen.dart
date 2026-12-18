@@ -60,6 +60,7 @@ import '../widgets/overlay_sheet.dart';
 import '../widgets/seerr_request_sheet.dart';
 import '../widgets/settings_section.dart';
 import '../widgets/stat_chip.dart';
+import '../utils/custom_fork.dart';
 
 /// Detail screen for a catalog item (Explore tab). Renders from provider
 /// data — no media server required — and resolves library availability in
@@ -421,7 +422,7 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
   /// with the detail fetch (issue #1959).
   bool get _canRequest => _requestSource != null && _item.ids.tmdb != null;
 
-  bool get _hasActions => _watchlistSource != null || _canRequest || _hasTrailer;
+  bool get _hasActions => (playlistsAndWatchlistEnabled && _watchlistSource != null) || _canRequest || _hasTrailer;
 
   bool get _hasLibraryMatches => _libraryMatchFocusNodes.isNotEmpty;
 
@@ -1507,7 +1508,7 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
                                             key: _actionBarKey,
                                             onNavigateDown: _focusSectionBelowActions,
                                             actions: [
-                                              if (_watchlistSource != null)
+                                              if (playlistsAndWatchlistEnabled && _watchlistSource != null)
                                                 FocusableAction(
                                                   // Stable identities so the focused binding survives the
                                                   // list-shape changes of async enrichment (watchlist/request

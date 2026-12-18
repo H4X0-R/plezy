@@ -14,6 +14,7 @@ import '../utils/external_url.dart';
 import '../utils/snackbar_helper.dart';
 import '../utils/trailer_urls.dart';
 import 'app_menu.dart';
+import '../utils/custom_fork.dart';
 
 enum _CatalogMenuActionType { viewDetails, toggleWatchlist, openTrailer, openLink }
 
@@ -72,7 +73,7 @@ Future<void> showCatalogItemMenu(BuildContext context, CatalogItem item, {Offset
               label: t.explore.detail.openOn(site: link.label),
               icon: Symbols.open_in_new_rounded,
             ),
-      if (onWatchlist != null)
+      if (playlistsAndWatchlistEnabled && onWatchlist != null)
         AppMenuItem(
           value: _CatalogMenuAction.toggleWatchlist,
           label: onWatchlist ? t.explore.removeFromWatchlist : t.explore.addToWatchlist,
