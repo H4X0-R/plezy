@@ -304,6 +304,8 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     final titleInset = isTv ? inset : 16.0;
     final slivers = <Widget>[];
     var offset = totalSize;
+    // Start of the section above the one being built, for up-navigation.
+    int? previousStart = totalSize > 0 ? 0 : null;
     // Same-named collections of other libraries first ("Serien" below
     // "Filme"), sub-collections always last.
     for (final section in _relatedSections) {
@@ -316,9 +318,11 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
             onRefresh: (_) {},
             collectionId: section.collectionId,
             indexOffset: offset,
+            previousSectionStart: previousStart,
           ),
         ),
       );
+      if (section.items.isNotEmpty) previousStart = offset;
       offset += section.items.length;
     }
     if (subs.isNotEmpty) {
@@ -331,6 +335,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
             onRefresh: (_) {},
             onListRefresh: loadItems,
             indexOffset: offset,
+            previousSectionStart: previousStart,
           ),
         ),
       );

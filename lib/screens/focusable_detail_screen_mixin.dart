@@ -190,6 +190,7 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
     VoidCallback? onListRefresh,
     CardShape? shape,
     int indexOffset = 0,
+    int? previousSectionStart,
   }) {
     return buildSparseFocusableGrid(
       totalItems: items.length,
@@ -200,6 +201,7 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
       onListRefresh: onListRefresh,
       shape: shape,
       indexOffset: indexOffset,
+      previousSectionStart: previousSectionStart,
     );
   }
 
@@ -234,6 +236,7 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
     int indexOffset = 0,
     bool isOffline = false,
     VoidCallback? onFirstRowNavigateUp,
+    int? previousSectionStart,
   }) {
     return SettingsBuilder(
       prefs: const [SettingsService.viewMode, SettingsService.libraryDensity, SettingsService.tvFullCardLayout],
@@ -269,7 +272,18 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
             // The first section's first row reaches the app bar; later
             // sections fall through to traversal, which enters the previous
             // section's grid.
-            onNavigateUp: position.isFirstRow && indexOffset == 0 ? onFirstRowNavigateUp ?? navigateToAppBar : null,
+            onNavigateUp: !position.isFirstRow
+                ? null
+                : indexOffset == 0
+                ? onFirstRowNavigateUp ?? navigateToAppBar
+                : previousSectionStart != null && previousSectionStart < indexOffset
+                ? () => _focusPreviousSectionAbove(
+                    previousSectionStart: previousSectionStart,
+                    sectionStart: indexOffset,
+                    column: position.index % position.columnCount,
+                    columnCount: position.columnCount,
+                  )
+                : null,
             onBack: handleBackFromContent,
             onFocusChange: (hasFocus) => trackGridItemFocus(globalIndex, hasFocus),
           );
@@ -286,6 +300,25 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
         );
       },
     );
+  }
+
+  /// Custom fork: up from a later section's first row lands in the previous
+  /// section's last row — in the same column when that row reaches it, else
+  /// on its last item (a short last row leaves "nothing" above the right-hand
+  /// cards, where framework traversal would lose focus).
+  void _focusPreviousSectionAbove({
+    required int previousSectionStart,
+    required int sectionStart,
+    required int column,
+    required int columnCount,
+  }) {
+    final count = sectionStart - previousSectionStart;
+    if (count <= 0) return;
+    final cols = columnCount < 1 ? 1 : columnCount;
+    final lastRowStart = previousSectionStart + ((count - 1) ~/ cols) * cols;
+    var target = lastRowStart + column;
+    if (target > sectionStart - 1) target = sectionStart - 1;
+    _focusNodeForIndex(target).requestFocus();
   }
 
   String _semanticPosition(MediaCardSliverPosition position) {
