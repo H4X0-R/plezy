@@ -296,7 +296,7 @@ extension _PlexVideoControlsVisibilityMethods on _PlexVideoControlsState {
       _setControlsState(() {
         _controlsOpaque = false;
         if (controlsDismissed) _controlsMounted = false;
-        if (_currentMarker != null) _skipButtonDismissed = true;
+        if (_currentMarker != null && !_keepsSkipButtonVisible) _skipButtonDismissed = true;
       });
       _claimPlayerSurfaceFocus();
     } else if (visibilityChanged) {

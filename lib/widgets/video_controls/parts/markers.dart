@@ -198,6 +198,8 @@ extension _PlexVideoControlsMarkerMethods on _PlexVideoControlsState {
   void _startSkipButtonDismissTimer() {
     _skipButtonDismissTimer?.cancel();
     if (!_hasRenderedFirstFrame) return;
+    // Custom fork: the "Next episode" button (credits) stays until used.
+    if (_keepsSkipButtonVisible) return;
     _skipButtonDismissTimer = Timer(const Duration(seconds: 7), () {
       if (!mounted || _currentMarker == null) return;
       _setControlsState(() {
@@ -220,6 +222,13 @@ extension _PlexVideoControlsMarkerMethods on _PlexVideoControlsState {
     if (!widget.canControl) return;
     if (_currentMarker == null || !_hasRenderedFirstFrame) return;
     unawaited(_skipMarker(skipAutoPlayCountdown: skipAutoPlayCountdown));
+  }
+
+  /// Custom fork: credits markers with a next item show a "Next episode"
+  /// button that should not time out or hide with the controls.
+  bool get _keepsSkipButtonVisible {
+    final marker = _currentMarker;
+    return marker != null && marker.isCredits && widget.onNext != null;
   }
 
   bool _shouldAutoSkipForMarker(MediaMarker marker) => _skipModeFor(marker) == SkipMarkerMode.auto;

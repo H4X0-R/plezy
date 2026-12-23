@@ -185,6 +185,9 @@ extension _VideoPlayerEpisodeNavigationMethods on VideoPlayerScreenState {
               nativeTrack: currentPlayer.state.track.secondarySubtitle,
               sessionPreference: _sessionSecondarySubtitlePreference,
             );
+      // Custom fork: switching episodes always starts playing, even when the
+      // current one was paused.
+      _playbackIntentShouldPlay = true;
       return await _reloadMediaInPlace(
         metadata: episodeMetadata,
         selectedMediaIndex: _effectiveSelectedMediaIndex,
