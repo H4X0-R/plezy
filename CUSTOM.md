@@ -97,6 +97,14 @@ nach dem Einrasten durch FancyZones ein neues Bild zeichnet
 - **Mediatheken** zeigen nur noch „Durchsuchen“: keine Tabs Empfohlen,
   Sammlungen, Wiedergabelisten, Genres und keine Tab-Leiste mehr.
 
+## PIN merken
+
+Nach richtiger PIN-Eingabe für ein geschütztes Profil (Plex Home oder lokal)
+fragt die App einmal „PIN merken?“. Gemerkte PINs liegen nur auf diesem Gerät
+(SharedPreferences) und werden statt des PIN-Dialogs verwendet. Stimmt eine
+gemerkte PIN nicht mehr, wird sie verworfen und der Dialog kommt wieder.
+Zurücksetzen: Einstellungen → Erweitert → „Gemerkte PINs vergessen“.
+
 ## Build
 
 `.github/workflows/custom-build.yml` baut bei jedem Push auf `custom`

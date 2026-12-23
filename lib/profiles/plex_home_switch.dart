@@ -5,6 +5,7 @@ import '../services/plex_auth_service.dart';
 import '../utils/app_logger.dart';
 import 'profile_connection.dart';
 import 'profile_connection_registry.dart';
+import 'remembered_pins.dart';
 
 /// Outcome of a Plex Home user switch attempt. [authRejected] means plex.tv
 /// answered HTTP 401 to the account token, normally because it expired or was
@@ -47,16 +48,35 @@ Future<PlexHomeSwitchResult> switchPlexHomeUserWithPin({
 }) async {
   String? pin;
   String? error;
+  // Custom fork: a PIN remembered on this device replaces the dialog.
+  final rememberKey = 'plex_$homeUserUuid';
+  var remembered = await RememberedPins.pinFor(rememberKey);
+  var pinFromPrompt = false;
   while (true) {
     if (requiresPin) {
-      pin = await promptForPin(errorMessage: error);
-      if (pin == null) return const PlexHomeSwitchResult._(PlexHomeSwitchStatus.cancelled, null);
+      if (remembered != null) {
+        pin = remembered;
+        pinFromPrompt = false;
+      } else {
+        pin = await promptForPin(errorMessage: error);
+        if (pin == null) return const PlexHomeSwitchResult._(PlexHomeSwitchStatus.cancelled, null);
+        pinFromPrompt = true;
+      }
     }
     try {
       final userToken = await auth.switchToUser(homeUserUuid, accountToken, pin: pin);
+      final enteredPin = pin;
+      if (pinFromPrompt && enteredPin != null && enteredPin.isNotEmpty) {
+        await RememberedPins.offerToRemember(rememberKey, enteredPin, logLabel ?? '');
+      }
       return PlexHomeSwitchResult._(PlexHomeSwitchStatus.success, userToken);
     } on MediaServerHttpException catch (e) {
       if (e.statusCode == 403 && _isInvalidPin(e)) {
+        if (remembered != null && !pinFromPrompt) {
+          // The remembered PIN no longer works (changed on plex.tv).
+          await RememberedPins.forget(rememberKey);
+          remembered = null;
+        }
         error = t.profiles.incorrectPinTryAgain;
         pin = null;
         // Force the next iteration to prompt even when the caller didn't

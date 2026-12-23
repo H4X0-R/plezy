@@ -111,6 +111,7 @@ import 'services/startup_diagnostics.dart';
 import 'utils/dialogs.dart';
 import 'widgets/dialog_action_button.dart';
 import 'widgets/startup_failure_view.dart';
+import 'profiles/remembered_pins.dart';
 
 const bool _enableSentry = bool.fromEnvironment('ENABLE_SENTRY', defaultValue: false);
 const String _sentryDsn = 'https://6a1a6ef8c72140099b2798973c1bfb2f@bugs.plezy.app/1';
@@ -152,6 +153,7 @@ void _registerTvosPlatformPlugins() {
 void main() {
   final binding = PlezyWidgetsBinding.ensureInitialized();
   if (agentControlEnabled) AgentControlService.instance.register();
+  RememberedPins.askToRemember = _askToRememberPin;
   AndroidExitDiagnostics.markStartupPhase(AndroidStartupPhase.dartMain);
   // Keep the accessibility tree available to Maestro and other UI automation
   // without adding release-build overhead.
@@ -1294,6 +1296,23 @@ Future<bool> awaitStartupBindSettle(Future<bool> settle, {required bool hasNetwo
 /// [rootNavigatorKey] so the dialog survives profile-session remounts. Returns
 /// `null` when no Navigator is available yet (early boot, post-dispose) so the
 /// binder treats it as "PIN cancelled".
+/// Custom fork: "remember this PIN on this device?" question, shown above
+/// everything via the root navigator.
+Future<bool> _askToRememberPin(String displayName) async {
+  final ctx = rootNavigatorKey.currentContext;
+  if (ctx == null || !ctx.mounted) return false;
+  final name = displayName.isEmpty ? 'dieses Profil' : '„$displayName“';
+  return showConfirmDialog(
+    ctx,
+    title: 'PIN merken?',
+    message: 'Soll die PIN für $name auf diesem Gerät gespeichert werden? '
+        'Dann wird sie hier nicht mehr abgefragt. Zurücksetzen kannst du das unter '
+        'Einstellungen → Erweitert → Gemerkte PINs vergessen.',
+    confirmText: 'Merken',
+    cancelText: 'Nicht merken',
+  );
+}
+
 Future<String?> _rootPinPrompt(Profile profile, {String? errorMessage}) {
   final ctx = rootNavigatorKey.currentContext;
   if (ctx == null) return Future.value(null);

@@ -67,6 +67,7 @@ import 'supporter_settings_tile.dart';
 import 'tracker_service_info.dart';
 import '../../widgets/loading_indicator_box.dart';
 import '../../utils/custom_fork.dart';
+import '../../profiles/remembered_pins.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -564,6 +565,24 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
     return SettingsGroup(title: t.settings.controls, children: children);
   }
 
+  Future<void> _forgetRememberedPins() async {
+    if (!await RememberedPins.hasAny()) {
+      if (mounted) showSuccessSnackBar(context, 'Auf diesem Gerät sind keine PINs gespeichert');
+      return;
+    }
+    if (!mounted) return;
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Gemerkte PINs vergessen?',
+      message: 'Geschützte Profile fragen auf diesem Gerät dann wieder nach der PIN.',
+      confirmText: 'Vergessen',
+      isDestructive: true,
+    );
+    if (!confirmed) return;
+    await RememberedPins.forgetAll();
+    if (mounted) showSuccessSnackBar(context, 'Gemerkte PINs gelöscht');
+  }
+
   Widget _buildAdvancedSection() {
     return SettingsGroup(
       title: t.settings.advanced,
@@ -609,6 +628,13 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           title: t.settings.clearImageCache,
           subtitle: t.settings.clearImageCacheDescription,
           onTap: () => _showClearImageCacheDialog(),
+        ),
+        // Custom fork: remembered profile PINs on this device.
+        SettingNavigationTile(
+          icon: Symbols.lock_open_rounded,
+          title: 'Gemerkte PINs vergessen',
+          subtitle: 'PINs, die auf diesem Gerät gespeichert sind, wieder abfragen',
+          onTap: () => _forgetRememberedPins(),
         ),
         SettingNavigationTile(
           focusNode: _focusTracker.get(_kResetSettings),

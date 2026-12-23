@@ -15,6 +15,7 @@ import 'active_profile_provider.dart';
 import 'plex_home_switch.dart';
 import 'profile.dart';
 import 'profile_connection_registry.dart';
+import 'remembered_pins.dart';
 
 /// How a UI-driven activation attempt ended. `cancelled` (user backed out
 /// of a PIN dialog) is not an error and must not surface a failure message.
@@ -62,6 +63,23 @@ Future<_ProfileActivationResult> _activateProfileWithPin(BuildContext context, P
     return _activateVerifiedProfile(context, profile);
   }
 
+  // Custom fork: a PIN remembered on this device skips the dialog.
+  final rememberKey = 'local_${profile.id}';
+  final remembered = await RememberedPins.pinFor(rememberKey);
+  if (!context.mounted) {
+    return const _ProfileActivationResult(ProfileActivationOutcome.cancelled);
+  }
+  if (remembered != null) {
+    final hash = profile.pinHash;
+    if (hash != null && verifyPin(remembered, hash)) {
+      return _activateVerifiedProfile(context, profile, pin: remembered);
+    }
+    await RememberedPins.forget(rememberKey);
+    if (!context.mounted) {
+      return const _ProfileActivationResult(ProfileActivationOutcome.cancelled);
+    }
+  }
+
   String? errorMessage;
   while (true) {
     if (!context.mounted) {
@@ -76,6 +94,10 @@ Future<_ProfileActivationResult> _activateProfileWithPin(BuildContext context, P
     }
     final hash = profile.pinHash;
     if (hash != null && verifyPin(pin, hash)) {
+      await RememberedPins.offerToRemember(rememberKey, pin, profile.displayName);
+      if (!context.mounted) {
+        return const _ProfileActivationResult(ProfileActivationOutcome.cancelled);
+      }
       return _activateVerifiedProfile(context, profile, pin: pin);
     }
     errorMessage = t.profiles.incorrectPinTryAgain;
