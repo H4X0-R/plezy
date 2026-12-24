@@ -19,7 +19,7 @@ env:
   FLUTTER_VERSION: "3.47.1"
   CUSTOM_APP_ID: com.edde746.plezy.custom
   CUSTOM_APP_NAME: Plezy Custom
-  DART_DEFINES: --dart-define=GIT_COMMIT=${{ github.sha }} --dart-define=SENTRY_ENVIRONMENT=custom
+  DART_DEFINES: --dart-define=GIT_COMMIT=${{ github.sha }} --dart-define=SENTRY_ENVIRONMENT=custom --dart-define=CUSTOM_BUILD=${{ github.run_number }}
 
 concurrency:
   group: custom-build-${{ github.ref }}
@@ -95,10 +95,10 @@ jobs:
           EOF
 
       - name: Build APK (Handy)
-        run: flutter build apk --release --flavor phone ${{ env.DART_DEFINES }} --dart-define=SENTRY_DIST=custom-android
+        run: flutter build apk --release --flavor phone ${{ env.DART_DEFINES }} --dart-define=SENTRY_DIST=custom-android --dart-define=CUSTOM_FLAVOR=phone
 
       - name: Build APK (TV / Fire TV)
-        run: flutter build apk --release --flavor tv ${{ env.DART_DEFINES }} --dart-define=SENTRY_DIST=custom-android-tv
+        run: flutter build apk --release --flavor tv ${{ env.DART_DEFINES }} --dart-define=SENTRY_DIST=custom-android-tv --dart-define=CUSTOM_FLAVOR=tv
 
       - name: Keystore aufräumen
         if: always()
@@ -183,3 +183,37 @@ jobs:
           name: PlezyCustom-Windows
           path: build/windows/x64/runner/Release/
           retention-days: 30
+
+  # Legt jeden erfolgreichen Build als GitHub-Release "build-<Nummer>" ab.
+  # Der Container "plezy-updates" auf dem Heimserver spiegelt die Releases
+  # nach /appdata/plezy; die App fragt dort beim Start nach neuen Versionen.
+  release:
+    name: Release für den Heimserver
+    needs: [android, windows]
+    if: ${{ always() && !cancelled() && !contains(needs.*.result, 'failure') && (needs.android.result == 'success' || needs.windows.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Artefakte holen und Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          BUILD: ${{ github.run_number }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -D art
+          mkdir -p rel
+          phone=$(ls art/PlezyCustom-Android-Phone/*.apk 2>/dev/null | head -1 || true)
+          tv=$(ls art/PlezyCustom-Android-TV/*.apk 2>/dev/null | head -1 || true)
+          [ -n "$phone" ] && cp "$phone" rel/PlezyCustom-Phone.apk
+          [ -n "$tv" ] && cp "$tv" rel/PlezyCustom-TV.apk
+          if [ -d art/PlezyCustom-Windows ]; then
+            (cd art/PlezyCustom-Windows && zip -qr ../../rel/PlezyCustom-Windows.zip .)
+          fi
+          ls -la rel
+          printf '%s\n' "${COMMIT_MSG:-manueller Build}" > notes.txt
+          gh release create "build-${BUILD}" rel/* -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Build ${BUILD}" --notes-file notes.txt

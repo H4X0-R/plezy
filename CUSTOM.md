@@ -105,6 +105,18 @@ fragt die App einmal „PIN merken?“. Gemerkte PINs liegen nur auf diesem Ger�
 gemerkte PIN nicht mehr, wird sie verworfen und der Dialog kommt wieder.
 Zurücksetzen: Einstellungen → Erweitert → „Gemerkte PINs vergessen“.
 
+## Updates vom Heimserver
+
+- Jeder Build bekommt die Build-Nummer (`CUSTOM_BUILD` = GitHub run_number)
+  und landet als Release `build-<Nummer>` auf GitHub.
+- Container `plezy-updates` (10.1.1.3:8099, Dateien in /appdata/plezy)
+  spiegelt die Releases und schreibt `version.json`.
+- Die App fragt beim Start im Hintergrund `http://10.1.1.3:8099/version.json`
+  ab (`lib/services/custom_updater.dart`). Nicht erreichbar → nichts passiert.
+- Android: Download + System-Dialog „App aktualisieren?“ (einmalig „Unbekannte
+  Apps installieren“ erlauben). Windows: PowerShell-Skript tauscht die Dateien
+  nach dem Beenden aus und startet neu.
+
 ## Build
 
 `.github/workflows/custom-build.yml` baut bei jedem Push auf `custom`

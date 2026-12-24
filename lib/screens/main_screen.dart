@@ -82,6 +82,8 @@ import 'video_player_screen.dart';
 import 'profile/profile_teardown.dart';
 import '../watch_together/watch_together.dart';
 import '../utils/custom_fork.dart';
+import '../services/custom_updater.dart';
+import '../main.dart';
 
 /// Provides access to the main screen's focus control.
 // MainScreenFocusScope and SideNavigationBleedBuilder live in
@@ -601,6 +603,9 @@ class _MainScreenState extends State<MainScreen>
     // Wire profile binder + tracker bootstrap (skip in offline mode)
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
+
+      // Custom fork: background update check against the home server.
+      CustomUpdater.checkInBackground(rootNavigatorKey);
 
       final activeProfile = context.read<ActiveProfileProvider>();
       _activeProfileForListener = activeProfile;

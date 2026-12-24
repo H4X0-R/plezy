@@ -27,6 +27,8 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- Custom fork: updates from the home server (system asks before installing). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <uses-feature android:name="android.hardware.type.automotive" android:required="false" />

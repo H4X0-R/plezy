@@ -876,6 +876,7 @@ class PlezyActivity : FlutterActivity() {
     super.configureFlutterEngine(flutterEngine)
     // Custom fork: flavor-specific setup (no-op in the phone build).
     FlavorHooks.configure(flutterEngine, this)
+    com.edde746.plezy.customupdate.CustomUpdater.configure(flutterEngine, this)
     flutterEngine.plugins.add(MpvPlayerPlugin())
     flutterEngine.plugins.add(ExoPlayerPlugin())
     flutterEngine.plugins.add(MpvAudioPlayerPlugin())
