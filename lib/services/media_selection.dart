@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../focus/dpad_navigator.dart';
 import '../media/media_item.dart';
+import '../media/catalog_item_ref.dart';
 import '../media/media_kind.dart';
 import '../utils/platform_detector.dart';
 import '../widgets/media_selection_bar.dart';
