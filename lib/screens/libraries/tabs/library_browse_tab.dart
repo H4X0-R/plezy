@@ -71,6 +71,7 @@ import '../../../i18n/strings.g.dart';
 import '../../main_screen.dart';
 import 'base_library_tab.dart';
 import '../../../services/custom_updater.dart';
+import '../../../services/content_changes.dart';
 
 /// Browse tab for library screen
 /// Shows library items with grouping, filtering, and sorting
@@ -457,7 +458,14 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
   }
 
   @override
+  void initState() {
+    super.initState();
+    ContentChanges.instance.addListener(_onContentChanged);
+  }
+
+  @override
   void dispose() {
+    ContentChanges.instance.removeListener(_onContentChanged);
     disposePagination();
     _scrollActivityTimer?.cancel();
     _scrollIdleTimer?.cancel();
@@ -998,17 +1006,28 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
 
   Future<void> _pullToRefresh() async {
     CustomUpdater.checkOnRefresh();
-    await _reloadAfterChange();
-  }
-
-  /// Reload after a card's action changed the library; the cached listing
-  /// would otherwise bring the old state back.
-  Future<void> _reloadAfterChange() async {
-    if (!mounted) return;
     SubCollectionIndex.invalidate();
     _subCollectionFreeListing = null;
     await _loadItems();
   }
+
+  DateTime? _lastQuietReload;
+
+  @override
+  void reloadQuietly({bool force = false}) {
+    if (!mounted || !hasLoadedData) return;
+    final now = DateTime.now();
+    final last = _lastQuietReload;
+    // Spaced out further on the TV: a visit reads the whole listing again.
+    final spacing = Duration(seconds: PlatformDetector.isTV() ? 60 : 5);
+    if (!force && last != null && now.difference(last) < spacing) return;
+    _lastQuietReload = now;
+    SubCollectionIndex.invalidate();
+    _subCollectionFreeListing = null;
+    unawaited(performLiveLibraryRefresh());
+  }
+
+  void _onContentChanged() => reloadQuietly(force: true);
 
   /// The full mixed listing minus sub-collections, for one query (sort etc.).
   /// Paging slices this list, so scroll positions always match.
@@ -2401,7 +2420,7 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
       onNavigateRight: navigateRight,
       onBack: widget.onBack,
       onFocusChange: (hasFocus) => trackGridItemFocus(index, hasFocus),
-      onListRefresh: _reloadAfterChange,
+      onListRefresh: ContentChanges.instance.changed,
       fullBleedImage: fullBleedImage,
     );
   }

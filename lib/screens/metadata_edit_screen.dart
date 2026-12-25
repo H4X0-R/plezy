@@ -28,6 +28,7 @@ import '../widgets/loading_indicator_box.dart';
 import '../widgets/optimized_media_image.dart';
 import '../widgets/tag_edit_dialog.dart';
 import 'settings/settings_utils.dart';
+import '../services/content_changes.dart';
 
 class MetadataEditScreen extends StatefulWidget {
   final MediaItem metadata;
@@ -272,6 +273,7 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
   /// parent collections list them; this also drops the sub-collection index.
   void _notifyCollectionChanged(MediaItem metadata) {
     if (metadata.kind == MediaKind.collection) LibraryRefreshNotifier().notifyCollectionsChanged();
+    ContentChanges.instance.changed();
   }
 
   Future<void> _editChoice(MetadataEditField field) async {
@@ -575,6 +577,7 @@ class _ArtworkPickerDialogState extends State<ArtworkPickerDialog> {
     if (!mounted) return;
     setState(() => _isApplying = false);
     if (success) {
+      ContentChanges.instance.changed();
       showSuccessSnackBar(context, t.metadataEdit.artworkUpdated);
       Navigator.pop(context, true);
     } else {

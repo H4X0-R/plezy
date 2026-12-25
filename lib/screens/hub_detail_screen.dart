@@ -33,6 +33,8 @@ import 'libraries/content_state_builder.dart';
 import '../mixins/refreshable.dart';
 import '../i18n/strings.g.dart';
 import 'focusable_detail_screen_mixin.dart';
+import '../services/content_changes.dart';
+import '../navigation/profile_navigation_scope.dart';
 
 /// Screen to display full content of a recommendation hub
 class HubDetailScreen extends StatefulWidget {
@@ -56,7 +58,12 @@ class HubDetailScreen extends StatefulWidget {
 }
 
 class _HubDetailScreenState extends State<HubDetailScreen>
-    with Refreshable, GridFocusNodeMixin, FocusableDetailScreenMixin, PaginatedItemLoader<MediaItem, HubDetailScreen> {
+    with
+        Refreshable,
+        GridFocusNodeMixin,
+        FocusableDetailScreenMixin,
+        PaginatedItemLoader<MediaItem, HubDetailScreen>,
+        RouteAware {
   static const int _pageSize = 200;
 
   List<MediaItem> _items = [];
@@ -102,6 +109,7 @@ class _HubDetailScreenState extends State<HubDetailScreen>
   @override
   void initState() {
     super.initState();
+    ContentChanges.instance.addListener(_onContentChanged);
     scrollController.addListener(_scheduleNextHubPageCheck);
     _items = widget.hub.items;
     _filteredItems = widget.hub.items;
@@ -114,12 +122,51 @@ class _HubDetailScreenState extends State<HubDetailScreen>
 
   @override
   void dispose() {
+    ContentChanges.instance.removeListener(_onContentChanged);
+    _routeObserver?.unsubscribe(this);
     scrollController.removeListener(_scheduleNextHubPageCheck);
     disposePagination();
     _continuation.dispose();
     _continuationRetryFocusNode.dispose();
     disposeFocusResources();
     super.dispose();
+  }
+
+  /// Custom fork: drop deleted titles at once, then refetch the row.
+  void _onContentChanged() {
+    if (!mounted) return;
+    _items = [
+      for (final item in _items)
+        if (!ContentChanges.instance.isDeleted(item.globalKey)) item,
+    ];
+    _applySort();
+    _reloadQuietly();
+  }
+
+  RouteObserver<PageRoute<dynamic>>? _routeObserver;
+  PageRoute<dynamic>? _route;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final routeObserver = ProfileNavigationScope.maybeOf(context)?.routeObserver;
+    final route = ModalRoute.of(context);
+    if (routeObserver == null || route is! PageRoute<dynamic>) return;
+    if (route == _route && routeObserver == _routeObserver) return;
+    _routeObserver?.unsubscribe(this);
+    _route = route;
+    _routeObserver = routeObserver;
+    routeObserver.subscribe(this, route);
+  }
+
+  @override
+  void didPopNext() => _reloadQuietly();
+
+  /// Refetches the row behind the current grid. Skipped once more than one
+  /// page is loaded: starting over would throw the scroll position away.
+  void _reloadQuietly() {
+    if (!mounted || !widget.hub.more || _items.length > _pageSize) return;
+    unawaited(_loadMoreItems());
   }
 
   Future<void> _loadSorts() async {
@@ -350,7 +397,8 @@ class _HubDetailScreenState extends State<HubDetailScreen>
       final message = localizedLoadErrorMessage(e, stackTrace, context: widget.hub.title);
       if (!mounted) return;
       setState(() {
-        _errorMessage = message;
+        // Keep what is already shown when a background reload fails.
+        if (_filteredItems.isEmpty) _errorMessage = message;
         _isLoading = false;
       });
     }

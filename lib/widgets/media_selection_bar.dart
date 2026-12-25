@@ -415,12 +415,13 @@ class _MediaSelectionBarState extends State<MediaSelectionBar> {
       'download' => await _download(),
       'remove_from_collection' => await _removeFromCollection(),
       'remove_from_continue_watching' => await _removeFromContinueWatching(),
+      'delete' => await _delete(),
       _ => false,
     };
   }
 
-  Widget _button(IconData icon, String tooltip, Future<bool> Function() action, {Color? color}) => IconButton(
-    icon: AppIcon(icon, fill: 1, color: color),
+  Widget _button(IconData icon, String tooltip, Future<bool> Function() action) => IconButton(
+    icon: AppIcon(icon, fill: 1),
     tooltip: tooltip,
     onPressed: () => unawaited(_run(action)),
   );
@@ -460,6 +461,13 @@ class _MediaSelectionBarState extends State<MediaSelectionBar> {
               value: 'remove_from_continue_watching',
               icon: Symbols.close_rounded,
               label: t.mediaMenu.removeFromContinueWatching,
+            ),
+          if (canDelete)
+            AppMenuItem(
+              value: 'delete',
+              icon: Symbols.delete_rounded,
+              label: onlyCollections ? t.collections.deleteCollection : t.common.delete,
+              destructive: true,
             ),
         ];
 
@@ -502,8 +510,6 @@ class _MediaSelectionBarState extends State<MediaSelectionBar> {
                     if (onlyTitles && canManageCollections)
                       _button(Symbols.collections_rounded, 'Zur Sammlung hinzufügen', _addToCollection),
                     if (canEdit) _button(Symbols.edit_rounded, t.metadataEdit.editMetadata, _edit),
-                    if (canDelete)
-                      _button(Symbols.delete_rounded, t.common.delete, _delete, color: colorScheme.error),
                     if (more.isNotEmpty)
                       Builder(
                         builder: (buttonContext) => IconButton(

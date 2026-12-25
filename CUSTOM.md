@@ -57,6 +57,15 @@ Untersammlung stecken, zählen nicht mit; das wird im Hintergrund nachgeladen.
 In „Durchsuchen“ und auf Sammlungsseiten lädt Runterziehen alles neu
 (inklusive Untersammlungen), ohne die App neu zu starten.
 
+## Automatisch neu laden
+
+Änderungen aus der App (bearbeiten, löschen, Sammlungen) meldet
+`lib/services/content_changes.dart`; Startseite, Durchsuchen, Sammlungsseiten
+und „alle anzeigen“ laden dann im Hintergrund neu, ohne Ladekreis und ohne die
+Scrollposition zu verlieren. Dasselbe passiert beim Wechseln auf eine Seite
+oder beim Zurückkommen (höchstens alle 5 s, auf dem Fernseher Startseite und
+Durchsuchen alle 60 s).
+
 ## Sammlungen bearbeiten
 
 Auf der Sammlungsseite (Stift-Symbol) und im Kontextmenü einer Sammlung lassen
@@ -123,7 +132,7 @@ Zurücksetzen: Einstellungen → Erweitert → „Gemerkte PINs vergessen“.
 
 Langer Druck (oder Rechtsklick) hakt eine Kachel an, weitere Tipps haken mehr
 an. Oben erscheint `lib/widgets/media_selection_bar.dart` mit: gesehen,
-Sammlung, bearbeiten (bei genau einer), löschen, „Mehr“. Zustand:
+Sammlung, bearbeiten (bei genau einer), „Mehr“ (dort auch Löschen). Zustand:
 `lib/services/media_selection.dart`. Zurück beendet die Auswahl. Der Fernseher
 behält das Menü in gekürzter Form (`MediaContextMenu.compact`).
 

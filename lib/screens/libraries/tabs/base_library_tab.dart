@@ -388,6 +388,12 @@ abstract class BaseLibraryTabState<T, W extends BaseLibraryTab<T>> extends State
     return loadItems();
   }
 
+  /// Custom fork: refetch in place, e.g. when the page is shown again.
+  void reloadQuietly({bool force = false}) {
+    if (!mounted || !_hasLoadedData) return;
+    unawaited(performLiveLibraryRefresh());
+  }
+
   /// Load the tab's items. Typically delegates to [runLoadTransaction].
   Future<void> loadItems();
 

@@ -617,7 +617,8 @@ class _LibrariesScreenState extends State<LibrariesScreen>
   void onTabShown() {
     if (_selectedLibraryGlobalKey == null) return;
     final Object? tabState = _getTabState(tabController.index);
-    if (tabState is BaseLibraryTabState) tabState.refreshIfLibraryContentStale();
+    // Custom fork: always refetch in place, not only after a server push.
+    if (tabState is BaseLibraryTabState) tabState.reloadQuietly();
   }
 
   @override

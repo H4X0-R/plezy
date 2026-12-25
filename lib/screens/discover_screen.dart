@@ -71,6 +71,7 @@ import '../widgets/companion_remote/remote_session_dialog.dart';
 import 'companion_remote/mobile_remote_screen.dart';
 import '../utils/custom_fork.dart';
 import '../services/custom_updater.dart';
+import '../services/content_changes.dart';
 
 class DiscoverScreen extends StatefulWidget {
   const DiscoverScreen({super.key});
@@ -93,7 +94,9 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   List<MediaItem> get _onDeck => _discover.onDeck;
   List<MediaHub> get _hubs => _discover.hubs;
   bool get _hasMoreContinueWatching => _discover.hasMoreContinueWatching;
-  bool get _isLoading => _discover.isLoading;
+  // Custom fork: a reload keeps the current rows on screen; the spinner is for
+  // a page that has nothing to show yet.
+  bool get _isLoading => _discover.isLoading && _onDeck.isEmpty && _hubs.isEmpty;
   bool get _areHubsLoading => _discover.areHubsLoading;
   String? get _errorMessage => _discover.errorMessage == null ? null : t.errors.unableToLoad(context: t.discover.title);
 
@@ -400,6 +403,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     _discover = context.read<DiscoverProvider>();
     _seenLoadGeneration = _discover.loadGeneration;
     _discover.addListener(_onDiscoverChanged);
+    ContentChanges.instance.addListener(_onContentChanged);
     _updateHubKeys();
     unawaited(_discover.load());
     _startAutoScroll();
@@ -517,6 +521,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   @override
   void dispose() {
     _discover.removeListener(_onDiscoverChanged);
+    ContentChanges.instance.removeListener(_onContentChanged);
     WidgetsBinding.instance.removeObserver(this);
     _autoScrollTimer?.cancel();
     _indicatorTimer?.cancel();
@@ -704,9 +709,26 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     // A stale-resume refresh must also refetch the home hubs; otherwise new
     // server-side media never appears until a restart (#1646). When fresh,
     // only Continue Watching refetches — one on-deck call, zero hub calls.
-    if (_discover.refreshIfStale()) return;
+    if (_reloadOnVisit() || _discover.refreshIfStale()) return;
     unawaited(_discover.refreshContinueWatching());
   }
+
+  DateTime? _lastVisitReload;
+
+  /// Custom fork: coming back to the home screen reloads all of it. Spaced out
+  /// further on the TV, whose hardware is slow to rebuild the rails.
+  bool _reloadOnVisit() {
+    if (_discover.isLoadInFlight) return false;
+    final now = DateTime.now();
+    final last = _lastVisitReload;
+    final spacing = Duration(seconds: PlatformDetector.isTV() ? 60 : 5);
+    if (last != null && now.difference(last) < spacing) return false;
+    _lastVisitReload = now;
+    unawaited(_discover.load());
+    return true;
+  }
+
+  void _onContentChanged() => unawaited(_discover.load());
 
   // Public method to fully reload all content (for profile switches)
   @override

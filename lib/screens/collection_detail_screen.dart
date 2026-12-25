@@ -17,7 +17,6 @@ import '../theme/mono_tokens.dart';
 import '../utils/app_logger.dart';
 import '../utils/content_utils.dart';
 import '../utils/deletion_notifier.dart';
-import '../utils/dialogs.dart';
 import '../utils/error_message_utils.dart';
 import '../utils/download_utils.dart';
 import '../utils/downloads_folder_actions.dart';
@@ -42,12 +41,14 @@ import 'metadata_edit_screen.dart';
 import '../media/media_kind.dart';
 import '../services/sub_collections.dart';
 import '../services/custom_updater.dart';
+import '../services/content_changes.dart';
+import '../navigation/profile_navigation_scope.dart';
 
 /// Screen to display the contents of a collection.
 ///
 /// Header follows the album/artist detail pages: the collection poster beside
 /// its title, item count, year span and summary, with the Play / Shuffle /
-/// Download / Delete row underneath. The collection's backdrop art washes the
+/// Download row underneath. The collection's backdrop art washes the
 /// header region and fades into the scaffold background before the grid.
 class CollectionDetailScreen extends StatefulWidget {
   final MediaItem collection;
@@ -70,7 +71,8 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         PaginatedItemLoader<MediaItem, CollectionDetailScreen>,
         PaginatedItemUpdatable<CollectionDetailScreen>,
         StandardPaginatedView<MediaItem, CollectionDetailScreen>,
-        DeletionAware<CollectionDetailScreen> {
+        DeletionAware<CollectionDetailScreen>,
+        RouteAware {
   static const int _pageSize = 200;
 
   /// Scroll offset where the pinned title starts fading in, and the distance
@@ -99,11 +101,61 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   /// collection row did not carry it.
   String? _resolvedLibraryTitle;
 
-  @override
-  MediaItem get mediaItem => widget.collection;
+  /// This collection as last read from the server; the widget's copy is the
+  /// state from when the page was opened.
+  MediaItem? _freshCollection;
+  MediaItem get _collection => _freshCollection ?? widget.collection;
+
+  RouteObserver<PageRoute<dynamic>>? _routeObserver;
+  PageRoute<dynamic>? _route;
 
   @override
-  String get title => widget.collection.title!;
+  void initState() {
+    super.initState();
+    ContentChanges.instance.addListener(_reloadQuietly);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final routeObserver = ProfileNavigationScope.of(context).routeObserver;
+    final route = ModalRoute.of(context);
+    if (route is! PageRoute<dynamic>) return;
+    if (route == _route && routeObserver == _routeObserver) return;
+    _routeObserver?.unsubscribe(this);
+    _route = route;
+    _routeObserver = routeObserver;
+    routeObserver.subscribe(this, route);
+  }
+
+  @override
+  void didPopNext() => _reloadQuietly();
+
+  /// Custom fork: refetch everything while the current content stays visible.
+  Future<void> _reloadQuietly() async {
+    if (!mounted || widget.isOffline || isLoading) return;
+    try {
+      final fresh = await mediaClient.fetchItem(widget.collection.id);
+      if (!mounted) return;
+      if (fresh != null) setState(() => _freshCollection = fresh);
+    } catch (e) {
+      appLogger.d('Could not refresh collection details', error: e);
+      if (!mounted) return;
+    }
+    if (isLoading) return;
+    if (loadedItems.isEmpty) return loadItems();
+    _filteredItems = null;
+    _subInfoFuture = _loadSubCollections();
+    final result = await repopulateLoadedRange(idOf: (item) => item.id);
+    if (!mounted || result == null) return;
+    setState(() => items = loadedItems.values.toList());
+  }
+
+  @override
+  MediaItem get mediaItem => _collection;
+
+  @override
+  String get title => _collection.title!;
 
   @override
   String get emptyMessage => t.collections.empty;
@@ -134,10 +186,15 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   Set<String>? get deletionIds => widget.isOffline ? null : const {};
 
   @override
-  void onDeletionEvent(DeletionEvent event) => loadItems();
+  void onDeletionEvent(DeletionEvent event) {
+    // Online, [ContentChanges] reloads the page in place.
+    if (widget.isOffline) loadItems();
+  }
 
   @override
   void dispose() {
+    ContentChanges.instance.removeListener(_reloadQuietly);
+    _routeObserver?.unsubscribe(this);
     disposePagination();
     disposeFocusResources();
     _summaryFocusNode.dispose();
@@ -147,18 +204,18 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   @override
   Future<LibraryPage<MediaItem>> fetchPage(int start, int size, AbortController? abort) async {
     if (widget.isOffline) {
-      final items = context.read<DownloadProvider>().downloadedCollectionItems(widget.collection.globalKey);
+      final items = context.read<DownloadProvider>().downloadedCollectionItems(_collection.globalKey);
       return LibraryPage(items: items.skip(start).take(size).toList(), totalCount: items.length, offset: start);
     }
     final info = await (_subInfoFuture ?? Future.value(_SubCollectionInfo.empty));
     if (info.members.isEmpty) {
       return mediaClient.fetchCollectionPage(
-        widget.collection.id,
+        _collection.id,
         start: start,
         size: size,
         abort: abort,
-        libraryId: widget.collection.libraryId,
-        libraryTitle: widget.collection.libraryTitle,
+        libraryId: _collection.libraryId,
+        libraryTitle: _collection.libraryTitle,
       );
     }
     final all = _filteredItems ??= await _loadItemsWithoutSubMembers(info);
@@ -169,9 +226,9 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   /// sub-collections; those are reached through the sub-collection instead.
   Future<List<MediaItem>> _loadItemsWithoutSubMembers(_SubCollectionInfo info) async {
     final page = await mediaClient.fetchCollectionPage(
-      widget.collection.id,
-      libraryId: widget.collection.libraryId,
-      libraryTitle: widget.collection.libraryTitle,
+      _collection.id,
+      libraryId: _collection.libraryId,
+      libraryTitle: _collection.libraryTitle,
     );
     return [
       for (final item in page.items)
@@ -195,7 +252,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       errorMessageFor: (error, stackTrace) =>
           localizedLoadErrorMessage(error, stackTrace, context: t.collections.collection),
       onLoaded: (loadedCount, totalCount) {
-        appLogger.d('Loaded $loadedCount of $totalCount items for collection: ${widget.collection.title}');
+        appLogger.d('Loaded $loadedCount of $totalCount items for collection: ${_collection.title}');
         autoFocusFirstItemAfterLoad();
       },
     );
@@ -206,17 +263,17 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     try {
       // Rows from some lists (e.g. the library grid) omit the library id;
       // the collection's own details always carry it.
-      var libraryId = widget.collection.libraryId;
-      if (libraryId == null || widget.collection.libraryTitle == null) {
-        final details = await mediaClient.fetchItem(widget.collection.id);
+      var libraryId = _collection.libraryId;
+      if (libraryId == null || _collection.libraryTitle == null) {
+        final details = await mediaClient.fetchItem(_collection.id);
         libraryId ??= details?.libraryId;
         final title = details?.libraryTitle;
-        if (title != null && widget.collection.libraryTitle == null && mounted) {
+        if (title != null && _collection.libraryTitle == null && mounted) {
           setState(() => _resolvedLibraryTitle = title);
         }
       }
       if (libraryId == null) {
-        appLogger.w('Sub-collections: no library id for ${widget.collection.title}');
+        appLogger.w('Sub-collections: no library id for ${_collection.title}');
         return _SubCollectionInfo.empty;
       }
       // Short reuse window so freshly edited labels show up when the
@@ -226,13 +283,13 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         SubCollectionIndex.forLibrary(mediaClient, libraryId, maxAge: const Duration(seconds: 30)),
         SubCollectionIndex.preloadTitleCounts(mediaClient),
       ).wait;
-      final subs = index.childrenOf(widget.collection);
+      final subs = index.childrenOf(_collection);
       final members = <String, MediaItem>{};
       for (final sub in subs) {
         final page = await mediaClient.fetchCollectionPage(
           sub.id,
           libraryId: libraryId,
-          libraryTitle: widget.collection.libraryTitle,
+          libraryTitle: _collection.libraryTitle,
         );
         for (final item in page.items) {
           members[item.id] = item;
@@ -241,7 +298,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       if (mounted) setState(() => _subCollections = subs);
       return _SubCollectionInfo(members);
     } catch (e) {
-      appLogger.w('Could not load sub-collections for ${widget.collection.title}', error: e);
+      appLogger.w('Could not load sub-collections for ${_collection.title}', error: e);
       return _SubCollectionInfo.empty;
     }
   }
@@ -252,7 +309,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       final libraries = await client.fetchLibraries();
       final inShowLibrary = libraries.any((l) => l.id == libraryId && l.kind == MediaKind.show);
       if (mounted && inShowLibrary != _inShowLibrary) setState(() => _inShowLibrary = inShowLibrary);
-      final matches = await SubCollectionIndex.sameNamedInOtherLibraries(client, widget.collection, libraryId);
+      final matches = await SubCollectionIndex.sameNamedInOtherLibraries(client, _collection, libraryId);
       final sections = <_RelatedSection>[];
       final relatedSubs = <MediaItem>[];
       for (final match in matches) {
@@ -301,7 +358,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         _relatedSubCollections = relatedSubs;
       });
     } catch (e) {
-      appLogger.w('Could not load same-named collections for ${widget.collection.title}', error: e);
+      appLogger.w('Could not load same-named collections for ${_collection.title}', error: e);
     }
   }
 
@@ -348,7 +405,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
           sliver: buildFocusableGrid(
             items: subs,
             onRefresh: (_) {},
-            onListRefresh: loadItems,
+            onListRefresh: ContentChanges.instance.changed,
             indexOffset: offset,
             previousSectionStart: previousStart,
           ),
@@ -403,7 +460,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       ...buildSyncRuleActions(
         context,
         ruleKey: ruleKey,
-        displayTitle: widget.collection.displayTitle,
+        displayTitle: _collection.displayTitle,
         hasRule: hasRule,
         showDownload: true,
         onDownload: _downloadCollection,
@@ -420,27 +477,20 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       // Custom fork: edit name, sort title and labels right here.
       if (supportsMetadataEdit(mediaClient, MediaKind.collection))
         FocusableAction(icon: Symbols.edit_rounded, tooltip: t.metadataEdit.editMetadata, onPressed: _editCollection),
-      FocusableAction(
-        icon: Symbols.delete_rounded,
-        tooltip: t.common.delete,
-        onPressed: _deleteCollection,
-        iconColor: Colors.red,
-      ),
     ];
   }
 
   Future<void> _editCollection() async {
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => MetadataEditScreen(metadata: widget.collection)));
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => MetadataEditScreen(metadata: _collection)));
     if (!mounted) return;
     // Labels decide sub-collections; re-read everything after an edit.
-    SubCollectionIndex.invalidate();
-    await loadItems();
+    ContentChanges.instance.changed();
   }
 
   /// The offline header actions: mark the downloaded titles watched or
   /// unwatched, and delete them.
   List<FocusableAction> _downloadsFolderActions() {
-    final folderKey = widget.collection.globalKey;
+    final folderKey = _collection.globalKey;
     final allWatched = context.select<DownloadProvider, bool>(
       (provider) => provider.downloadedCollectionItems(folderKey).every((item) => item.isWatched),
     );
@@ -449,7 +499,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         FocusableAction(
           icon: allWatched ? Symbols.remove_circle_outline_rounded : Symbols.check_circle_outline_rounded,
           tooltip: allWatched ? t.mediaMenu.markAsUnwatched : t.mediaMenu.markAsWatched,
-          onPressed: () => setDownloadsFolderWatched(context, widget.collection, watched: !allWatched),
+          onPressed: () => setDownloadsFolderWatched(context, _collection, watched: !allWatched),
         ),
       FocusableAction(
         icon: Symbols.delete_rounded,
@@ -461,13 +511,13 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   }
 
   Future<void> _deleteDownloads() async {
-    final deleted = await deleteDownloadsFolder(context, widget.collection);
+    final deleted = await deleteDownloadsFolder(context, _collection);
     if (deleted && mounted) Navigator.pop(context);
   }
 
   /// The downloaded copy of [artworkPath] in offline mode, else null.
   String? _offlineArtworkPath(String? artworkPath) {
-    final serverId = serverIdOrNull(widget.collection.serverId);
+    final serverId = serverIdOrNull(_collection.serverId);
     if (!widget.isOffline || serverId == null) return null;
     return context.read<DownloadProvider>().getArtworkLocalPath(serverId, artworkPath);
   }
@@ -484,51 +534,20 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       downloadProvider: context.read<DownloadProvider>(),
       fetchItems: () => fetchAllCollectionItemsPaged(
         mediaClient,
-        widget.collection.id,
-        libraryId: widget.collection.libraryId,
-        libraryTitle: widget.collection.libraryTitle,
+        _collection.id,
+        libraryId: _collection.libraryId,
+        libraryTitle: _collection.libraryTitle,
       ),
-      rootMetadata: widget.collection,
+      rootMetadata: _collection,
       targetType: ContentTypes.collection,
     );
-  }
-
-  Future<void> _deleteCollection() async {
-    final confirmed = await showDeleteConfirmation(
-      context,
-      title: t.collections.deleteCollection,
-      message: t.collections.deleteConfirm(title: widget.collection.displayTitle),
-    );
-
-    if (!confirmed) return;
-    if (!mounted) return;
-
-    try {
-      // Backend-neutral [deleteCollection] reads `libraryId` from the
-      // [MediaItem] for Plex's section-id; Jellyfin ignores it.
-      final success = await mediaClient.deleteCollection(widget.collection);
-
-      if (!mounted) return;
-
-      if (success) {
-        showSuccessSnackBar(context, t.collections.deleted);
-        Navigator.pop(context, true);
-      } else {
-        showErrorSnackBar(context, t.collections.deleteFailed);
-      }
-    } catch (e) {
-      appLogger.e('Failed to delete collection', error: e);
-      if (mounted) {
-        showErrorSnackBar(context, t.collections.deleteFailedWithError(error: localizedErrorReason(e)));
-      }
-    }
   }
 
   /// "10 items · 2007–2013 · PG-13". The year span is only shown once every
   /// item is loaded, so a partially fetched collection never reports a range
   /// narrower than the truth.
   String _metaLine() {
-    final count = totalSize > 0 ? totalSize : (widget.collection.childCount ?? 0);
+    final count = totalSize > 0 ? totalSize : (_collection.childCount ?? 0);
     final parts = <String>[count == 1 ? t.playlists.oneItem : t.playlists.itemCount(count: count)];
     if (totalSize > 0 && loadedItems.length == totalSize) {
       final years = loadedItems.values.map((i) => i.year).nonNulls.toList();
@@ -538,7 +557,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         parts.add(lo == hi ? '$lo' : '$lo–$hi');
       }
     }
-    final rating = widget.collection.contentRating;
+    final rating = _collection.contentRating;
     if (rating != null && rating.isNotEmpty) parts.add(rating);
     return parts.join('  ·  ');
   }
@@ -549,8 +568,8 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       borderRadius: BorderRadius.circular(16),
       child: OptimizedMediaImage(
         client: widget.isOffline ? null : mediaClient,
-        imagePath: widget.collection.thumbPath,
-        localFilePath: _offlineArtworkPath(widget.collection.thumbPath),
+        imagePath: _collection.thumbPath,
+        localFilePath: _offlineArtworkPath(_collection.thumbPath),
         imageType: square ? ImageType.square : ImageType.poster,
         width: square ? height : height * 2 / 3,
         height: height,
@@ -562,14 +581,14 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   Widget _buildInfo(BuildContext context, {required bool centered, required bool isTv}) {
     final theme = Theme.of(context);
     final tk = tokens(context);
-    final summary = widget.collection.summary;
+    final summary = _collection.summary;
     final align = centered ? TextAlign.center : TextAlign.start;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
       children: [
         Text(
-          widget.collection.displayTitle,
+          _collection.displayTitle,
           style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold, fontSize: isTv ? 34 : null),
           textAlign: align,
         ),
@@ -653,9 +672,9 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     final theme = Theme.of(context);
     final bg = theme.scaffoldBackgroundColor;
     final containerAspect = size.width / height;
-    final artPaths = widget.collection.heroArtCandidates(containerAspectRatio: containerAspect);
+    final artPaths = _collection.heroArtCandidates(containerAspectRatio: containerAspect);
     final usePoster = artPaths.isEmpty;
-    final paths = usePoster ? [?widget.collection.thumbPath] : artPaths;
+    final paths = usePoster ? [?_collection.thumbPath] : artPaths;
     if (paths.isEmpty) return const SizedBox.shrink();
 
     // A poster standing in for a missing backdrop only reads behind a heavy
@@ -667,8 +686,8 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     Widget art = flattenPoster
         ? ColoredBox(color: theme.colorScheme.surfaceContainerHighest)
         : CyclingMediaBackdrop(
-            mediaKey: widget.collection.globalKey,
-            imagePaths: usePoster ? paths : widget.collection.heroRotationPaths(containerAspectRatio: containerAspect),
+            mediaKey: _collection.globalKey,
+            imagePaths: usePoster ? paths : _collection.heroRotationPaths(containerAspectRatio: containerAspect),
             fallbackImagePaths: paths,
             client: widget.isOffline ? null : mediaClient,
             localArtworkPathResolver: widget.isOffline ? _offlineArtworkPath : null,
@@ -752,7 +771,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
             padding: EdgeInsets.only(top: statusBar),
             child: Center(
               child: Text(
-                widget.collection.displayTitle,
+                _collection.displayTitle,
                 style: theme.textTheme.titleLarge,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -805,7 +824,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         if (totalSize > 0 && (subs.isNotEmpty || _relatedSections.isNotEmpty))
           _buildSectionTitle(
             context,
-            widget.collection.libraryTitle ?? _resolvedLibraryTitle ?? t.libraries.groupings.all,
+            _collection.libraryTitle ?? _resolvedLibraryTitle ?? t.libraries.groupings.all,
             inset: isTv ? inset : 16,
             isTv: isTv,
           ),
@@ -817,8 +836,8 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
               itemAt: (index) => loadedItems[index],
               onRefresh: updateItem,
               onSkeletonVisible: (index) => ensureIndexLoaded(index, pageSize: _pageSize),
-              collectionId: widget.isOffline ? null : widget.collection.id,
-              onListRefresh: loadItems,
+              collectionId: widget.isOffline ? null : _collection.id,
+              onListRefresh: widget.isOffline ? loadItems : ContentChanges.instance.changed,
               isOffline: widget.isOffline,
               shape: _isMusic ? CardShape.square : null,
             ),

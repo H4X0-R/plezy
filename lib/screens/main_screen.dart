@@ -1749,6 +1749,9 @@ class _MainScreenState extends State<MainScreen>
     if (_currentTab == NavigationTabId.discover) {
       _onScreen<TabVisibilityAware>(NavigationTabId.discover, (screen) => screen.onTabShown());
       _onDiscoverBecameVisible();
+    } else if (_currentTab == NavigationTabId.libraries && !_isOffline) {
+      // Custom fork: coming back from a page refetches the grid in place.
+      _onScreen<TabVisibilityAware>(NavigationTabId.libraries, (screen) => screen.onTabShown());
     }
   }
 
