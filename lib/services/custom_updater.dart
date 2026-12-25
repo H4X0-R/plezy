@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import '../utils/app_logger.dart';
 import '../utils/dialogs.dart';
 import '../utils/snackbar_helper.dart';
+import '../widgets/custom_update_progress_dialog.dart';
 
 /// Custom fork: build number and flavor, injected by the custom workflow.
 const int customBuildNumber = int.fromEnvironment('CUSTOM_BUILD');
@@ -82,19 +85,29 @@ class CustomUpdater {
     );
     if (!confirmed) return;
 
-    final progressCtx = navigatorKey.currentContext;
-    if (progressCtx != null && progressCtx.mounted) {
-      showAppSnackBar(progressCtx, 'Update wird geladen…', duration: const Duration(seconds: 30));
-    }
+    final job = _UpdateDownload(
+      url: Uri.parse('$customUpdateBase/$file'),
+      fileName: file,
+      sha256Hex: sha256Hex,
+      expectedSize: (entry['size'] as num?)?.toInt(),
+    );
+    final closeDialog = _showProgressDialog(navigatorKey, job);
 
     try {
-      final downloaded = await _download(Uri.parse('$customUpdateBase/$file'), file, sha256Hex);
+      final File downloaded;
+      try {
+        downloaded = await job.run();
+      } finally {
+        closeDialog();
+      }
       if (Platform.isAndroid) {
         final ok = await _channel.invokeMethod<bool>('installApk', {'path': downloaded.path}) ?? false;
         if (!ok) throw Exception('Installer konnte nicht geöffnet werden');
       } else if (Platform.isWindows) {
         await _installWindows(downloaded);
       }
+    } on _UpdateCancelled {
+      appLogger.i('Custom update cancelled by user');
     } catch (e, st) {
       appLogger.e('Custom update failed', error: e, stackTrace: st);
       final errCtx = navigatorKey.currentContext;
@@ -102,28 +115,31 @@ class CustomUpdater {
     }
   }
 
-  static Future<File> _download(Uri url, String fileName, String? sha256Hex) async {
-    final dir = await getTemporaryDirectory();
-    final target = File('${dir.path}${Platform.pathSeparator}$fileName');
-    final partial = File('${target.path}.part');
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
-    try {
-      final response = await (await client.getUrl(url)).close();
-      if (response.statusCode != 200) throw HttpException('HTTP ${response.statusCode}', uri: url);
-      final sink = partial.openWrite();
-      await response.pipe(sink);
-    } finally {
-      client.close(force: true);
+  /// Shows the progress dialog and returns a function that closes exactly this
+  /// dialog. The function may be called any number of times.
+  static VoidCallback _showProgressDialog(GlobalKey<NavigatorState> navigatorKey, _UpdateDownload job) {
+    final navigator = navigatorKey.currentState;
+    if (navigator == null || !navigator.mounted) return () {};
+
+    late final DialogRoute<void> route;
+    void close() {
+      // Remove the exact route: something else may be on top of it by now.
+      if (navigator.mounted && route.isActive) navigator.removeRoute(route);
     }
-    if (sha256Hex != null && sha256Hex.isNotEmpty) {
-      final digest = await sha256.bind(partial.openRead()).first;
-      if (digest.toString().toLowerCase() != sha256Hex.toLowerCase()) {
-        await partial.delete();
-        throw Exception('Prüfsumme stimmt nicht');
-      }
-    }
-    if (await target.exists()) await target.delete();
-    return partial.rename(target.path);
+
+    route = DialogRoute<void>(
+      context: navigator.context,
+      barrierDismissible: false,
+      builder: (_) => CustomUpdateProgressDialog(
+        progress: job.progress,
+        onCancel: () {
+          job.cancel();
+          close();
+        },
+      ),
+    );
+    unawaited(navigator.push(route));
+    return close;
   }
 
   /// Windows: a hidden PowerShell script waits for Plezy to exit, unpacks the
@@ -174,3 +190,112 @@ Start-Process -FilePath $Exe -WorkingDirectory $Dest
     exit(0);
   }
 }
+
+class _UpdateCancelled implements Exception {
+  const _UpdateCancelled();
+}
+
+/// One cancellable download with progress and checksum verification.
+class _UpdateDownload {
+  _UpdateDownload({required this.url, required this.fileName, this.sha256Hex, this.expectedSize});
+
+  /// No data for this long counts as a failed download.
+  static const _stallTimeout = Duration(seconds: 30);
+  static const _progressInterval = Duration(milliseconds: 100);
+  static const _writeBufferSize = 1024 * 1024;
+
+  final Uri url;
+  final String fileName;
+  final String? sha256Hex;
+
+  /// Size from version.json, used when the server sends no Content-Length.
+  final int? expectedSize;
+
+  final ValueNotifier<CustomUpdateProgress> progress = ValueNotifier(const CustomUpdateProgress());
+  final HttpClient _client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+  bool _cancelled = false;
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    // Aborts a pending request or a running transfer right away.
+    _client.close(force: true);
+  }
+
+  void _throwIfCancelled() {
+    if (_cancelled) throw const _UpdateCancelled();
+  }
+
+  Future<File> run() async {
+    final dir = await getTemporaryDirectory();
+    final target = File('${dir.path}${Platform.pathSeparator}$fileName');
+    final partial = File('${target.path}.part');
+    try {
+      await _transfer(partial);
+      _throwIfCancelled();
+      await _verify(partial);
+      _throwIfCancelled();
+      if (await target.exists()) await target.delete();
+      return await partial.rename(target.path);
+    } catch (_) {
+      try {
+        if (await partial.exists()) await partial.delete();
+      } catch (e) {
+        appLogger.d('Could not delete partial update: $e');
+      }
+      // Closing the client surfaces as a network error; report the real cause.
+      _throwIfCancelled();
+      rethrow;
+    } finally {
+      _client.close(force: true);
+    }
+  }
+
+  Future<void> _transfer(File partial) async {
+    _throwIfCancelled();
+    final request = await _client.getUrl(url).timeout(_stallTimeout);
+    final response = await request.close().timeout(_stallTimeout);
+    if (response.statusCode != 200) throw HttpException('HTTP ${response.statusCode}', uri: url);
+
+    final total = response.contentLength > 0 ? response.contentLength : expectedSize;
+    var received = 0;
+    progress.value = CustomUpdateProgress(totalBytes: total);
+
+    final sinceUpdate = Stopwatch()..start();
+    final buffer = BytesBuilder(copy: false);
+    final output = await partial.open(mode: FileMode.write);
+    try {
+      await for (final chunk in response.timeout(_stallTimeout)) {
+        _throwIfCancelled();
+        received += chunk.length;
+        buffer.add(chunk);
+        if (buffer.length >= _writeBufferSize) await output.writeFrom(buffer.takeBytes());
+        if (sinceUpdate.elapsed >= _progressInterval) {
+          sinceUpdate.reset();
+          progress.value = CustomUpdateProgress(receivedBytes: received, totalBytes: total);
+        }
+      }
+      if (buffer.isNotEmpty) await output.writeFrom(buffer.takeBytes());
+    } finally {
+      await output.close();
+    }
+    progress.value = CustomUpdateProgress(receivedBytes: received, totalBytes: total);
+  }
+
+  Future<void> _verify(File partial) async {
+    final expected = sha256Hex;
+    if (expected == null || expected.isEmpty) return;
+    progress.value = CustomUpdateProgress(
+      receivedBytes: progress.value.receivedBytes,
+      totalBytes: progress.value.totalBytes,
+      verifying: true,
+    );
+    final actual = await _sha256OfFile(partial.path);
+    if (actual.toLowerCase() != expected.toLowerCase()) throw Exception('Prüfsumme stimmt nicht');
+  }
+}
+
+/// Hashes in a background isolate so the UI stays smooth on slow devices.
+/// Top level so the closure captures nothing but the path.
+Future<String> _sha256OfFile(String path) =>
+    Isolate.run(() async => (await sha256.bind(File(path).openRead()).first).toString());

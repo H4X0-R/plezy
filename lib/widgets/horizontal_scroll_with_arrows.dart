@@ -3,6 +3,7 @@ import 'package:plezy/widgets/app_icon.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import '../theme/mono_tokens.dart';
 import '../utils/platform_detector.dart';
+import 'focusable_tab_chip.dart';
 
 /// A wrapper widget that adds hover-activated navigation arrows to horizontal scrolling content.
 /// The arrows only appear on desktop/web platforms and hide at scroll boundaries.
@@ -140,31 +141,9 @@ class _HorizontalScrollWithArrowsState extends State<HorizontalScrollWithArrows>
     );
   }
 
-  /// Custom fork: arrow that is visible whenever there is more to scroll to.
-  Widget _buildPersistentArrow({
-    required bool left,
-    required IconData icon,
-    required VoidCallback onPressed,
-    required bool canScroll,
-  }) {
-    return Positioned(
-      left: left ? 0 : null,
-      right: left ? null : 0,
-      top: 0,
-      bottom: 0,
-      child: IgnorePointer(
-        ignoring: !canScroll,
-        child: AnimatedOpacity(
-          opacity: canScroll ? 1.0 : 0.0,
-          duration: const Duration(milliseconds: 200),
-          child: Center(
-            child: _NavigationArrow(icon: icon, onPressed: onPressed, size: 36),
-          ),
-        ),
-      ),
-    );
-  }
-
+  /// Custom fork: arrows in their own space at the edges. The content is cut
+  /// off before a visible arrow, so the two never overlap. Clipping instead of
+  /// resizing keeps the content from jumping when an arrow comes or goes.
   Widget _buildWithPersistentArrows(Widget child) {
     return NotificationListener<ScrollMetricsNotification>(
       onNotification: (_) {
@@ -173,35 +152,29 @@ class _HorizontalScrollWithArrowsState extends State<HorizontalScrollWithArrows>
       },
       child: Stack(
         children: [
-          // Fade the content out below a visible arrow.
-          ShaderMask(
-            blendMode: BlendMode.dstIn,
-            shaderCallback: (bounds) {
-              final fade = bounds.width <= 0 ? 0.0 : (64 / bounds.width).clamp(0.0, 0.4);
-              return LinearGradient(
-                colors: [
-                  _canScrollLeft ? Colors.transparent : Colors.black,
-                  Colors.black,
-                  Colors.black,
-                  _canScrollRight ? Colors.transparent : Colors.black,
-                ],
-                stops: [0, fade, 1 - fade, 1],
-              ).createShader(bounds);
-            },
+          ClipRect(
+            clipper: _EdgeClipper(
+              left: _canScrollLeft ? _edgeArrowWidth + _edgeArrowGap : 0,
+              right: _canScrollRight ? _edgeArrowWidth + _edgeArrowGap : 0,
+            ),
             child: child,
           ),
-          _buildPersistentArrow(
-            left: true,
-            icon: Symbols.chevron_left_rounded,
-            onPressed: _scrollLeft,
-            canScroll: _canScrollLeft,
-          ),
-          _buildPersistentArrow(
-            left: false,
-            icon: Symbols.chevron_right_rounded,
-            onPressed: _scrollRight,
-            canScroll: _canScrollRight,
-          ),
+          if (_canScrollLeft)
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: _edgeArrowWidth,
+              child: _EdgeArrow(icon: Symbols.chevron_left_rounded, onPressed: _scrollLeft),
+            ),
+          if (_canScrollRight)
+            Positioned(
+              right: 0,
+              top: 0,
+              bottom: 0,
+              width: _edgeArrowWidth,
+              child: _EdgeArrow(icon: Symbols.chevron_right_rounded, onPressed: _scrollRight),
+            ),
         ],
       ),
     );
@@ -249,13 +222,59 @@ class _HorizontalScrollWithArrowsState extends State<HorizontalScrollWithArrows>
   }
 }
 
+const double _edgeArrowWidth = 36;
+const double _edgeArrowGap = 8;
+
+class _EdgeClipper extends CustomClipper<Rect> {
+  final double left;
+  final double right;
+
+  const _EdgeClipper({required this.left, required this.right});
+
+  @override
+  Rect getClip(Size size) {
+    final end = size.width - right;
+    return Rect.fromLTRB(left, 0, end < left ? left : end, size.height);
+  }
+
+  @override
+  bool shouldReclip(_EdgeClipper oldClipper) => oldClipper.left != left || oldClipper.right != right;
+}
+
+/// Arrow tile styled like an unselected [FocusableTabChip].
+class _EdgeArrow extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onPressed;
+
+  const _EdgeArrow({required this.icon, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = FocusableTabChip.idleColors(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Same corners as the chips: 12 with posters, pill-shaped without.
+        final radius = BorderRadius.circular(constraints.maxHeight > 60 ? 12 : 18);
+        return Material(
+          color: colors.background,
+          borderRadius: radius,
+          child: InkWell(
+            borderRadius: radius,
+            canRequestFocus: false,
+            onTap: onPressed,
+            child: Center(child: AppIcon(icon, fill: 1, color: colors.foreground, size: 24)),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _NavigationArrow extends StatefulWidget {
   final IconData icon;
   final VoidCallback onPressed;
 
-  final double size;
-
-  const _NavigationArrow({required this.icon, required this.onPressed, this.size = 48});
+  const _NavigationArrow({required this.icon, required this.onPressed});
 
   @override
   State<_NavigationArrow> createState() => _NavigationArrowState();
@@ -276,14 +295,14 @@ class _NavigationArrowState extends State<_NavigationArrow> {
         },
         onTapCancel: () => setState(() => _isPressed = false),
         child: Container(
-          width: widget.size,
-          height: widget.size,
+          width: 48,
+          height: 48,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: Colors.black.withValues(alpha: _isPressed ? 0.9 : 0.7),
             boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 8, spreadRadius: 0)],
           ),
-          child: AppIcon(widget.icon, fill: 1, color: Colors.white, size: widget.size * 2 / 3),
+          child: AppIcon(widget.icon, fill: 1, color: Colors.white, size: 32),
         ),
       ),
     );

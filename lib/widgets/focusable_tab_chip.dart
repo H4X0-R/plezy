@@ -80,6 +80,19 @@ class FocusableTabChip extends StatefulWidget {
     this.topImage,
   });
 
+  /// Custom fork: colors of a chip that is neither selected nor focused, so
+  /// neighbouring controls (scroll arrows) can match it.
+  static ({Color background, Color foreground}) idleColors(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    if (PlatformDetector.isTV()) {
+      return (
+        background: colorScheme.secondaryContainer.withValues(alpha: 0.38),
+        foreground: colorScheme.onSecondaryContainer,
+      );
+    }
+    return (background: colorScheme.surfaceContainerHighest, foreground: colorScheme.onSurfaceVariant);
+  }
+
   @override
   State<FocusableTabChip> createState() => _FocusableTabChipState();
 }
@@ -131,13 +144,9 @@ class _FocusableTabChipState extends State<FocusableTabChip> with FocusableChipS
       foregroundColor = colorScheme.onPrimary;
     } else {
       // Neither selected nor focused
-      if (PlatformDetector.isTV()) {
-        backgroundColor = colorScheme.secondaryContainer.withValues(alpha: 0.38);
-        foregroundColor = colorScheme.onSecondaryContainer;
-      } else {
-        backgroundColor = colorScheme.surfaceContainerHighest;
-        foregroundColor = colorScheme.onSurfaceVariant;
-      }
+      final idle = FocusableTabChip.idleColors(context);
+      backgroundColor = idle.background;
+      foregroundColor = idle.foreground;
     }
 
     final isHighlighted = showFocus || widget.isSelected;
