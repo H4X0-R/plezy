@@ -198,6 +198,16 @@ String formatFullDate(String dateString) {
   }
 }
 
+/// Custom fork: numbers only, e.g. "1.2.2000" in German (`DateFormat.yMd`).
+/// If there is any error, `dateString` is returned as is
+String formatNumericDate(String dateString) {
+  try {
+    return DateFormat.yMd(LocaleSettings.currentLocale.intlLocaleName).format(DateTime.parse(dateString));
+  } catch (e) {
+    return dateString;
+  }
+}
+
 /// Like [formatFullDate] but uses an abbreviated month name (`DateFormat.yMMMd`)
 /// to keep the result compact for space-constrained, single-line layouts.
 /// If there is any error, `dateString` is returned as is

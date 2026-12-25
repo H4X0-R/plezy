@@ -81,7 +81,7 @@ class _EpisodeCardState extends State<EpisodeCard> with ContextMenuTapMixin<Epis
 
     if (episode.originallyAvailableAt != null) {
       addSeparator();
-      children.add(Text(formatFullDate(episode.originallyAvailableAt!), style: mutedStyle));
+      children.add(Text(formatNumericDate(episode.originallyAvailableAt!), style: mutedStyle));
     }
 
     if (episode.userRating != null && episode.userRating! > 0) {
@@ -125,7 +125,8 @@ class _EpisodeCardState extends State<EpisodeCard> with ContextMenuTapMixin<Epis
   Widget _buildContent(BuildContext context, {required bool hideSpoilers}) {
     final episode = _effectiveEpisode(context);
     final shouldBlur = hideSpoilers && episode.shouldHideSpoiler;
-    final qualityLabels = [...buildMediaQualityLabels(episode), ?buildMediaSizeLabel(episode)];
+    // Custom fork: picture quality only, no audio format and no file size.
+    final qualityLabels = buildMediaQualityLabels(episode, includeAudio: false);
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),

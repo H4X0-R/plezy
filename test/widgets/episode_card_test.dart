@@ -80,7 +80,7 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('shows file size alongside media quality labels', (tester) async {
+  testWidgets('shows picture quality without file size or audio format', (tester) async {
     final episode = testMediaItem(
       id: 'sized_episode',
       backend: MediaBackend.plex,
@@ -107,9 +107,9 @@ void main() {
 
     await _pumpEpisodeCard(tester, episode);
 
-    final metadataWrap = find.ancestor(of: find.text('1.50 GB'), matching: find.byType(Wrap));
-    expect(metadataWrap, findsOneWidget);
-    expect(find.descendant(of: metadataWrap, matching: find.text('EAC3 5.1')), findsOneWidget);
+    expect(find.text('1080p'), findsOneWidget);
+    expect(find.text('1.50 GB'), findsNothing);
+    expect(find.text('EAC3 5.1'), findsNothing);
   });
 
   testWidgets('downloaded episode shows the resume progress bar', (tester) async {

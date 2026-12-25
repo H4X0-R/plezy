@@ -5,7 +5,7 @@ import 'codec_utils.dart';
 import 'resolution_label.dart';
 import 'formatters.dart';
 
-List<String> buildMediaQualityLabels(MediaItem item, {int versionIndex = 0}) {
+List<String> buildMediaQualityLabels(MediaItem item, {int versionIndex = 0, bool includeAudio = true}) {
   final version = _selectedVersion(item.mediaVersions, versionIndex);
   if (version == null) return const [];
 
@@ -19,6 +19,8 @@ List<String> buildMediaQualityLabels(MediaItem item, {int versionIndex = 0}) {
   } else if (video?.hdr == true) {
     labels.add('HDR');
   }
+
+  if (!includeAudio) return labels;
 
   final audio = _selectedAudioStream(version);
   final audioLabel = _formatAudio(audio);
