@@ -2602,6 +2602,8 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
 
     return HorizontalScrollWithArrows(
       controller: _seasonTabsScrollController,
+      // Custom fork: show that there are more seasons than fit on screen.
+      alwaysShowArrows: true,
       builder: (scrollController) => SingleChildScrollView(
         controller: scrollController,
         scrollDirection: Axis.horizontal,

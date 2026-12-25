@@ -14,11 +14,16 @@ class HorizontalScrollWithArrows extends StatefulWidget {
   final double scrollAmount;
   final ScrollController? controller;
 
+  /// Custom fork: show the arrows on every platform without hovering, as a
+  /// hint that there is more content past the edge.
+  final bool alwaysShowArrows;
+
   const HorizontalScrollWithArrows({
     super.key,
     required this.builder,
     this.scrollAmount = 0.8, // Scroll by 80% of viewport width by default
     this.controller,
+    this.alwaysShowArrows = false,
   });
 
   @override
@@ -38,7 +43,7 @@ class _HorizontalScrollWithArrowsState extends State<HorizontalScrollWithArrows>
     super.initState();
     _ownsController = widget.controller == null;
     _scrollController = widget.controller ?? ScrollController();
-    _listensForScrollState = PlatformDetector.isDesktopOS();
+    _listensForScrollState = widget.alwaysShowArrows || PlatformDetector.isDesktopOS();
     if (_listensForScrollState) {
       _scrollController.addListener(_updateScrollState);
       WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollState());
@@ -88,8 +93,8 @@ class _HorizontalScrollWithArrowsState extends State<HorizontalScrollWithArrows>
 
     final position = _scrollController.position;
     final isScrollable = position.maxScrollExtent > 0;
-    final newLeft = isScrollable && position.pixels > 0;
-    final newRight = isScrollable && position.pixels < position.maxScrollExtent;
+    final newLeft = isScrollable && position.pixels > 1;
+    final newRight = isScrollable && position.pixels < position.maxScrollExtent - 1;
     if (newLeft != _canScrollLeft || newRight != _canScrollRight) {
       setState(() {
         _canScrollLeft = newLeft;
@@ -135,9 +140,78 @@ class _HorizontalScrollWithArrowsState extends State<HorizontalScrollWithArrows>
     );
   }
 
+  /// Custom fork: arrow that is visible whenever there is more to scroll to.
+  Widget _buildPersistentArrow({
+    required bool left,
+    required IconData icon,
+    required VoidCallback onPressed,
+    required bool canScroll,
+  }) {
+    return Positioned(
+      left: left ? 0 : null,
+      right: left ? null : 0,
+      top: 0,
+      bottom: 0,
+      child: IgnorePointer(
+        ignoring: !canScroll,
+        child: AnimatedOpacity(
+          opacity: canScroll ? 1.0 : 0.0,
+          duration: const Duration(milliseconds: 200),
+          child: Center(
+            child: _NavigationArrow(icon: icon, onPressed: onPressed, size: 36),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWithPersistentArrows(Widget child) {
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (_) {
+        _updateScrollState();
+        return false;
+      },
+      child: Stack(
+        children: [
+          // Fade the content out below a visible arrow.
+          ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (bounds) {
+              final fade = bounds.width <= 0 ? 0.0 : (64 / bounds.width).clamp(0.0, 0.4);
+              return LinearGradient(
+                colors: [
+                  _canScrollLeft ? Colors.transparent : Colors.black,
+                  Colors.black,
+                  Colors.black,
+                  _canScrollRight ? Colors.transparent : Colors.black,
+                ],
+                stops: [0, fade, 1 - fade, 1],
+              ).createShader(bounds);
+            },
+            child: child,
+          ),
+          _buildPersistentArrow(
+            left: true,
+            icon: Symbols.chevron_left_rounded,
+            onPressed: _scrollLeft,
+            canScroll: _canScrollLeft,
+          ),
+          _buildPersistentArrow(
+            left: false,
+            icon: Symbols.chevron_right_rounded,
+            onPressed: _scrollRight,
+            canScroll: _canScrollRight,
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final child = widget.builder(_scrollController);
+
+    if (widget.alwaysShowArrows) return _buildWithPersistentArrows(child);
 
     // Hover arrows need a mouse; isDesktop(context) is also true on TV where
     // the MouseRegion + scroll-notification machinery is dead weight per row.
@@ -179,7 +253,9 @@ class _NavigationArrow extends StatefulWidget {
   final IconData icon;
   final VoidCallback onPressed;
 
-  const _NavigationArrow({required this.icon, required this.onPressed});
+  final double size;
+
+  const _NavigationArrow({required this.icon, required this.onPressed, this.size = 48});
 
   @override
   State<_NavigationArrow> createState() => _NavigationArrowState();
@@ -200,14 +276,14 @@ class _NavigationArrowState extends State<_NavigationArrow> {
         },
         onTapCancel: () => setState(() => _isPressed = false),
         child: Container(
-          width: 48,
-          height: 48,
+          width: widget.size,
+          height: widget.size,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: Colors.black.withValues(alpha: _isPressed ? 0.9 : 0.7),
             boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 8, spreadRadius: 0)],
           ),
-          child: AppIcon(widget.icon, fill: 1, color: Colors.white, size: 32),
+          child: AppIcon(widget.icon, fill: 1, color: Colors.white, size: widget.size * 2 / 3),
         ),
       ),
     );
