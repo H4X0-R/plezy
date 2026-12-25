@@ -22,6 +22,51 @@ void main() {
     addTearDown(database.close);
   });
 
+  test('saving a collection label accepts the capitalised spelling and leaves other edits pending', () async {
+    final updates = <Map<String, String>>[];
+    var labels = <String>[];
+    final client = testPlexClient(
+      serverId: ServerId('server-1'),
+      handler: (request) async {
+        if (request.method == 'PUT') {
+          updates.add(request.url.queryParameters);
+          labels = ['Parent:Marvel'];
+          return http.Response('{}', 200, headers: const {'content-type': 'application/json'});
+        }
+        return jsonResponse({
+          'MediaContainer': {
+            'Metadata': [
+              {
+                'ratingKey': 'c1',
+                'type': 'collection',
+                'title': 'Iron Man',
+                'librarySectionID': 1,
+                'Label': [
+                  for (final label in labels) {'tag': label},
+                ],
+              },
+            ],
+          },
+        });
+      },
+    );
+    addTearDown(client.close);
+
+    final adapter = PlexMetadataEditAdapter(client);
+    final draft = await adapter.load(
+      testMediaItem(id: 'c1', backend: MediaBackend.plex, kind: MediaKind.collection, libraryId: '1'),
+    );
+    draft.setValue('title', 'Iron Man Collection');
+    final field = adapter.schemaFor(draft).expand((s) => s.fields).firstWhere((f) => f.id == 'label');
+
+    expect(await adapter.saveTagField(draft, field, ['parent:Marvel']), isTrue);
+    expect(updates, hasLength(1));
+    expect(updates.single.containsKey('title.value'), isFalse);
+    expect(draft.values['label'], ['Parent:Marvel']);
+    expect(metadataEditFieldChanged(draft, field), isFalse);
+    expect(draft.fieldChanged('title'), isTrue);
+  });
+
   test('label suggestions come from the section label filter facet', () async {
     final client = testPlexClient(
       serverId: ServerId('server-1'),

@@ -257,6 +257,10 @@ class MediaContextMenu extends StatefulWidget {
   /// deletes the downloaded titles inside, never the server's collection.
   final bool isOffline;
 
+  /// Custom fork: the short menu for cards. The full one stays behind the
+  /// "more" button of the detail screen.
+  final bool compact;
+
   /// Extra entries appended after the standard actions.
   final List<MediaMenuExtraEntry> extraEntries;
 
@@ -271,6 +275,7 @@ class MediaContextMenu extends StatefulWidget {
     this.isInContinueWatching = false,
     this.collectionId,
     this.isOffline = false,
+    this.compact = false,
     this.extraEntries = const [],
   });
 
@@ -279,6 +284,18 @@ class MediaContextMenu extends StatefulWidget {
 }
 
 class MediaContextMenuState extends State<MediaContextMenu> {
+  /// Entries left out of the [MediaContextMenu.compact] menu.
+  static const _cardMenuOmits = {
+    'rate',
+    'play_version',
+    'fileinfo',
+    'play_external',
+    'show_link',
+    'match',
+    'unmatch',
+    'quick_tag',
+  };
+
   Offset? _tapPosition;
 
   bool _openedFromKeyboard = false;
@@ -418,6 +435,7 @@ class MediaContextMenuState extends State<MediaContextMenu> {
         : menu.isCollection || menu.isPlaylist
         ? _buildListMenuActions(context, menu)
         : _buildItemMenuActions(context, menu);
+    if (widget.compact) menuActions.removeWhere((action) => _cardMenuOmits.contains(action.value));
     for (var i = 0; i < widget.extraEntries.length; i++) {
       final entry = widget.extraEntries[i];
       menuActions.add(_MenuAction(value: 'extra_$i', icon: entry.icon, label: entry.label));
@@ -614,6 +632,9 @@ class MediaContextMenuState extends State<MediaContextMenu> {
           hasAnyDownload: false,
           downloadValue: menu.isPlaylist ? 'download_playlist' : 'download_collection',
         ),
+      // Custom fork: edit a collection without opening it first.
+      if (menu.isCollection && menu.canEditMetadata)
+        _MenuAction(value: 'edit_metadata', icon: Symbols.edit_rounded, label: t.metadataEdit.editMetadata),
       _MenuAction(value: 'delete', icon: Symbols.delete_rounded, label: t.common.delete, destructive: true),
     ];
   }
@@ -874,6 +895,14 @@ class MediaContextMenuState extends State<MediaContextMenu> {
         break;
       case 'remove_sync':
         await _handleRemoveSyncRule(context);
+        break;
+      case 'edit_metadata':
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(builder: (_) => MetadataEditScreen(metadata: menu.mediaItem!)),
+        );
+        LibraryRefreshNotifier().notifyCollectionsChanged();
+        _notifyListRefresh();
         break;
       case 'delete':
         await _handleDelete(context, menu.isCollection, menu.isPlaylist);
@@ -1632,7 +1661,7 @@ class MediaContextMenuState extends State<MediaContextMenu> {
         notifyChanged();
         final syncId = eagerSyncId(created);
         if (syncId != null) {
-          _triggerEagerSyncIfRuleExists(context, client.serverId, syncId);
+          triggerEagerSyncIfRuleExists(context, client.serverId, syncId);
         }
       } else {
         appLogger.e('Failed to create $kind - API returned null');
@@ -1648,7 +1677,7 @@ class MediaContextMenuState extends State<MediaContextMenu> {
         appLogger.d('Successfully added item(s) to $kind $result');
         showSuccessSnackBar(context, messages.added);
         notifyChanged();
-        _triggerEagerSyncIfRuleExists(context, client.serverId, result);
+        triggerEagerSyncIfRuleExists(context, client.serverId, result);
       } else {
         appLogger.e('Failed to add item(s) to $kind $result - API returned false');
         showErrorSnackBar(context, messages.addError);
@@ -1952,7 +1981,7 @@ class MediaContextMenuState extends State<MediaContextMenu> {
   /// Fire-and-forget: if a sync rule exists for the target list, run it now so
   /// newly-added items download immediately instead of waiting for the next
   /// cooldown-gated general pass. Fails silently — errors are logged only.
-  static void _triggerEagerSyncIfRuleExists(BuildContext context, ServerId serverId, String listId) {
+  static void triggerEagerSyncIfRuleExists(BuildContext context, ServerId serverId, String listId) {
     try {
       final downloadProvider = Provider.of<DownloadProvider>(context, listen: false);
       final client = Provider.of<MultiServerProvider>(context, listen: false).getClientForServer(serverId);

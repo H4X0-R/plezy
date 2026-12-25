@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:drift/native.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,7 +21,6 @@ import 'package:plezy/metadata_edit/metadata_edit_models.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/profiles/active_profile_provider.dart';
 import 'package:plezy/screens/metadata_edit_screen.dart';
-import 'package:plezy/services/file_picker_service.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/theme/mono_theme.dart';
@@ -160,6 +158,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(_tileText('Label', 'kids'), findsOneWidget);
+    // Tags are saved right away and leave nothing to save.
+    expect(requests.metadataUpdateCalls, 1);
+    expect(find.text('Metadata updated'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(MetadataEditScreen), findsNothing);
   });
 
   testWidgets('immediate failure rolls back its value and re-enables controls', (tester) async {
@@ -244,7 +248,7 @@ void main() {
     await tester.pump();
     expect(adapter.applyCalls, 1);
     expect(_dialogButton(tester, 'From URL').onPressed, isNull);
-    expect(_dialogButton(tester, 'Upload File').onPressed, isNull);
+    expect(find.text('Upload File'), findsNothing);
     expect(_dialogButton(tester, 'Cancel').onPressed, isNull);
 
     await tester.tap(find.text('Cancel'), warnIfMissed: false);
@@ -263,72 +267,6 @@ void main() {
     expect(find.text('Artwork updated'), findsOneWidget);
   });
 
-  testWidgets('upload failure keeps artwork dialog mounted and restores cancellation', (tester) async {
-    final picker = _FakeFilePicker()
-      ..queueResult(
-        FilePickerResult([
-          PlatformFile(name: 'poster.png', size: 3, bytes: Uint8List.fromList([1, 2, 3])),
-        ]),
-      );
-    FilePickerService.setDelegateForTesting(picker);
-    addTearDown(() => FilePickerService.setDelegateForTesting(null));
-
-    final adapter = _ArtworkAdapter()..uploadResult = Future<bool>.value(false);
-    final result = _DialogResult();
-    await _pumpArtworkDialog(tester, adapter, result);
-
-    await tester.tap(find.text('Upload File'));
-    await tester.pumpAndSettle();
-
-    expect(adapter.uploadCalls, 1);
-    expect(find.byType(ArtworkPickerDialog), findsOneWidget);
-    expect(find.text('Failed to update artwork'), findsOneWidget);
-    expect(_dialogButton(tester, 'Cancel').onPressed, isNotNull);
-
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(result.completions, 1);
-    expect(result.value, isNull);
-  });
-
-  testWidgets('picker cancellation and stale picker completion never start an upload', (tester) async {
-    final picker = _FakeFilePicker()..queueResult(null);
-    FilePickerService.setDelegateForTesting(picker);
-    addTearDown(() => FilePickerService.setDelegateForTesting(null));
-
-    final adapter = _ArtworkAdapter();
-    final firstResult = _DialogResult();
-    await _pumpArtworkDialog(tester, adapter, firstResult);
-
-    await tester.tap(find.text('Upload File'));
-    await tester.pumpAndSettle();
-    expect(adapter.uploadCalls, 0);
-    expect(find.byType(ArtworkPickerDialog), findsOneWidget);
-
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-
-    final pendingPicker = Completer<FilePickerResult?>();
-    picker.queueFuture(pendingPicker.future);
-    final staleResult = _DialogResult();
-    await _pumpArtworkDialog(tester, adapter, staleResult);
-    await tester.tap(find.text('Upload File'));
-    await tester.pump();
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-
-    pendingPicker.complete(
-      FilePickerResult([
-        PlatformFile(name: 'stale.png', size: 1, bytes: Uint8List.fromList([1])),
-      ]),
-    );
-    await tester.pumpAndSettle();
-
-    expect(adapter.uploadCalls, 0);
-    expect(staleResult.completions, 1);
-    expect(staleResult.value, isNull);
-    expect(find.text('Artwork updated'), findsNothing);
-  });
 }
 
 Finder _fieldTile(String label) => find.widgetWithText(FocusableListTile, label);
@@ -678,9 +616,7 @@ class _ArtworkAdapter extends MetadataEditAdapter {
     ),
   );
   Future<bool> applyResult = Future.value(true);
-  Future<bool> uploadResult = Future.value(true);
   int applyCalls = 0;
-  int uploadCalls = 0;
 
   @override
   MediaServerClient get mediaClient => _client;
@@ -712,10 +648,12 @@ class _ArtworkAdapter extends MetadataEditAdapter {
   Future<bool> applyArtworkFromUrl(MetadataEditDraft draft, MetadataEditField field, String url) async => true;
 
   @override
-  Future<bool> uploadArtwork(MetadataEditDraft draft, MetadataEditField field, List<int> bytes, {String? fileName}) {
-    uploadCalls++;
-    return uploadResult;
-  }
+  Future<bool> uploadArtwork(
+    MetadataEditDraft draft,
+    MetadataEditField field,
+    List<int> bytes, {
+    String? fileName,
+  }) async => true;
 }
 
 class _NoopMediaClient implements MediaServerClient {
@@ -733,39 +671,6 @@ class _NoopMediaClient implements MediaServerClient {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _FakeFilePicker implements FilePickerDelegate {
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-
-  final Queue<Future<FilePickerResult?>> _results = Queue();
-
-  void queueResult(FilePickerResult? result) {
-    _results.add(Future.value(result));
-  }
-
-  void queueFuture(Future<FilePickerResult?> result) {
-    _results.add(result);
-  }
-
-  @override
-  Future<FilePickerResult?> pickFiles({
-    String? dialogTitle,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = false,
-    int compressionQuality = 0,
-    bool allowMultiple = false,
-    bool withData = false,
-    bool withReadStream = false,
-    bool lockParentWindow = false,
-    bool readSequential = false,
-  }) {
-    return _results.removeFirst();
-  }
 }
 
 http.Response _ok() => _response(200);

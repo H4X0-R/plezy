@@ -42,6 +42,7 @@ import 'tabs/library_playlists_tab.dart';
 import 'tabs/base_library_tab.dart';
 import '../../utils/custom_fork.dart';
 import '../../navigation/main_screen_scope.dart';
+import '../../services/custom_updater.dart';
 
 enum LibraryTabType { recommended, browse, collections, playlists, genres }
 
@@ -599,6 +600,7 @@ class _LibrariesScreenState extends State<LibrariesScreen>
   /// was empty at startup) it re-runs initialization instead.
   @override
   void refresh() {
+    CustomUpdater.checkOnRefresh();
     // Custom fork: the refresh button also re-reads sub-collections.
     SubCollectionIndex.invalidate();
     if (_selectedLibraryGlobalKey == null) {

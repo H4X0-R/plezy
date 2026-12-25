@@ -113,7 +113,10 @@ mixin _PlexMetadataEditMethods on _PlexClientInternals {
       for (var index = 0; index < labels.current.length; index++) {
         params['label[$index].tag.tag'] = labels.current[index];
       }
-      final removed = labels.original.where((tag) => !labels.current.contains(tag)).toList();
+      // Ignoring case: Plex capitalises labels, and "removing" the other
+      // spelling would drop the label that is being kept.
+      final kept = {for (final tag in labels.current) tag.toLowerCase()};
+      final removed = labels.original.where((tag) => !kept.contains(tag.toLowerCase())).toList();
       if (removed.isNotEmpty) params['label[].tag.tag-'] = removed.join(',');
       params['label.locked'] = '1';
     }

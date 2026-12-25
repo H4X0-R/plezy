@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -26,6 +27,8 @@ import '../widgets/media_context_menu.dart';
 import '../widgets/placeholder_container.dart';
 import '../theme/mono_tokens.dart';
 import '../media/media_server_client.dart';
+import '../services/media_selection.dart';
+import 'media_selection_bar.dart';
 
 /// Episode card widget with D-pad long-press support
 class EpisodeCard extends StatefulWidget {
@@ -60,6 +63,39 @@ class EpisodeCard extends StatefulWidget {
 
 class _EpisodeCardState extends State<EpisodeCard> with ContextMenuTapMixin<EpisodeCard> {
   MediaItem _effectiveEpisode(BuildContext context) => context.withFreshWatchState(widget.episode);
+
+  /// Custom fork: long press ticks the episode instead of opening a menu.
+  bool get _isSelectable => MediaSelection.supports(widget.episode, isOffline: widget.isOffline);
+
+  void _toggleSelection() {
+    MediaSelection.instance.toggle(
+      context,
+      SelectedMedia(
+        item: widget.episode,
+        onRefresh: widget.onRefresh,
+        onListRefresh: widget.onListRefresh == null ? null : _listRefresh,
+      ),
+    );
+  }
+
+  void _listRefresh() => unawaited(widget.onListRefresh?.call());
+
+  @override
+  void showContextMenuFromTap() {
+    if (_isSelectable) {
+      _toggleSelection();
+    } else {
+      super.showContextMenuFromTap();
+    }
+  }
+
+  void _handleTap() {
+    if (MediaSelection.instance.isActive && _isSelectable) {
+      _toggleSelection();
+    } else {
+      widget.onTap();
+    }
+  }
 
   Widget _buildEpisodeMetaRow(BuildContext context, MediaItem episode, List<String> qualityLabels) {
     final mutedStyle = Theme.of(context).textTheme.bodySmall?.copyWith(color: tokens(context).textMuted, fontSize: 12);
@@ -139,7 +175,7 @@ class _EpisodeCardState extends State<EpisodeCard> with ContextMenuTapMixin<Epis
           autofocus: widget.autofocus,
           enableLongPress: true,
           onNavigateUp: widget.onNavigateUp,
-          onSelect: widget.onTap,
+          onSelect: _handleTap,
           onLongPress: showContextMenuFromTap,
           disableScale: true,
           child: MediaContextMenu(
@@ -147,11 +183,12 @@ class _EpisodeCardState extends State<EpisodeCard> with ContextMenuTapMixin<Epis
             item: episode,
             onRefresh: widget.onRefresh,
             onListRefresh: widget.onListRefresh,
-            child: InkWell(
+            child: _withSelection(
+              InkWell(
               key: Key(episode.id),
               mouseCursor: SystemMouseCursors.click,
               borderRadius: BorderRadius.circular(FocusTheme.defaultBorderRadius),
-              onTap: widget.onTap,
+              onTap: _handleTap,
               canRequestFocus: false,
               onTapDown: storeTapPosition,
               onLongPress: showContextMenuFromTap,
@@ -305,11 +342,16 @@ class _EpisodeCardState extends State<EpisodeCard> with ContextMenuTapMixin<Epis
                 ),
               ),
             ),
+            ),
           ),
         ),
       ),
     );
   }
+
+  Widget _withSelection(Widget child) => _isSelectable
+      ? SelectableMediaOverlay(item: widget.episode, onToggle: _toggleSelection, child: child)
+      : child;
 
   Widget _buildEpisodeThumbnail(MediaItem episode) {
     if (widget.isOffline && widget.localPosterPath != null) {

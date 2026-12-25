@@ -41,6 +41,7 @@ import '../metadata_edit/metadata_edit_adapters.dart';
 import 'metadata_edit_screen.dart';
 import '../media/media_kind.dart';
 import '../services/sub_collections.dart';
+import '../services/custom_updater.dart';
 
 /// Screen to display the contents of a collection.
 ///
@@ -790,6 +791,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       onRefresh: widget.isOffline
           ? null
           : () async {
+              CustomUpdater.checkOnRefresh();
               SubCollectionIndex.invalidate();
               await loadItems();
             },

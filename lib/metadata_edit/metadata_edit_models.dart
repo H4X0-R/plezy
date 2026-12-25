@@ -144,6 +144,25 @@ abstract class MetadataEditAdapter {
     return success;
   }
 
+  /// Custom fork: writes only the `stringList` [field] and marks it as saved.
+  /// Other pending edits in [draft] are neither sent nor touched. On failure
+  /// [draft] is unchanged.
+  Future<bool> saveTagField(MetadataEditDraft draft, MetadataEditField field, List<String> value) async {
+    final isolated = MetadataEditDraft(
+      sourceItem: draft.sourceItem,
+      currentItem: draft.currentItem,
+      values: {...draft.originalValues, field.id: value},
+      originalValues: Map<String, Object?>.of(draft.originalValues),
+      extras: draft.extras,
+    );
+    if (!await save(isolated)) return false;
+    // save() may have replaced the value with the server's spelling.
+    final saved = metadataStringList(isolated.values[field.id]);
+    draft.setValue(field.id, saved);
+    draft.originalValues[field.id] = List<String>.of(saved);
+    return true;
+  }
+
   /// Server-side suggestion values for a `stringList` field (e.g. the `label`
   /// field's existing tags, `genre`'s genre list). Best-effort: backends
   /// without a listing endpoint return empty and the UI falls back to
@@ -327,6 +346,13 @@ bool metadataEditStringListEquals(Object? a, Object? b) {
   if (left.length != right.length) return false;
   return left.every(right.contains);
 }
+
+/// Custom fork: like [metadataEditStringListEquals], ignoring case. Plex stores
+/// tags with a capitalised first letter ("parent:X" becomes "Parent:X").
+bool metadataEditTagsEqualIgnoringCase(Object? a, Object? b) => metadataEditStringListEquals(
+  metadataStringList(a).map((tag) => tag.toLowerCase()).toList(),
+  metadataStringList(b).map((tag) => tag.toLowerCase()).toList(),
+);
 
 List<String> metadataStringList(Object? value) {
   if (value is List) {

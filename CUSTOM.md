@@ -113,11 +113,24 @@ Zurücksetzen: Einstellungen → Erweitert → „Gemerkte PINs vergessen“.
   und landet als Release `build-<Nummer>` auf GitHub.
 - Container `plezy-updates` (10.1.1.3:8099, Dateien in /appdata/plezy)
   spiegelt die Releases und schreibt `version.json`.
-- Die App fragt beim Start im Hintergrund `http://10.1.1.3:8099/version.json`
+- Die App fragt beim Start und beim manuellen Aktualisieren im Hintergrund `http://10.1.1.3:8099/version.json`
   ab (`lib/services/custom_updater.dart`). Nicht erreichbar → nichts passiert.
 - Android: Download + System-Dialog „App aktualisieren?“ (einmalig „Unbekannte
   Apps installieren“ erlauben). Windows: PowerShell-Skript tauscht die Dateien
   nach dem Beenden aus und startet neu.
+
+## Auswahl statt Kontextmenü (Handy, PC)
+
+Langer Druck (oder Rechtsklick) hakt eine Kachel an, weitere Tipps haken mehr
+an. Oben erscheint `lib/widgets/media_selection_bar.dart` mit: gesehen,
+Sammlung, bearbeiten (bei genau einer), löschen, „Mehr“. Zustand:
+`lib/services/media_selection.dart`. Zurück beendet die Auswahl. Der Fernseher
+behält das Menü in gekürzter Form (`MediaContextMenu.compact`).
+
+## Bearbeiten
+
+Tag-Felder werden sofort gespeichert. Bild-Upload aus Dateien ist entfernt
+(URL und Auswahl bleiben).
 
 ## Build
 

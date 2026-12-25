@@ -70,6 +70,7 @@ import '../../../utils/platform_detector.dart';
 import '../../../i18n/strings.g.dart';
 import '../../main_screen.dart';
 import 'base_library_tab.dart';
+import '../../../services/custom_updater.dart';
 
 /// Browse tab for library screen
 /// Shows library items with grouping, filtering, and sorting
@@ -996,6 +997,14 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
   }
 
   Future<void> _pullToRefresh() async {
+    CustomUpdater.checkOnRefresh();
+    await _reloadAfterChange();
+  }
+
+  /// Reload after a card's action changed the library; the cached listing
+  /// would otherwise bring the old state back.
+  Future<void> _reloadAfterChange() async {
+    if (!mounted) return;
     SubCollectionIndex.invalidate();
     _subCollectionFreeListing = null;
     await _loadItems();
@@ -2392,7 +2401,7 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
       onNavigateRight: navigateRight,
       onBack: widget.onBack,
       onFocusChange: (hasFocus) => trackGridItemFocus(index, hasFocus),
-      onListRefresh: _loadItems,
+      onListRefresh: _reloadAfterChange,
       fullBleedImage: fullBleedImage,
     );
   }

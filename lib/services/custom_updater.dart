@@ -23,8 +23,8 @@ const String customUpdateBase = 'http://10.1.1.3:8099';
 
 /// Custom fork: "new version available" from the home server.
 ///
-/// Runs once per app start, entirely in the background: nothing waits for
-/// it, so devices outside the home network start exactly as fast as before.
+/// Runs at app start and on manual refreshes, entirely in the background:
+/// nothing waits for it, so devices outside the home network start exactly as fast as before.
 /// When the server is unreachable the check just ends silently.
 class CustomUpdater {
   CustomUpdater._();
@@ -38,22 +38,45 @@ class CustomUpdater {
     return null;
   }
 
+  /// After "Später", a manual refresh does not ask again for this long.
+  static const _askAgainAfter = Duration(minutes: 30);
+
+  static GlobalKey<NavigatorState>? _navigatorKey;
+  static bool _running = false;
+  static DateTime? _declinedAt;
+
   /// Fire-and-forget; safe to call on every start.
   static void checkInBackground(GlobalKey<NavigatorState> navigatorKey) {
     if (_started) return;
     _started = true;
+    _navigatorKey = navigatorKey;
+    // Let startup (profile picker, first frames) settle first.
+    _startCheck(delay: const Duration(seconds: 4));
+  }
+
+  /// Fire-and-forget check when the user refreshes a page by hand.
+  static void checkOnRefresh() {
+    final declinedAt = _declinedAt;
+    if (declinedAt != null && DateTime.now().difference(declinedAt) < _askAgainAfter) return;
+    _startCheck();
+  }
+
+  static void _startCheck({Duration delay = Duration.zero}) {
+    final navigatorKey = _navigatorKey;
     final key = _platformKey;
-    if (customBuildNumber <= 0 || key == null) return;
+    if (_running || navigatorKey == null || customBuildNumber <= 0 || key == null) return;
+    _running = true;
     unawaited(
-      _check(navigatorKey, key).catchError((Object e) {
-        appLogger.d('Custom update check skipped: $e');
-      }),
+      Future<void>.delayed(delay)
+          .then((_) => _check(navigatorKey, key))
+          .catchError((Object e) {
+            appLogger.d('Custom update check skipped: $e');
+          })
+          .whenComplete(() => _running = false),
     );
   }
 
   static Future<void> _check(GlobalKey<NavigatorState> navigatorKey, String key) async {
-    // Let startup (profile picker, first frames) settle first.
-    await Future<void>.delayed(const Duration(seconds: 4));
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     Map<String, dynamic> entry;
     try {
@@ -83,7 +106,10 @@ class CustomUpdater {
       confirmText: 'Jetzt aktualisieren',
       cancelText: 'Später',
     );
-    if (!confirmed) return;
+    if (!confirmed) {
+      _declinedAt = DateTime.now();
+      return;
+    }
 
     final job = _UpdateDownload(
       url: Uri.parse('$customUpdateBase/$file'),

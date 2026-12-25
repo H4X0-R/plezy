@@ -149,8 +149,10 @@ class PlexMetadataEditAdapter extends MetadataEditAdapter {
       if (titleSort != null && titleSort.isNotEmpty && (item.titleSort ?? '') != titleSort) return false;
       if (summary != null && (item.summary ?? '') != summary) return false;
       if (labels != null) {
-        final now = {...?item.labels};
-        if (now.length != labels.current.toSet().length || !labels.current.every(now.contains)) return false;
+        // Plex capitalises the first letter of a label, so an exact comparison
+        // would report a saved label as failed.
+        if (!metadataEditTagsEqualIgnoringCase(item.labels, labels.current)) return false;
+        draft.setValue('label', List<String>.of(item.labels ?? const []));
       }
       return true;
     }
@@ -175,6 +177,27 @@ class PlexMetadataEditAdapter extends MetadataEditAdapter {
       }
     }
     return false;
+  }
+
+  @override
+  Future<bool> saveTagField(MetadataEditDraft draft, MetadataEditField field, List<String> value) async {
+    if (!await super.saveTagField(draft, field, value)) return false;
+    if (draft.sourceItem.kind == MediaKind.collection) return true; // already read back in _saveCollection
+    // Adopt the server's spelling: a later removal has to name the tag exactly.
+    try {
+      final item = await client.fetchEditableItem(draft.sourceItem.id);
+      if (item == null) return true;
+      final stored = <String, Object?>{};
+      _writeCommonValues(stored, item);
+      final tags = metadataStringList(stored[field.id]);
+      if (metadataEditTagsEqualIgnoringCase(tags, draft.values[field.id])) {
+        draft.setValue(field.id, tags);
+        draft.originalValues[field.id] = List<String>.of(tags);
+      }
+    } catch (e, st) {
+      appLogger.d('Could not read back saved tags', error: e, stackTrace: st);
+    }
+    return true;
   }
 
   @override

@@ -41,6 +41,8 @@ import 'media_context_menu.dart';
 import 'media_card_list_layout.dart';
 import 'backend_badge.dart';
 import 'optimized_media_image.dart';
+import '../services/media_selection.dart';
+import 'media_selection_bar.dart';
 
 const _failedPosterUrlCacheLimit = 512;
 final _failedPosterUrls = <String>{};
@@ -397,12 +399,34 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
       onLongPress();
       return true;
     }
+    if (_isSelectable) {
+      _toggleSelection();
+      return true;
+    }
     final catalogItem = _catalogItem;
     if (catalogItem != null) {
       unawaited(showCatalogItemMenu(context, catalogItem, position: position));
       return true;
     }
     return false;
+  }
+
+  /// Custom fork: long press ticks the card instead of opening a menu.
+  bool get _isSelectable =>
+      widget.onLongPress == null && MediaSelection.supports(widget.item, isOffline: widget.isOffline);
+
+  void _toggleSelection() {
+    MediaSelection.instance.toggle(
+      context,
+      SelectedMedia(
+        item: widget.item as MediaItem,
+        collectionId: widget.collectionId,
+        isInContinueWatching: widget.isInContinueWatching,
+        onRefresh: widget.onRefresh,
+        onListRefresh: widget.onListRefresh,
+        onRemoveFromContinueWatching: widget.onRemoveFromContinueWatching,
+      ),
+    );
   }
 
   Object _effectiveItem(BuildContext context) {
@@ -418,6 +442,10 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
   void _handleTap(BuildContext context, Object item) async {
     // Ignore taps while context menu is open to avoid double-activating
     if (contextMenuKey.currentState?.isContextMenuOpen == true) {
+      return;
+    }
+    if (MediaSelection.instance.isActive && _isSelectable) {
+      _toggleSelection();
       return;
     }
     if (widget.onTap case final onTap?) {
@@ -539,7 +567,10 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
       isInContinueWatching: widget.isInContinueWatching,
       collectionId: widget.collectionId,
       isOffline: widget.isOffline,
-      child: cardWidget,
+      compact: true,
+      child: _isSelectable
+          ? SelectableMediaOverlay(item: widget.item as MediaItem, onToggle: _toggleSelection, child: cardWidget)
+          : cardWidget,
     );
   }
 

@@ -37,6 +37,7 @@ import '../widgets/tv_browse_rail.dart';
 import '../widgets/tv_spotlight_scaffold.dart';
 import 'catalog_search_screen.dart';
 import 'libraries/state_messages.dart';
+import '../services/custom_updater.dart';
 
 /// The Explore tab: watchlist + discover rows from the active external
 /// catalog source (Trakt). Only mounted when a source is connected (the tab
@@ -120,6 +121,7 @@ class ExploreScreenState extends State<ExploreScreen>
   /// Pull-to-refresh and the toolbar refresh action: re-run the query that is
   /// actually on screen, not the hidden rows behind it.
   Future<void> _handleRefresh() {
+    CustomUpdater.checkOnRefresh();
     final query = searchController.text.trim();
     if (query.isNotEmpty) return runSearch(query);
     return _explore.load();

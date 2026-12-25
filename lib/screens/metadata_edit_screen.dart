@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:file_picker/file_picker.dart';
 import '../media/ids.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -10,14 +9,15 @@ import '../focus/focusable_wrapper.dart';
 import '../focus/focusable_button.dart';
 import '../i18n/strings.g.dart';
 import '../media/media_item.dart';
+import '../media/media_kind.dart';
 import '../metadata_edit/metadata_edit_adapters.dart';
 import '../metadata_edit/metadata_edit_models.dart';
-import '../services/file_picker_service.dart';
 import '../profiles/active_profile_provider.dart';
 import '../services/recent_tags_service.dart';
 import '../utils/app_logger.dart';
 import '../utils/dialogs.dart';
 import '../utils/formatters.dart';
+import '../utils/library_refresh_notifier.dart';
 import '../utils/provider_extensions.dart';
 import '../utils/snackbar_helper.dart';
 import '../widgets/app_icon.dart';
@@ -126,36 +126,13 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
     if (adapter == null || draft == null || !_hasChanges || _isCommitting) return;
 
     setState(() => _isCommitting = true);
-    // Snapshot newly added values per stringList field before save() runs
-    // acceptChanges() and erases the diff. Recorded as recents only on success.
-    final profileId = context.read<ActiveProfileProvider>().activeId;
-    final serverId = metadata.serverId;
-    final addedByField = <String, List<String>>{
-      for (final field
-          in adapter
-              .schemaFor(draft)
-              .expand((section) => section.fields)
-              .where((field) => field.type == MetadataEditFieldType.stringList))
-        if (metadataStringList(
-              draft.values[field.id],
-            ).where((tag) => !metadataStringList(draft.originalValues[field.id]).contains(tag)).toList()
-            case final added when added.isNotEmpty)
-          field.id: added,
-    };
     bool success = false;
     try {
       success = await adapter.save(draft);
     } catch (e, st) {
       appLogger.e('Failed to update metadata', error: e, stackTrace: st);
     }
-
-    if (success && addedByField.isNotEmpty && profileId != null && profileId.isNotEmpty && serverId != null) {
-      for (final entry in addedByField.entries) {
-        unawaited(
-          RecentTagsService.addRecentTags(entry.value, profileId: profileId, serverId: serverId, fieldId: entry.key),
-        );
-      }
-    }
+    if (success) _notifyCollectionChanged(metadata);
 
     if (!mounted) return;
     final ownsCompletion = identical(_draft, draft) && _sameMedia(widget.metadata, metadata);
@@ -240,9 +217,61 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
         suggestionsFuture: suggestionsFuture,
       ),
     );
-    if (result != null && mounted && !_isCommitting && identical(_draft, draft)) {
-      setState(() => draft.setValue(field.id, result));
+    if (result == null || !mounted || _isCommitting || !identical(_draft, draft)) return;
+    await _saveTags(adapter, draft, field, result);
+  }
+
+  /// Custom fork: tag edits are written right away, on their own, so they
+  /// never need the save button. Other pending edits stay pending.
+  Future<void> _saveTags(
+    MetadataEditAdapter adapter,
+    MetadataEditDraft draft,
+    MetadataEditField field,
+    List<String> result,
+  ) async {
+    final metadata = widget.metadata;
+    final previous = metadataStringList(draft.originalValues[field.id]);
+    if (metadataEditStringListEquals(result, previous)) return;
+
+    final profileId = context.read<ActiveProfileProvider>().activeId;
+    final serverId = metadata.serverId;
+    setState(() {
+      draft.setValue(field.id, result);
+      _isCommitting = true;
+    });
+    bool success = false;
+    try {
+      success = await adapter.saveTagField(draft, field, result);
+    } catch (e, st) {
+      appLogger.e('Failed to save tags', error: e, stackTrace: st);
     }
+
+    if (success) {
+      final added = result.where((tag) => !previous.contains(tag)).toList();
+      if (added.isNotEmpty && profileId != null && profileId.isNotEmpty && serverId != null) {
+        unawaited(
+          RecentTagsService.addRecentTags(added, profileId: profileId, serverId: serverId, fieldId: field.id),
+        );
+      }
+      _notifyCollectionChanged(metadata);
+    } else {
+      draft.setValue(field.id, previous);
+    }
+
+    if (!mounted) return;
+    setState(() => _isCommitting = false);
+    if (!identical(_draft, draft) || !_sameMedia(widget.metadata, metadata)) return;
+    if (success) {
+      showSuccessSnackBar(context, t.metadataEdit.metadataUpdated);
+    } else {
+      showErrorSnackBar(context, t.metadataEdit.metadataUpdateFailed);
+    }
+  }
+
+  /// Custom fork: names and labels of collections decide how libraries and
+  /// parent collections list them; this also drops the sub-collection index.
+  void _notifyCollectionChanged(MediaItem metadata) {
+    if (metadata.kind == MediaKind.collection) LibraryRefreshNotifier().notifyCollectionsChanged();
   }
 
   Future<void> _editChoice(MetadataEditField field) async {
@@ -534,15 +563,6 @@ class _ArtworkPickerDialogState extends State<ArtworkPickerDialog> {
     await _runArtworkUpdate(() => widget.adapter.applyArtworkFromUrl(widget.draft, widget.field, url));
   }
 
-  Future<void> _uploadFile() async {
-    final result = await FilePickerService.instance.pickFiles(type: FileType.image, withData: true);
-    if (result == null || result.files.isEmpty || !mounted) return;
-    final file = result.files.first;
-    final bytes = file.bytes;
-    if (bytes == null) return;
-    await _runArtworkUpdate(() => widget.adapter.uploadArtwork(widget.draft, widget.field, bytes, fileName: file.name));
-  }
-
   Future<void> _runArtworkUpdate(Future<bool> Function() action) async {
     if (_isApplying) return;
     setState(() => _isApplying = true);
@@ -579,11 +599,6 @@ class _ArtworkPickerDialogState extends State<ArtworkPickerDialog> {
             onPressed: _isApplying ? null : _addFromUrl,
             label: t.metadataEdit.fromUrl,
             icon: const AppIcon(Symbols.link_rounded, size: 18),
-          ),
-          DialogActionButton(
-            onPressed: _isApplying ? null : _uploadFile,
-            label: t.metadataEdit.uploadFile,
-            icon: const AppIcon(Symbols.upload_rounded, size: 18),
           ),
           DialogActionButton(
             autofocus: true,
