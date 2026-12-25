@@ -10,10 +10,10 @@ Eine Sammlung mit dem Label `parent:<Titel>` wird als Untersammlung der
 Sammlung `<Titel>` (gleiche Bibliothek, Groß-/Kleinschreibung egal) behandelt:
 
 - In der Sammlungsübersicht der Bibliothek wird sie **ausgeblendet**.
-- In der übergeordneten Sammlung erscheint **ganz unten** ein Abschnitt
-  **„Sammlungen“** mit allen Untersammlungen. Reihenfolge: eigene Titel
-  (Überschrift = Name der Bibliothek, z. B. „Filme“) → gleichnamige Sammlung
-  der anderen Bibliothek (z. B. „Serien“) → „Sammlungen“.
+- In der übergeordneten Sammlung erscheint ein Abschnitt **„Sammlungen“** mit
+  allen Untersammlungen. Reihenfolge in Film-Bibliotheken: Filme →
+  Untersammlungen → Serien, in Serien-Bibliotheken: Serien → Filme →
+  Untersammlungen.
 
 ## Gleichnamige Sammlungen anderer Bibliotheken
 
@@ -48,7 +48,9 @@ Code: `lib/services/sub_collections.dart`, Anpassungen in
 
 Unter Sammlungs-Kacheln steht zusätzlich, wie viele Untersammlungen und wie
 viele Titel gleichnamiger Sammlungen anderer Bibliotheken dazugehören, z. B.
-„22F + 2US + 2S“ (F = Filme, S = Serien, US = Untersammlungen).
+„22F + 2US + 2S“ (F = Filme, S = Serien, US = Untersammlungen). In
+Serien-Bibliotheken ist die Reihenfolge „2S + 22F + 2US“. Titel, die in einer
+Untersammlung stecken, zählen nicht mit; das wird im Hintergrund nachgeladen.
 
 ## Runterziehen zum Aktualisieren
 

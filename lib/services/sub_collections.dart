@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import '../media/library_query.dart';
 import '../media/media_item.dart';
 import '../media/media_kind.dart';
@@ -166,13 +168,78 @@ class SubCollectionIndex {
       ]);
       _titleCounts = counts;
       _titleCountsAt = DateTime.now();
+      // In the background: needs the contents of parents and sub-collections,
+      // and no listing should wait for that.
+      unawaited(_loadHiddenCounts(client, counts));
     } catch (e) {
       appLogger.w('SubCollectionIndex: could not read collection counts', error: e);
     }
   }
 
-  /// Short caption for a collection card, e.g. "22F + 2US + 2S"
-  /// (F = Filme, S = Serien, US = Untersammlungen), from data already loaded.
+  /// Collection id → how many of its items are hidden on its page because they
+  /// sit in one of its sub-collections. Captions leave them out.
+  static Map<String, int> _hiddenCounts = {};
+  static int _hiddenCountsRun = 0;
+
+  /// Parallel requests while reading collection contents for [_hiddenCounts].
+  static const int _hiddenCountWorkers = 4;
+
+  /// Bumped when captions change after cards were already built.
+  static final ValueNotifier<int> captionRevision = ValueNotifier(0);
+
+  static Future<void> _loadHiddenCounts(
+    MediaServerClient client,
+    Map<String, List<({String id, String libraryId, MediaKind kind, int count})>> counts,
+  ) async {
+    final run = ++_hiddenCountsRun;
+    final itemIds = <String, Future<Set<String>>>{};
+    Future<Set<String>> idsOf(String collectionId, String libraryId) => itemIds.putIfAbsent(collectionId, () async {
+      final page = await client.fetchCollectionPage(collectionId, libraryId: libraryId);
+      return {for (final item in page.items) item.id};
+    });
+
+    final jobs = <({String id, String libraryId, List<MediaItem> subs})>[
+      for (final MapEntry(key: title, value: entries) in counts.entries)
+        for (final entry in entries)
+          if (_latestByLibrary[entry.libraryId]?._children[title] case final subs? when subs.isNotEmpty)
+            (id: entry.id, libraryId: entry.libraryId, subs: subs),
+    ];
+    final result = <String, int>{};
+    var next = 0;
+    Future<void> worker() async {
+      while (next < jobs.length && run == _hiddenCountsRun) {
+        final job = jobs[next++];
+        try {
+          final own = await idsOf(job.id, job.libraryId);
+          final members = <String>{};
+          for (final sub in job.subs) {
+            members.addAll(await idsOf(sub.id, job.libraryId));
+          }
+          result[job.id] = own.intersection(members).length;
+        } catch (e) {
+          appLogger.w('SubCollectionIndex: could not count hidden items of ${job.id}', error: e);
+          final previous = _hiddenCounts[job.id];
+          if (previous != null) result[job.id] = previous;
+        }
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < _hiddenCountWorkers; i++) worker()]);
+    // A newer run replaces this one.
+    if (run != _hiddenCountsRun || mapEquals(result, _hiddenCounts)) return;
+    _hiddenCounts = result;
+    captionRevision.value++;
+  }
+
+  static int _visibleCount(String collectionId, int count) {
+    final visible = count - (_hiddenCounts[collectionId] ?? 0);
+    return visible < 0 ? 0 : visible;
+  }
+
+  /// Short caption for a collection card, from data already loaded
+  /// (F = Filme, S = Serien, US = Untersammlungen). Same order as on the
+  /// collection page: "22F + 2US + 2S" in a movie library, "2S + 22F + 2US" in
+  /// a show library. Items hidden behind a sub-collection are not counted.
   /// Null when the collection's library kind is not known yet.
   static String? cardCaption(MediaItem collection) {
     final libraryId = collection.libraryId;
@@ -180,23 +247,30 @@ class SubCollectionIndex {
     final own = entries.where((e) => e.id == collection.id).firstOrNull;
     if (own == null) return null;
 
-    String letter(MediaKind kind) => kind == MediaKind.show ? 'S' : 'F';
-    final parts = <String>[];
-    final count = collection.childCount ?? collection.leafCount ?? own.count;
-    if (count > 0) parts.add('$count${letter(own.kind)}');
+    var movies = 0;
+    var shows = 0;
+    void add(MediaKind kind, int count) {
+      if (kind == MediaKind.show) {
+        shows += count;
+      } else {
+        movies += count;
+      }
+    }
 
-    var subs = libraryId == null ? 0 : (_latestByLibrary[libraryId]?.childrenOf(collection).length ?? 0);
+    add(own.kind, _visibleCount(own.id, collection.childCount ?? collection.leafCount ?? own.count));
+    var subs = _latestByLibrary[libraryId ?? own.libraryId]?.childrenOf(collection).length ?? 0;
     for (final entry in entries) {
       if (entry.id == collection.id || entry.libraryId == own.libraryId) continue;
+      add(entry.kind, _visibleCount(entry.id, entry.count));
       subs += _latestByLibrary[entry.libraryId]?.childrenOf(collection).length ?? 0;
     }
-    if (subs > 0) parts.add('${subs}US');
 
-    for (final entry in entries) {
-      if (entry.id == collection.id || entry.libraryId == own.libraryId || entry.count <= 0) continue;
-      parts.add('${entry.count}${letter(entry.kind)}');
-    }
-    return parts.isEmpty ? null : parts.join(' + ');
+    final moviePart = movies > 0 ? '${movies}F' : null;
+    final showPart = shows > 0 ? '${shows}S' : null;
+    final subPart = subs > 0 ? '${subs}US' : null;
+    final parts = own.kind == MediaKind.show ? [showPart, moviePart, subPart] : [moviePart, subPart, showPart];
+    final caption = parts.nonNulls.join(' + ');
+    return caption.isEmpty ? null : caption;
   }
 
   /// The index for [libraryId] on [client]. Reuses a cached index younger

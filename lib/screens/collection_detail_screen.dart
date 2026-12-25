@@ -85,7 +85,10 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
 
   /// Contents of same-named collections in other libraries (e.g. the shows of
   /// a "Marvel" collection in TV Shows), one section per library.
-  List<({String title, String collectionId, List<MediaItem> items})> _relatedSections = const [];
+  List<_RelatedSection> _relatedSections = const [];
+
+  /// Whether this collection sits in a show library; decides section order.
+  bool _inShowLibrary = false;
 
   /// Sub-collections of those same-named collections; listed together with
   /// this collection's own sub-collections.
@@ -245,8 +248,11 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   Future<void> _loadRelatedSections(String libraryId) async {
     try {
       final client = mediaClient;
+      final libraries = await client.fetchLibraries();
+      final inShowLibrary = libraries.any((l) => l.id == libraryId && l.kind == MediaKind.show);
+      if (mounted && inShowLibrary != _inShowLibrary) setState(() => _inShowLibrary = inShowLibrary);
       final matches = await SubCollectionIndex.sameNamedInOtherLibraries(client, widget.collection, libraryId);
-      final sections = <({String title, String collectionId, List<MediaItem> items})>[];
+      final sections = <_RelatedSection>[];
       final relatedSubs = <MediaItem>[];
       for (final match in matches) {
         // Sub-collections of the same-named collection, and their members,
@@ -281,7 +287,12 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
             if (!members.contains(item.id)) item,
         ];
         if (items.isEmpty) continue;
-        sections.add((title: match.library.title, collectionId: match.collection.id, items: items));
+        sections.add((
+          title: match.library.title,
+          collectionId: match.collection.id,
+          isShow: match.library.kind == MediaKind.show,
+          items: items,
+        ));
       }
       if (!mounted) return;
       setState(() {
@@ -306,26 +317,29 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     var offset = totalSize;
     // Start of the section above the one being built, for up-navigation.
     int? previousStart = totalSize > 0 ? 0 : null;
-    // Same-named collections of other libraries first ("Serien" below
-    // "Filme"), sub-collections always last.
-    for (final section in _relatedSections) {
-      slivers.add(_buildSectionTitle(context, section.title, inset: titleInset, isTv: isTv));
-      slivers.add(
-        SliverPadding(
-          padding: gridPadding,
-          sliver: buildFocusableGrid(
-            items: section.items,
-            onRefresh: (_) {},
-            collectionId: section.collectionId,
-            indexOffset: offset,
-            previousSectionStart: previousStart,
+    void addRelated({required bool shows}) {
+      for (final section in _relatedSections) {
+        if (section.isShow != shows) continue;
+        slivers.add(_buildSectionTitle(context, section.title, inset: titleInset, isTv: isTv));
+        slivers.add(
+          SliverPadding(
+            padding: gridPadding,
+            sliver: buildFocusableGrid(
+              items: section.items,
+              onRefresh: (_) {},
+              collectionId: section.collectionId,
+              indexOffset: offset,
+              previousSectionStart: previousStart,
+            ),
           ),
-        ),
-      );
-      if (section.items.isNotEmpty) previousStart = offset;
-      offset += section.items.length;
+        );
+        if (section.items.isNotEmpty) previousStart = offset;
+        offset += section.items.length;
+      }
     }
-    if (subs.isNotEmpty) {
+
+    void addSubs() {
+      if (subs.isEmpty) return;
       slivers.add(_buildSectionTitle(context, t.collections.title, inset: titleInset, isTv: isTv));
       slivers.add(
         SliverPadding(
@@ -339,7 +353,20 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
           ),
         ),
       );
+      previousStart = offset;
       offset += subs.length;
+    }
+
+    // Movie library: Filme → Untersammlungen → Serien.
+    // Show library: Serien → Filme → Untersammlungen.
+    if (_inShowLibrary) {
+      addRelated(shows: true);
+      addRelated(shows: false);
+      addSubs();
+    } else {
+      addRelated(shows: false);
+      addSubs();
+      addRelated(shows: true);
     }
     return slivers;
   }
@@ -795,7 +822,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
             ),
           ),
         // Extra sections below the items: same-named collections of other
-        // libraries, then the sub-collections. They share the screen-global
+        // libraries and the sub-collections. They share the screen-global
         // focus index space (indexOffset), so the D-pad moves between them.
         ..._buildExtraSections(context, subs: subs, gridPadding: gridPadding, inset: inset, isTv: isTv),
       ],
@@ -803,6 +830,9 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     );
   }
 }
+
+/// Contents of a same-named collection in another library.
+typedef _RelatedSection = ({String title, String collectionId, bool isShow, List<MediaItem> items});
 
 /// Members of a collection's sub-collections, keyed by item id.
 class _SubCollectionInfo {

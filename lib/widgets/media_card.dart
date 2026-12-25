@@ -952,14 +952,18 @@ class _MediaCardList extends StatelessWidget {
                     const SizedBox(height: 4),
                     if (metadataLine.isNotEmpty) ...[
                       ExcludeSemantics(
-                        child: Text(
-                          metadataLine,
-                          maxLines: 1,
-                          overflow: .ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: tokens(context).textMuted.withValues(alpha: 0.9),
-                            fontSize: _metadataFontSize,
-                            fontWeight: .w500,
+                        // Custom fork: collection counts are refined later.
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: SubCollectionIndex.captionRevision,
+                          builder: (context, _, _) => Text(
+                            _buildMetadataLine(),
+                            maxLines: 1,
+                            overflow: .ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: tokens(context).textMuted.withValues(alpha: 0.9),
+                              fontSize: _metadataFontSize,
+                              fontWeight: .w500,
+                            ),
                           ),
                         ),
                       ),
@@ -1263,8 +1267,19 @@ class _MediaCardHelpers {
       );
     }
 
-    final text = _metadataSubtitleText(mi, catalogMetadata: catalogMetadata, showTitleImplied: showTitleImplied);
-    return text == null ? _emptyCaption(context) : _caption(context, text);
+    Widget caption(BuildContext context) {
+      final text = _metadataSubtitleText(mi, catalogMetadata: catalogMetadata, showTitleImplied: showTitleImplied);
+      return text == null ? _emptyCaption(context) : _caption(context, text);
+    }
+
+    // Custom fork: counts of collections are refined after the cards are built.
+    if (mi.kind == MediaKind.collection) {
+      return ValueListenableBuilder<int>(
+        valueListenable: SubCollectionIndex.captionRevision,
+        builder: (context, _, _) => caption(context),
+      );
+    }
+    return caption(context);
   }
 
   static String? _metadataSubtitleText(
