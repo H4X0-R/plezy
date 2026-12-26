@@ -103,11 +103,9 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
 
     // Kept inside the screen: on a phone the button sits too far left for the
     // panel to hang from its right edge.
-    final width = math.min(_panelWidth, screenSize.width - 2 * _panelMargin);
-    final right = (screenSize.width - (buttonOffset.dx + buttonSize.width)).clamp(
-      0.0,
-      math.max(0.0, screenSize.width - width - _panelMargin),
-    );
+    final double width = math.min(_panelWidth, screenSize.width - 2 * _panelMargin);
+    final double maxRight = math.max(0, screenSize.width - width - _panelMargin);
+    final double right = math.min(maxRight, screenSize.width - (buttonOffset.dx + buttonSize.width));
     final top = buttonOffset.dy + buttonSize.height + 4;
 
     _panelNotifier.value = _PanelData.loading;
