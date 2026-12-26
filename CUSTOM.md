@@ -107,6 +107,15 @@ nach dem Einrasten durch FancyZones ein neues Bild zeichnet
   bleibt „Hinzufügen zu Sammlung“.
 - **Mediatheken** zeigen nur noch „Durchsuchen“: keine Tabs Empfohlen,
   Sammlungen, Wiedergabelisten, Genres und keine Tab-Leiste mehr.
+- **Einstellungen** (`extraSettingsEnabled`): Dienste, Download-Speicherort,
+  Absturzberichte, Debug-Protokollierung, Sicherung und Über sind überall
+  ausgeblendet. Ein noch eingeschaltetes Debug-Protokoll wird beim Start
+  abgeschaltet.
+
+## Serveraufgaben
+
+Der Knopf auf der Startseite (laufende Plex-Aufgaben, abbrechbar) ist auch auf
+dem Handy da, nicht nur auf PC und Fernseher.
 
 ## PIN merken
 

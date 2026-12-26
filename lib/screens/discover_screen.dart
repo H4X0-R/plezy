@@ -987,8 +987,8 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                   // Jellyfin equivalent), hide the button entirely on
                   // Jellyfin-only profiles so the chrome doesn't show
                   // a permanently empty popover.
-                  if (PlatformDetector.isDesktop(context) &&
-                      context.select<MultiServerProvider, bool>((p) => p.hasOnlinePlexServers))
+                  // Custom fork: on phones too.
+                  if (context.select<MultiServerProvider, bool>((p) => p.hasOnlinePlexServers))
                     FocusableAction(
                       onPressed: () => _serverActivitiesButtonKey.currentState?.togglePanel(),
                       child: ServerActivitiesButton(key: _serverActivitiesButtonKey),

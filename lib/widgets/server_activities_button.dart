@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import '../media/ids.dart';
 
 import 'package:flutter/material.dart';
@@ -13,7 +14,9 @@ import '../theme/mono_tokens.dart';
 import 'package:plezy/widgets/app_icon.dart';
 import '../models/plex/plex_activity.dart';
 import '../providers/multi_server_provider.dart';
+import '../services/media_selection.dart';
 import '../utils/media_server_http_client.dart';
+import '../utils/platform_detector.dart';
 
 class ServerActivitiesButton extends StatefulWidget {
   const ServerActivitiesButton({super.key});
@@ -42,6 +45,9 @@ class _PanelData {
 }
 
 class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
+  static const double _panelWidth = 320;
+  static const double _panelMargin = 8;
+
   final _buttonKey = GlobalKey();
   OverlayEntry? _overlayEntry;
   final _panelNotifier = ValueNotifier<_PanelData>(_PanelData.loading);
@@ -80,6 +86,7 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
     activeLoadAbort?.abort();
     _overlayEntry?.remove();
     _overlayEntry = null;
+    if (MediaSelection.instance.dismissOpenPanel == _removeOverlay) MediaSelection.instance.dismissOpenPanel = null;
   }
 
   void togglePanel() {
@@ -94,14 +101,22 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
     final buttonSize = renderBox.size;
     final screenSize = MediaQuery.sizeOf(context);
 
-    final right = screenSize.width - (buttonOffset.dx + buttonSize.width);
+    // Kept inside the screen: on a phone the button sits too far left for the
+    // panel to hang from its right edge.
+    final width = math.min(_panelWidth, screenSize.width - 2 * _panelMargin);
+    final right = (screenSize.width - (buttonOffset.dx + buttonSize.width)).clamp(
+      0.0,
+      math.max(0.0, screenSize.width - width - _panelMargin),
+    );
     final top = buttonOffset.dy + buttonSize.height + 4;
 
     _panelNotifier.value = _PanelData.loading;
     _overlayEntry = OverlayEntry(
-      builder: (_) => _buildOverlay(right: right, top: top),
+      builder: (_) => _buildOverlay(right: right, top: top, width: width),
     );
     Overlay.of(context).insert(_overlayEntry!);
+    // The TV remote's back key is handled by the panel's own focus scope.
+    if (!PlatformDetector.isTV()) MediaSelection.instance.dismissOpenPanel = _removeOverlay;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _overlayEntry != null) _panelScope.requestFocus();
     });
@@ -204,7 +219,7 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
     _startRefresh(silent: false);
   }
 
-  Widget _buildOverlay({required double right, required double top}) {
+  Widget _buildOverlay({required double right, required double top, required double width}) {
     return Stack(
       children: [
         Positioned.fill(
@@ -223,7 +238,7 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
             onKeyEvent: (_, event) => handleBackKeyAction(event, _removeOverlay),
             child: ValueListenableBuilder<_PanelData>(
               valueListenable: _panelNotifier,
-              builder: (context, data, _) => _buildPanel(context, data),
+              builder: (context, data, _) => _buildPanel(context, data, width),
             ),
           ),
         ),
@@ -231,7 +246,7 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
     );
   }
 
-  Widget _buildPanel(BuildContext context, _PanelData data) {
+  Widget _buildPanel(BuildContext context, _PanelData data, double width) {
     final theme = Theme.of(context);
     return Material(
       elevation: 8,
@@ -239,7 +254,7 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
       clipBehavior: Clip.antiAlias,
       color: theme.colorScheme.surface,
       child: SizedBox(
-        width: 320,
+        width: width,
         child: Column(
           mainAxisSize: .min,
           crossAxisAlignment: .stretch,
@@ -409,7 +424,7 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
   Widget build(BuildContext context) {
     return IconButton(
       key: _buttonKey,
-      icon: const AppIcon(Symbols.monitor_heart_rounded, color: Colors.white),
+      icon: AppIcon(Symbols.monitor_heart_rounded, color: Theme.of(context).colorScheme.onSurface),
       onPressed: togglePanel,
       tooltip: t.serverTasks.title,
     );

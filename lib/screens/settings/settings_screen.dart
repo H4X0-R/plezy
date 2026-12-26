@@ -228,7 +228,7 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
                       _buildAppearanceTile(),
                       _buildPlaybackTile(),
                       if (hasLibraries) _buildManageLibrariesTile(sheetContext),
-                      _buildServicesTile(),
+                      if (extraSettingsEnabled) _buildServicesTile(),
                     ],
                   ),
 
@@ -257,20 +257,23 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
 
                   // Hidden on Android TV / tvOS (no document picker); desktop in
                   // force-TV mode keeps it — FilePickerService works there.
-                  if (!PlatformDetector.isTV() || PlatformDetector.isDesktopOS()) _buildBackupSection(),
+                  if (extraSettingsEnabled && (!PlatformDetector.isTV() || PlatformDetector.isDesktopOS()))
+                    _buildBackupSection(),
 
-                  const SizedBox(height: 24),
-                  SettingsGroup(
-                    children: [
-                      SettingNavigationTile(
-                        focusNode: _focusTracker.get(_kAbout),
-                        icon: Symbols.info_rounded,
-                        title: t.settings.about,
-                        subtitle: t.settings.aboutDescription,
-                        destinationBuilder: (context) => const AboutScreen(),
-                      ),
-                    ],
-                  ),
+                  if (extraSettingsEnabled) ...[
+                    const SizedBox(height: 24),
+                    SettingsGroup(
+                      children: [
+                        SettingNavigationTile(
+                          focusNode: _focusTracker.get(_kAbout),
+                          icon: Symbols.info_rounded,
+                          title: t.settings.about,
+                          subtitle: t.settings.aboutDescription,
+                          destinationBuilder: (context) => const AboutScreen(),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 24),
                 ]),
               ),
@@ -444,7 +447,7 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
     return SettingsGroup(
       title: t.settings.downloads,
       children: [
-        if (!Platform.isIOS)
+        if (extraSettingsEnabled && !Platform.isIOS)
           FutureBuilder<String>(
             future: storageService.getCurrentDownloadPathDisplay(),
             builder: (context, snapshot) {
@@ -594,20 +597,22 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           subtitle: t.settings.watchTogetherRelayDescription,
           onTap: () => _showRelayUrlDialog(),
         ),
-        SettingSwitchTile(
-          focusNode: _focusTracker.get(_kCrashReporting),
-          pref: settings.SettingsService.crashReporting,
-          icon: Symbols.monitoring_rounded,
-          title: t.settings.crashReporting,
-          subtitle: t.settings.crashReportingDescription,
-        ),
-        SettingSwitchTile(
-          focusNode: _focusTracker.get(_kDebugLogging),
-          pref: settings.SettingsService.enableDebugLogging,
-          icon: Symbols.bug_report_rounded,
-          title: t.settings.debugLogging,
-          subtitle: t.settings.debugLoggingDescription,
-        ),
+        if (extraSettingsEnabled) ...[
+          SettingSwitchTile(
+            focusNode: _focusTracker.get(_kCrashReporting),
+            pref: settings.SettingsService.crashReporting,
+            icon: Symbols.monitoring_rounded,
+            title: t.settings.crashReporting,
+            subtitle: t.settings.crashReportingDescription,
+          ),
+          SettingSwitchTile(
+            focusNode: _focusTracker.get(_kDebugLogging),
+            pref: settings.SettingsService.enableDebugLogging,
+            icon: Symbols.bug_report_rounded,
+            title: t.settings.debugLogging,
+            subtitle: t.settings.debugLoggingDescription,
+          ),
+        ],
         SettingSwitchTile(
           focusNode: _focusTracker.get(_kAutoHidePerformanceOverlay),
           pref: settings.SettingsService.autoHidePerformanceOverlay,

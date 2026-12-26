@@ -128,8 +128,17 @@ class MediaSelection extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  /// Closes an open panel that is not a route (server tasks on the phone).
+  /// Lives here because only this observer sees system back before the
+  /// navigators do.
+  VoidCallback? dismissOpenPanel;
+
   @override
   Future<bool> didPopRoute() async {
+    if (dismissOpenPanel case final dismiss?) {
+      dismiss();
+      return true;
+    }
     if (!isActive || _busy) return false;
     clear();
     return true;

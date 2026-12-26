@@ -113,6 +113,7 @@ import 'widgets/dialog_action_button.dart';
 import 'widgets/startup_failure_view.dart';
 import 'profiles/remembered_pins.dart';
 import 'services/media_selection.dart';
+import 'utils/custom_fork.dart';
 
 const bool _enableSentry = bool.fromEnvironment('ENABLE_SENTRY', defaultValue: false);
 const String _sentryDsn = 'https://6a1a6ef8c72140099b2798973c1bfb2f@bugs.plezy.app/1';
@@ -281,6 +282,10 @@ Future<void> _optionalGatePhase(
 
 Future<_StartupDependencies> _initializeApplication() async {
   final settings = await _gatePhase(StartupPhase.preferences, SettingsService.getInstance);
+  // Custom fork: the switch is gone, so a build that had it on turns it off.
+  if (!extraSettingsEnabled && settings.read(SettingsService.enableDebugLogging)) {
+    await settings.write(SettingsService.enableDebugLogging, false);
+  }
   setLoggerLevel(settings.read(SettingsService.enableDebugLogging));
 
   if (_enableSentry) {

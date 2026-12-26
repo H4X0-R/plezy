@@ -17,3 +17,8 @@ const bool playlistsAndWatchlistEnabled = false;
 /// Custom fork: libraries only show the Browse view (no Recommended,
 /// Collections, Playlists or Genres tabs).
 const bool libraryExtraTabsEnabled = false;
+
+/// Custom fork: settings that are hidden on every platform: services
+/// (trackers, Seerr), download location, crash reports, debug logging, backup
+/// and about.
+const bool extraSettingsEnabled = false;
