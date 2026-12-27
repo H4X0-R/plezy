@@ -79,6 +79,7 @@ import '../services/media_file_warmer.dart' show isHomeNetworkHost;
 import '../services/playback_start_trace.dart';
 import '../services/playback_prewarmer.dart';
 import '../services/start_circumstances.dart';
+import '../services/start_report_upload.dart';
 import '../services/playback_track_preview.dart';
 import '../services/spare_player.dart';
 import '../widgets/video_controls/widgets/performance_overlay/playback_start_card.dart';

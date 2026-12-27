@@ -8,8 +8,8 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../../../i18n/strings.g.dart';
 import '../../../../mpv/mpv.dart';
-import '../../../../services/custom_updater.dart' show customBuildNumber, customFlavor;
 import '../../../../services/playback_start_trace.dart';
+import '../../../../services/start_report_upload.dart';
 import '../../../../widgets/app_icon.dart';
 import 'performance_stats.dart';
 import 'performance_stats_service.dart';
@@ -296,13 +296,7 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
   );
 
   Future<void> _copyStartTimes() async {
-    final platform = customFlavor.isEmpty ? defaultTargetPlatform.name : customFlavor;
-    final method = switch (widget.isTranscoding) {
-      true => ', Transcoding',
-      false => ', Direct Play',
-      null => '',
-    };
-    final heading = 'Plezy Build $customBuildNumber ($platform, ${_stats.playerTypeFormatted}$method)';
+    final heading = StartReportUpload.heading(player: _stats.playerTypeFormatted, isTranscoding: widget.isTranscoding);
     final details = [
       // The phone does not show these, so they have to be in the text.
       if (PhoneDebugCard.isUsed)

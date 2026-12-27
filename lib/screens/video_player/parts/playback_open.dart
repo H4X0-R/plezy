@@ -919,6 +919,15 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     );
     if (PlaybackStartTrace.wantsPlayerLog && player is PlayerNative) await _captureStartLog(player, outcome, run);
     unawaited(
+      outcome.firstFrame.then(
+        (_) => StartReportUpload.schedule(
+          run,
+          player: player is PlayerNative ? 'MPV' : 'ExoPlayer',
+          isTranscoding: isTranscoding,
+        ),
+      ),
+    );
+    unawaited(
       outcome.firstFrame.then((shown) async {
         if (!shown) return;
         // Asking the player must not hold up showing the picture.

@@ -32,6 +32,7 @@ import '../../services/keyboard_shortcuts_service.dart';
 import '../../services/background_work_diagnostics_service.dart';
 import '../../services/settings_service.dart' as settings;
 import '../../services/settings_mutation_service.dart';
+import '../../services/start_report_upload.dart';
 import '../../services/supporter/supporter_mode.dart';
 import '../../widgets/background_download_warning_banner.dart';
 import '../../services/update_service.dart';
@@ -619,8 +620,17 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           pref: settings.SettingsService.showPerformanceOverlay,
           icon: Symbols.bug_report_rounded,
           title: 'Debug',
-          subtitle: 'Zeigt im Player, was beim Starten passiert, wie lange es dauert und die Leistungsanzeige',
+          subtitle:
+              'Zeigt im Player, was beim Starten passiert, wie lange es dauert und die Leistungsanzeige, '
+              'und schickt die Startzeiten an deinen Server',
         ),
+        if (!PlatformDetector.isTV())
+          SettingNavigationTile(
+            icon: Symbols.timer_rounded,
+            title: 'Startzeiten',
+            subtitle: 'Liste vom Server im Browser öffnen, zum Kopieren oder Herunterladen',
+            onTap: () => launchUrl(Uri.parse(StartReportUpload.address), mode: LaunchMode.externalApplication),
+          ),
         SettingNavigationTile(
           focusNode: _focusTracker.get(_kViewLogs),
           icon: Symbols.article_rounded,

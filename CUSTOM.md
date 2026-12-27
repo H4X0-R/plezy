@@ -155,6 +155,15 @@ eingeschaltetem Debug), ohne Adressen und Token. mpv schreibt es selbst in eine
 Datei im App-Cache (`log-file`), daher stimmen die Zeiten genau; Details stehen
 nur rund um Pausen ab 8 ms drin. Die Datei wird nach dem Lesen gelöscht.
 
+**Startzeiten sammeln**: Ist „Debug“ an, schickt jede App den Text 4 s nach dem
+Start an `http://10.1.1.3:8098` (`lib/services/start_report_upload.dart`). Der
+Container `plezy-startzeiten` (`custom/startzeiten/docker-compose.yml`, ein
+Python-Skript ohne eigenes Image) schreibt die letzten 40 nach
+`/appdata/plezy/startzeiten.txt`, einzeln liegen sie in `/appdata/plezy/startzeiten/`.
+Seine Seite zeigt sie zum Kopieren und Herunterladen; am Handy und PC öffnet sie
+auch Einstellungen → Erweitert → „Startzeiten“. Ist der Server nicht erreichbar,
+warten bis zu 20 Texte auf den nächsten Start.
+
 ## Schneller Videostart
 
 - **Shader-Cache (Windows)**: `gpu-shader-cache-dir` zeigt auf
