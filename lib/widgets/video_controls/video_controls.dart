@@ -1531,7 +1531,9 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                           builder: (_, hasFrame, _) => AnimatedOpacity(
                             opacity: performanceOverlayVisible && hasFrame ? 1.0 : 0.0,
                             duration: const Duration(milliseconds: 200),
+                            // Shown, only its copy button takes clicks.
                             child: IgnorePointer(
+                              ignoring: !(performanceOverlayVisible && hasFrame),
                               child: PlayerPerformanceOverlay(
                                 player: widget.player,
                                 active: performanceOverlayVisible && hasFrame,

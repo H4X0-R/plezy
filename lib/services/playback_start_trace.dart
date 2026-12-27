@@ -129,4 +129,11 @@ class PlaybackStartTrace extends ChangeNotifier {
         (step.label, format((step.end ?? now) - step.start)),
     for (final step in background) ('↳ ${step.label} (parallel)', format((step.end ?? total) - step.start)),
   ];
+
+  /// The whole list as text, for the clipboard.
+  String report({required String heading}) => [
+    heading,
+    '${_failed ? 'Start fehlgeschlagen' : 'Start gesamt'}: ${format(total)}',
+    for (final (label, time) in lines) '$label: $time',
+  ].join('\n');
 }

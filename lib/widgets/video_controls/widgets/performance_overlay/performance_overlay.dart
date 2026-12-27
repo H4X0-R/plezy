@@ -1,11 +1,16 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../../../i18n/strings.g.dart';
 import '../../../../mpv/mpv.dart';
+import '../../../../services/custom_updater.dart' show customBuildNumber, customFlavor;
 import '../../../../services/playback_start_trace.dart';
+import '../../../../utils/platform_detector.dart';
 import '../../../../widgets/app_icon.dart';
 import 'performance_stats.dart';
 import 'performance_stats_service.dart';
@@ -36,6 +41,8 @@ class PlayerPerformanceOverlay extends StatefulWidget {
 class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
   late final PerformanceStatsService _statsService;
   PerformanceStats _stats = const PerformanceStats.empty();
+  bool _copied = false;
+  Timer? _copiedTimer;
 
   @override
   void initState() {
@@ -66,6 +73,7 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
 
   @override
   void dispose() {
+    _copiedTimer?.cancel();
     _statsService.dispose();
     super.dispose();
   }
@@ -78,10 +86,16 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
     final sections = <Widget>[
       // Custom fork: how long the start took, step by step.
       if (trace.steps.isNotEmpty)
-        _buildSection(Symbols.timer_rounded, 'Start', [
-          _metric('Gesamt', PlaybackStartTrace.format(trace.total)),
-          for (final (label, time) in trace.lines) _metric(label, time),
-        ]),
+        _buildSection(
+          Symbols.timer_rounded,
+          'Start',
+          [
+            _metric('Gesamt', PlaybackStartTrace.format(trace.total)),
+            for (final (label, time) in trace.lines) _metric(label, time),
+          ],
+          // The remote cannot reach it, and a TV has nowhere to paste.
+          action: PlatformDetector.isTV() ? null : _buildCopyButton(),
+        ),
       _buildSection(Symbols.videocam_rounded, t.fileInfo.video, [
         _metric(t.fileInfo.codec, _stats.videoCodec ?? t.common.notAvailable),
         _metric(t.fileInfo.resolution, _stats.resolution),
@@ -166,15 +180,29 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
           child: FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.topLeft,
-            child: Container(
+            // Only the copy button takes clicks; everywhere else they go
+            // through to the player underneath.
+            child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: cardMaxWidth),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.8),
-                borderRadius: const BorderRadius.all(Radius.circular(8)),
-                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 4)],
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.8),
+                          borderRadius: const BorderRadius.all(Radius.circular(8)),
+                          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 4)],
+                        ),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Wrap(spacing: 24, runSpacing: 12, children: sections),
+                  ),
+                ],
               ),
-              child: Wrap(spacing: 24, runSpacing: 12, children: sections),
             ),
           ),
         );
@@ -182,7 +210,7 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
     );
   }
 
-  Widget _buildSection(IconData icon, String title, List<_Metric> metrics) {
+  Widget _buildSection(IconData icon, String title, List<_Metric> metrics, {Widget? action}) {
     return Column(
       crossAxisAlignment: .start,
       mainAxisSize: .min,
@@ -190,18 +218,67 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
         Row(
           mainAxisSize: .min,
           children: [
-            AppIcon(icon, fill: 1, color: Colors.white70, size: 12),
-            const SizedBox(width: 4),
-            Text(
-              title,
-              style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: .w600),
+            IgnorePointer(
+              child: Row(
+                mainAxisSize: .min,
+                children: [
+                  AppIcon(icon, fill: 1, color: Colors.white70, size: 12),
+                  const SizedBox(width: 4),
+                  Text(
+                    title,
+                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: .w600),
+                  ),
+                ],
+              ),
             ),
+            ?action,
           ],
         ),
         const SizedBox(height: 4),
-        ...metrics.map(_buildMetricRow),
+        IgnorePointer(
+          child: Column(
+            crossAxisAlignment: .start,
+            mainAxisSize: .min,
+            children: [...metrics.map(_buildMetricRow)],
+          ),
+        ),
       ],
     );
+  }
+
+  /// Copies the start times; a tick confirms it for a moment.
+  Widget _buildCopyButton() => MouseRegion(
+    cursor: SystemMouseCursors.click,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _copyStartTimes,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: AppIcon(
+          _copied ? Symbols.check_rounded : Symbols.content_copy_rounded,
+          fill: 1,
+          color: _copied ? Colors.greenAccent : Colors.white,
+          size: 18,
+        ),
+      ),
+    ),
+  );
+
+  Future<void> _copyStartTimes() async {
+    final platform = customFlavor.isEmpty ? defaultTargetPlatform.name : customFlavor;
+    final method = switch (widget.isTranscoding) {
+      true => ', Transcoding',
+      false => ', Direct Play',
+      null => '',
+    };
+    final heading = 'Plezy Build $customBuildNumber ($platform, ${_stats.playerTypeFormatted}$method)';
+    await Clipboard.setData(ClipboardData(text: PlaybackStartTrace.instance.report(heading: heading)));
+    if (!mounted) return;
+    setState(() => _copied = true);
+    _copiedTimer?.cancel();
+    _copiedTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _copied = false);
+    });
   }
 
   Widget _buildMetricRow(_Metric metric) {

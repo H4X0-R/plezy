@@ -128,7 +128,8 @@ nach dem Einrasten durch FancyZones ein neues Bild zeichnet
 Einstellungen → Erweitert → „Debug“, derselbe Schalter steht in den
 Player-Einstellungen (Pref `show_performance_overlay`). Beim Starten zeigt eine
 Karte live jeden Schritt und seine Dauer, danach stehen die Werte als Abschnitt
-„Start“ in der Leistungsanzeige. Messpunkte: `PlaybackStartTrace`
+„Start“ in der Leistungsanzeige; das Symbol daneben kopiert sie als Text (nicht
+am Fernseher). Messpunkte: `PlaybackStartTrace`
 (`lib/services/playback_start_trace.dart`).
 
 ## Schneller Videostart
