@@ -425,9 +425,15 @@ extension _MediaDetailActionButtons on _MediaDetailScreenState {
     // never compact because of it. On TV the hero is a 60% column, so the
     // status is placed at the screen edge by _buildTvDetailScreen instead.
     Widget? tracksStatusFor(List<FocusableAction> actions, double maxWidth) {
-      if (isTv || !maxWidth.isFinite) return null;
-      final remaining = maxWidth - estimatedRowWidth(actions) - gap;
-      if (remaining < 160) return null;
+      // The TV layout builds the status itself.
+      if (isTv) return null;
+      final remaining = maxWidth.isFinite ? maxWidth - estimatedRowWidth(actions) - gap : 0.0;
+      if (remaining < 160) {
+        // Custom fork: no room for the status on a phone, but reading the file
+        // ahead hangs on the same lookup.
+        _lookUpPlaybackTarget(context, metadata);
+        return null;
+      }
       return _buildPlaybackTracksStatus(context, metadata, isTv: false, tvScale: tvScale, maxWidth: remaining);
     }
 

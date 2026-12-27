@@ -60,6 +60,14 @@ extension _MediaDetailPlaybackTracksStatus on _MediaDetailScreenState {
     });
   }
 
+  /// Custom fork: the lookup behind the status line where the line itself has
+  /// no room. It is what starts reading the file ahead.
+  void _lookUpPlaybackTarget(BuildContext context, MediaItem metadata) {
+    if (widget.isOffline) return;
+    final target = _playbackTargetItem(metadata);
+    if (target != null) _scheduleTargetProbe(context, target);
+  }
+
   Future<void> _probeTarget(
     MediaServerClient? client,
     DownloadProvider? downloads,
@@ -95,6 +103,7 @@ extension _MediaDetailPlaybackTracksStatus on _MediaDetailScreenState {
         );
         _probedPlaybackItems[key] = item;
         _recordProbedRatings(key, item.ratings);
+        _prewarmPlayback(item);
         final selection = await resolveSavedMediaVersionFor(item);
         if (!current()) return;
         source = await client!.fetchCachedMediaSourceInfo(
@@ -108,7 +117,6 @@ extension _MediaDetailPlaybackTracksStatus on _MediaDetailScreenState {
       }
       if (!current()) return;
       _playbackSources[key] = (item: item, source: source, mediaIndex: mediaIndex);
-      if (downloads == null) _prewarmPlayback(item);
       // Only the status repaints: do not rebuild the rail or replace its
       // focused item with a cached probe snapshot.
       _playbackStatusRevision.value++;
