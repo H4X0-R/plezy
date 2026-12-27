@@ -1220,6 +1220,7 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
           isInContinueWatching: _isContinueWatchingHub(hub),
           usesContinueWatchingAction: _usesContinueWatchingAction(hub),
           onRemoveFromContinueWatching: widget.onRemoveFromContinueWatching,
+          episodePosterModeOverride: widget.episodePosterModeForHub?.call(hub),
         ),
       ),
     );

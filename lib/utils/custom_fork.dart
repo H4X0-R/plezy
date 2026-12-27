@@ -1,5 +1,7 @@
 // Custom fork: feature switches for this personal build.
 
+import '../media/media_hub.dart';
+import '../services/settings_service.dart' show EpisodePosterMode, SettingsService;
 import 'platform_detector.dart';
 
 /// Companion remote (phone as remote for TV/desktop) is removed in every
@@ -22,3 +24,12 @@ const bool libraryExtraTabsEnabled = false;
 /// (trackers, Seerr), download location, crash reports, debug logging, backup
 /// and about.
 const bool extraSettingsEnabled = false;
+
+/// Custom fork: rows on the home screen (e.g. recently added) show portrait
+/// series posters instead of wide episode images. "Continue watching" keeps
+/// the episode image, and a poster style picked in the settings still wins.
+EpisodePosterMode homeRowPosterMode(MediaHub hub) {
+  final mode = SettingsService.instance.read(SettingsService.episodePosterMode);
+  if (mode != EpisodePosterMode.episodeThumbnail || hub.usesContinueWatchingAction) return mode;
+  return EpisodePosterMode.seriesPoster;
+}

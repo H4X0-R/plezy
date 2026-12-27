@@ -70,9 +70,13 @@ class TvSpotlightScaffold extends StatelessWidget {
     required this.resolveClient,
     required this.foreground,
     this.hideSpoilers,
+    this.episodePosterModeForHub,
   });
 
   final List<MediaHub> hubs;
+
+  /// Same per-row poster style as the rail, so its height is estimated right.
+  final EpisodePosterMode Function(MediaHub hub)? episodePosterModeForHub;
   final ValueListenable<MediaItem?> spotlightListenable;
   final MediaItem? Function() resolveSpotlight;
   final TvSpotlightClientResolver resolveClient;
@@ -93,6 +97,7 @@ class TvSpotlightScaffold extends StatelessWidget {
             hubs: hubs,
             density: settings.read(SettingsService.libraryDensity),
             episodePosterMode: settings.read(SettingsService.episodePosterMode),
+            episodePosterModeForHub: episodePosterModeForHub,
             fullCardLayout: settings.read(SettingsService.tvFullCardLayout),
             gridSpacing: settings.read(SettingsService.gridSpacing),
             tallPosterScale: TvBrowseRailLayout.compactTallPosterScale,

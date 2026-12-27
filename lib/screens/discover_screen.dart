@@ -1085,6 +1085,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                         focusMemory: _hubFocusMemory,
                         icon: hubIconFor(_hubs[i]),
                         showServerName: showServerNameOnHubs || hubsSpanMultipleServers,
+                        episodePosterModeOverride: homeRowPosterMode(_hubs[i]),
                         onRefresh: _discover.updateItem,
                         // Hub index is i + 1 if continue watching exists, otherwise i
                         onVerticalNavigation: (isUp) => _handleVerticalNavigation(_onDeck.isNotEmpty ? i + 1 : i, isUp),
@@ -1186,6 +1187,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     return _tvBrowseRailWidget = TvBrowseRail(
       key: _tvBrowseRailKey,
       hubs: browseHubs,
+      episodePosterModeForHub: homeRowPosterMode,
       initialHubId: 'continue_watching',
       focusMemory: _hubFocusMemory,
       showServerName: showServerName,
@@ -1229,6 +1231,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
 
     return TvSpotlightScaffold(
       hubs: browseHubs,
+      episodePosterModeForHub: homeRowPosterMode,
       spotlightListenable: _spotlight,
       resolveSpotlight: () => _spotlight.resolve(browseHubs),
       resolveClient: _getMediaClientForItem,

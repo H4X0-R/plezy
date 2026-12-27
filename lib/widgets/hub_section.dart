@@ -462,6 +462,7 @@ class HubSectionState extends State<HubSection> with MountedSetStateMixin, Skele
           isInContinueWatching: widget.isInContinueWatching,
           usesContinueWatchingAction: widget.usesContinueWatchingAction,
           onRemoveFromContinueWatching: widget.onRemoveFromContinueWatching,
+          episodePosterModeOverride: widget.episodePosterModeOverride,
         ),
       ),
     );

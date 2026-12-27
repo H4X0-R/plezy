@@ -52,6 +52,13 @@ viele Titel gleichnamiger Sammlungen anderer Bibliotheken dazugehören, z. B.
 Serien-Bibliotheken ist die Reihenfolge „2S + 22F + 2US“. Titel, die in einer
 Untersammlung stecken, zählen nicht mit; das wird im Hintergrund nachgeladen.
 
+## Hochkant-Poster auf der Startseite
+
+Reihen wie „Zuletzt hinzugefügt“ zeigen bei Serien das Serienposter statt des
+breiten Episodenbilds (`homeRowPosterMode` in `lib/utils/custom_fork.dart`),
+auch in „alle anzeigen“. „Weiterschauen“ behält das Episodenbild. Ein in
+Erscheinungsbild → Episodenposter-Stil gewählter Posterstil hat Vorrang.
+
 ## Runterziehen zum Aktualisieren
 
 In „Durchsuchen“ und auf Sammlungsseiten lädt Runterziehen alles neu

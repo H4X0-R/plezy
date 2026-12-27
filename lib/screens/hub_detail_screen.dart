@@ -44,6 +44,9 @@ class HubDetailScreen extends StatefulWidget {
   final bool usesContinueWatchingAction;
   final VoidCallback? onRemoveFromContinueWatching;
 
+  /// Poster style of the row this page was opened from; null uses the setting.
+  final EpisodePosterMode? episodePosterModeOverride;
+
   const HubDetailScreen({
     super.key,
     required this.hub,
@@ -51,6 +54,7 @@ class HubDetailScreen extends StatefulWidget {
     this.isInContinueWatching = false,
     bool? usesContinueWatchingAction,
     this.onRemoveFromContinueWatching,
+    this.episodePosterModeOverride,
   }) : usesContinueWatchingAction = usesContinueWatchingAction ?? isInContinueWatching;
 
   @override
@@ -580,7 +584,8 @@ class _HubDetailScreenState extends State<HubDetailScreen>
                     builder: (context) {
                       final svc = SettingsService.instance;
                       final viewMode = svc.read(SettingsService.viewMode);
-                      final episodePosterMode = svc.read(SettingsService.episodePosterMode);
+                      final episodePosterMode =
+                          widget.episodePosterModeOverride ?? svc.read(SettingsService.episodePosterMode);
                       final libraryDensity = svc.read(SettingsService.libraryDensity);
                       final fullCardLayout = PlatformDetector.isTV() && svc.read(SettingsService.tvFullCardLayout);
 
@@ -624,6 +629,7 @@ class _HubDetailScreenState extends State<HubDetailScreen>
                             key: Key(item.globalKey),
                             focusNode: focusNode,
                             item: item,
+                            episodePosterModeOverride: episodePosterMode,
                             disableScale: position.disableScale,
                             onRefresh: _handleItemRefresh,
                             onRemoveFromContinueWatching: widget.isInContinueWatching
