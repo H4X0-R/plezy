@@ -9,6 +9,7 @@ import 'package:plezy/widgets/app_icon.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:flutter/services.dart';
 import 'package:os_media_controls/os_media_controls.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
@@ -2168,6 +2169,20 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
       if (PlatformDetector.isDesktopOS()) {
         await currentPlayer.setProperty('screenshot-directory', '~/Pictures');
+      }
+
+      // Custom fork: libmpv runs without a config directory and so without a
+      // place to keep compiled shaders; it built them anew on every start.
+      // Only Windows renders with shaders. Custom mpv.conf below still wins.
+      if (Platform.isWindows) {
+        try {
+          final cache = await getApplicationCacheDirectory();
+          final shaderCache = Directory('${cache.path}${Platform.pathSeparator}mpv_shader_cache');
+          await shaderCache.create(recursive: true);
+          await currentPlayer.setProperty('gpu-shader-cache-dir', shaderCache.path);
+        } catch (e) {
+          appLogger.w('VideoPlayerScreen: shader cache not enabled', error: e);
+        }
       }
 
       // Before custom mpv.conf, so an `audio-device` line there still wins.

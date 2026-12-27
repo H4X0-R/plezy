@@ -131,6 +131,23 @@ Karte live jeden Schritt und seine Dauer, danach stehen die Werte als Abschnitt
 „Start“ in der Leistungsanzeige. Messpunkte: `PlaybackStartTrace`
 (`lib/services/playback_start_trace.dart`).
 
+## Schneller Videostart
+
+- **Shader-Cache (Windows)**: `gpu-shader-cache-dir` zeigt auf
+  `mpv_shader_cache` im App-Cache-Ordner. libmpv läuft ohne eigenen
+  Konfigurationsordner und hätte sonst keinen Cache. Eine Zeile in der eigenen
+  mpv-Konfiguration hat Vorrang.
+- **Vorwärmen (alle Geräte)**: `lib/services/playback_prewarmer.dart` lässt den
+  Server die Teile der Datei lesen, die der Start braucht: Anfang (8 MB, beim
+  Fortsetzen 2 MB), Ende (4 MB) und die Fortsetzen-Stelle (bis 10 s weiter,
+  höchstens 24 MB). Die Stelle kommt aus dem MKV-Index (`lib/utils/mkv_cues.dart`);
+  ohne Index entfällt sie. Lesen: `lib/services/media_file_warmer.dart`.
+  - Detailseite: der Titel, den „Abspielen“ starten würde.
+  - Startseite: nacheinander alle Titel in „Weiterschauen“.
+  - Nur Plex im Heimnetz und Originalqualität, nicht über Mobilfunk, nicht bei
+    Downloads, pro Datei höchstens alle 10 Minuten. Beim Verlassen der Seite
+    oder beim Abspielen bricht es ab.
+
 ## Einzelbilder (PC)
 
 Strg+Umschalt+Rechts/Links geht in Pause ein Bild vor/zurück

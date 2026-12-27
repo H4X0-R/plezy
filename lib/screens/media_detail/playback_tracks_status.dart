@@ -108,6 +108,7 @@ extension _MediaDetailPlaybackTracksStatus on _MediaDetailScreenState {
       }
       if (!current()) return;
       _playbackSources[key] = (item: item, source: source, mediaIndex: mediaIndex);
+      if (downloads == null) _prewarmPlayback(item);
       // Only the status repaints: do not rebuild the rail or replace its
       // focused item with a cached probe snapshot.
       _playbackStatusRevision.value++;
@@ -116,6 +117,12 @@ extension _MediaDetailPlaybackTracksStatus on _MediaDetailScreenState {
     } finally {
       if (_playbackProbeRequests[key] == request) _playbackProbeRequests.remove(key);
     }
+  }
+
+  /// Custom fork: has the server read what Play is about to need.
+  void _prewarmPlayback(MediaItem item) {
+    if (!_canUseDetail || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    PlaybackPrewarmer.instance.start(context, owner: this, items: [item]);
   }
 
   /// Repaints the TV hero only when the scores are new for the episode it

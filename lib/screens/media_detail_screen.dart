@@ -50,6 +50,7 @@ import '../widgets/optimized_media_image.dart';
 import '../utils/media_image_helper.dart';
 import '../utils/media_quality_labels.dart';
 import '../services/plex_client.dart';
+import '../services/playback_prewarmer.dart';
 import '../media/media_server_client.dart';
 import '../services/media_list_playback_launcher.dart';
 import '../utils/content_utils.dart';
@@ -1006,6 +1007,10 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     });
   }
 
+  // Custom fork: the player, or another page, needs the line for itself now.
+  @override
+  void didPushNext() => PlaybackPrewarmer.instance.cancel(this);
+
   @override
   void didPopNext() {
     _invalidatePlaybackProbes(refreshItems: true);
@@ -1141,6 +1146,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     _tvDetailFocusedEpisode.dispose();
     _focusedEpisodeRatingsRevision.dispose();
     _playbackProbeTimer?.cancel();
+    PlaybackPrewarmer.instance.cancel(this);
     _playbackStatusRevision.dispose();
     _extrasScrollController.dispose();
     _extrasFocusNode.removeListener(_handleExtrasFocusChange);

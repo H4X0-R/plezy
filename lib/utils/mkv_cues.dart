@@ -1,0 +1,209 @@
+import 'dart:typed_data';
+
+/// Custom fork: just enough Matroska parsing to find where in the file a
+/// playback position lies, using the file's own seek index (Cues).
+///
+/// Every reader returns null instead of throwing when the data is not a
+/// Matroska file, is cut off, or lacks what is asked for.
+class MkvHead {
+  const MkvHead._({required this.segmentStart, required this.timestampScale, this.cuesOffset, this.videoTrack});
+
+  static const int _ebml = 0x1A45DFA3;
+  static const int _segment = 0x18538067;
+  static const int _seekHead = 0x114D9B74;
+  static const int _seek = 0x4DBB;
+  static const int _seekId = 0x53AB;
+  static const int _seekPosition = 0x53AC;
+  static const int _info = 0x1549A966;
+  static const int _timestampScale = 0x2AD7B1;
+  static const int _tracks = 0x1654AE6B;
+  static const int _trackEntry = 0xAE;
+  static const int _trackNumber = 0xD7;
+  static const int _trackType = 0x83;
+  static const int _cluster = 0x1F43B675;
+  static const int _cues = 0x1C53BB6B;
+  static const int _cuePoint = 0xBB;
+  static const int _cueTime = 0xB3;
+  static const int _cueTrackPositions = 0xB7;
+  static const int _cueTrack = 0xF7;
+  static const int _cueClusterPosition = 0xF1;
+
+  /// File offset all positions in the index count from.
+  final int segmentStart;
+
+  /// Nanoseconds per timestamp unit.
+  final int timestampScale;
+
+  /// File offset of the Cues element; null when the file has no index.
+  final int? cuesOffset;
+
+  /// Number of the first video track; null when it is not in the read part.
+  final int? videoTrack;
+
+  /// Reads the start of a file.
+  static MkvHead? parse(Uint8List head) {
+    final file = _Reader(head, 0, head.length);
+    final ebml = file.next();
+    if (ebml == null || ebml.id != _ebml || ebml.end == null) return null;
+    file.position = ebml.end!;
+    final segment = file.next();
+    if (segment == null || segment.id != _segment) return null;
+
+    final segmentStart = segment.start;
+    var scale = 1000000;
+    int? cuesOffset;
+    int? videoTrack;
+    final children = _Reader(head, segmentStart, head.length);
+    while (true) {
+      final element = children.next();
+      if (element == null || element.id == _cluster) break;
+      switch (element.id) {
+        case _seekHead:
+          for (final seek in _childrenOf(head, element, _seek)) {
+            final id = _uintChild(head, seek, _seekId);
+            final position = _uintChild(head, seek, _seekPosition);
+            if (id == _cues && position != null) cuesOffset ??= segmentStart + position;
+          }
+        case _info:
+          scale = _uintChild(head, element, _timestampScale) ?? scale;
+        case _tracks:
+          for (final track in _childrenOf(head, element, _trackEntry)) {
+            if (videoTrack == null && _uintChild(head, track, _trackType) == 1) {
+              videoTrack = _uintChild(head, track, _trackNumber);
+            }
+          }
+        case _cues:
+          cuesOffset ??= element.headerStart;
+      }
+      final end = element.end;
+      if (end == null || end >= head.length) break;
+      children.position = end;
+    }
+    if (scale <= 0) return null;
+    return MkvHead._(
+      segmentStart: segmentStart,
+      timestampScale: scale,
+      cuesOffset: cuesOffset,
+      videoTrack: videoTrack,
+    );
+  }
+
+  /// Full length of the Cues element [data] starts with, header included.
+  static int? cuesLength(Uint8List data) {
+    final element = _Reader(data, 0, data.length).next();
+    if (element == null || element.id != _cues) return null;
+    return element.end;
+  }
+
+  /// File offset of the keyframe playback at [position] starts from, and of
+  /// the first one past [position] + [ahead] (null near the end of the file).
+  ({int start, int? end})? locate(Uint8List cues, Duration position, {Duration ahead = Duration.zero}) {
+    final element = _Reader(cues, 0, cues.length).next();
+    if (element == null || element.id != _cues) return null;
+    final target = position.inMicroseconds * 1000 ~/ timestampScale;
+    final limit = (position + ahead).inMicroseconds * 1000 ~/ timestampScale;
+    int? first;
+    int? start;
+    int? end;
+    for (final point in _childrenOf(cues, element, _cuePoint)) {
+      final time = _uintChild(cues, point, _cueTime);
+      if (time == null) continue;
+      int? cluster;
+      for (final positions in _childrenOf(cues, point, _cueTrackPositions)) {
+        if (videoTrack != null && _uintChild(cues, positions, _cueTrack) != videoTrack) continue;
+        cluster = _uintChild(cues, positions, _cueClusterPosition);
+        break;
+      }
+      if (cluster == null) continue;
+      final offset = segmentStart + cluster;
+      first ??= offset;
+      if (time <= target) {
+        start = offset;
+      } else if (time > limit && offset > (start ?? first)) {
+        end = offset;
+        break;
+      }
+    }
+    start ??= first;
+    return start == null ? null : (start: start, end: end);
+  }
+
+  static Iterable<_Element> _childrenOf(Uint8List data, _Element parent, int id) sync* {
+    final parentEnd = parent.end;
+    final limit = parentEnd == null || parentEnd > data.length ? data.length : parentEnd;
+    final reader = _Reader(data, parent.start, limit);
+    while (true) {
+      final child = reader.next();
+      if (child == null) return;
+      if (child.id == id) yield child;
+      final end = child.end;
+      if (end == null || end > limit) return;
+      reader.position = end;
+    }
+  }
+
+  static int? _uintChild(Uint8List data, _Element parent, int id) {
+    for (final child in _childrenOf(data, parent, id)) {
+      final end = child.end;
+      if (end == null || end > data.length || end - child.start > 8) return null;
+      var value = 0;
+      for (var i = child.start; i < end; i++) {
+        value = (value << 8) | data[i];
+      }
+      return value;
+    }
+    return null;
+  }
+}
+
+class _Element {
+  const _Element(this.id, this.headerStart, this.start, this.end);
+
+  final int id;
+  final int headerStart;
+
+  /// First byte of the content.
+  final int start;
+
+  /// First byte after the content; null when the size is not stated.
+  final int? end;
+}
+
+class _Reader {
+  _Reader(this._data, this.position, this._limit);
+
+  final Uint8List _data;
+  final int _limit;
+  int position;
+
+  /// The element at [position]; its content may reach past the data.
+  _Element? next() {
+    final headerStart = position;
+    final id = _number(keepMarker: true, maxLength: 4);
+    if (id == null) return null;
+    final sizeStart = position;
+    final size = _number(keepMarker: false, maxLength: 8);
+    if (size == null) return null;
+    final length = position - sizeStart;
+    final unknown = size == (1 << (7 * length)) - 1;
+    return _Element(id, headerStart, position, unknown ? null : position + size);
+  }
+
+  int? _number({required bool keepMarker, required int maxLength}) {
+    if (position < 0 || position >= _limit) return null;
+    final first = _data[position];
+    var length = 1;
+    var marker = 0x80;
+    while (length <= maxLength && first & marker == 0) {
+      length++;
+      marker >>= 1;
+    }
+    if (length > maxLength || position + length > _limit) return null;
+    var value = keepMarker ? first : first & (marker - 1);
+    for (var i = 1; i < length; i++) {
+      value = (value << 8) | _data[position + i];
+    }
+    position += length;
+    return value;
+  }
+}

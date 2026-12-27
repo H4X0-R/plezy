@@ -72,6 +72,7 @@ import 'companion_remote/mobile_remote_screen.dart';
 import '../utils/custom_fork.dart';
 import '../services/custom_updater.dart';
 import '../services/content_changes.dart';
+import '../services/playback_prewarmer.dart';
 
 class DiscoverScreen extends StatefulWidget {
   const DiscoverScreen({super.key});
@@ -422,6 +423,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
       (_onDeck, _hubs, _hasMoreContinueWatching, _isLoading, _areHubsLoading, _discover.errorMessage);
 
   (List<MediaItem>, List<MediaHub>, bool, bool, bool, String?)? _seenRenderSignature;
+  List<MediaItem>? _seenOnDeck;
 
   void _onDiscoverChanged() {
     if (!mounted) return;
@@ -432,6 +434,10 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     final signature = _renderSignature;
     final renderChanged = isNewLoad || heroOutOfBounds || signature != _seenRenderSignature;
     _seenRenderSignature = signature;
+
+    final onDeckChanged = !identical(_seenOnDeck, _onDeck);
+    _seenOnDeck = _onDeck;
+    if (onDeckChanged) _prewarmContinueWatching();
 
     if (renderChanged) {
       setState(() {
@@ -522,6 +528,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   void dispose() {
     _discover.removeListener(_onDiscoverChanged);
     ContentChanges.instance.removeListener(_onContentChanged);
+    PlaybackPrewarmer.instance.cancel(this);
     WidgetsBinding.instance.removeObserver(this);
     _autoScrollTimer?.cancel();
     _indicatorTimer?.cancel();
@@ -541,6 +548,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     if (state == AppLifecycleState.resumed) {
       // Restart auto-scroll only if discover tab is visible
       if (_isTabVisible && !_isAutoScrollPaused) _startAutoScroll();
+      _prewarmContinueWatching();
       // Stale hubs refetch on every resume — cheap timestamp check, and a
       // desktop window-focus gain after hours away should refresh too (#1646).
       final startedFullPass = _discover.refreshIfStale();
@@ -550,6 +558,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
         unawaited(_discover.refreshContinueWatching());
       }
     } else if (state == AppLifecycleState.inactive || state == AppLifecycleState.hidden) {
+      if (state == AppLifecycleState.hidden) PlaybackPrewarmer.instance.cancel(this);
       // Stop animations to prevent scroll state corruption while backgrounded
       _autoScrollTimer?.cancel();
       _stopIndicatorProgress();
@@ -627,6 +636,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   @override
   void onTabHidden() {
     _isTabVisible = false;
+    PlaybackPrewarmer.instance.cancel(this);
     _pendingTvBrowseRailFocus = false;
     _autoScrollTimer?.cancel();
     _stopIndicatorProgress();
@@ -635,6 +645,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   @override
   void onTabShown() {
     _isTabVisible = true;
+    _prewarmContinueWatching();
     _discover.refreshIfStale();
     if (!_isAutoScrollPaused) {
       _startAutoScroll();
@@ -711,6 +722,13 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     // only Continue Watching refetches — one on-deck call, zero hub calls.
     if (_reloadOnVisit() || _discover.refreshIfStale()) return;
     unawaited(_discover.refreshContinueWatching());
+  }
+
+  /// Custom fork: cards in Continue Watching play without a detail page, so
+  /// their files are warmed from here, once the page itself has loaded.
+  void _prewarmContinueWatching() {
+    if (!mounted || !_isTabVisible || _onDeck.isEmpty) return;
+    PlaybackPrewarmer.instance.start(context, owner: this, items: _onDeck, delay: const Duration(seconds: 1));
   }
 
   DateTime? _lastVisitReload;
