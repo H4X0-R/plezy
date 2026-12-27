@@ -14,6 +14,7 @@ import '../../../../utils/platform_detector.dart';
 import '../../../../widgets/app_icon.dart';
 import 'performance_stats.dart';
 import 'performance_stats_service.dart';
+import 'phone_debug_card.dart';
 
 /// A toggleable overlay displaying real-time video player performance statistics.
 ///
@@ -78,12 +79,11 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
+  List<_Section> _sections() {
     final isMpv = _stats.playerType == 'mpv';
 
     final trace = PlaybackStartTrace.instance;
-    final sections = <Widget>[
+    return [
       // Custom fork: how long the start took, step by step.
       if (trace.steps.isNotEmpty)
         _buildSection(
@@ -164,6 +164,12 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
         _metric(t.performanceOverlay.uiFps, _stats.uiFpsFormatted),
       ]),
     ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (PhoneDebugCard.isUsed) return _buildPhoneCard();
+    final sections = _sections();
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -201,7 +207,7 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
                   ),
                   Padding(
                     padding: const EdgeInsets.all(12),
-                    child: Wrap(spacing: 24, runSpacing: 12, children: sections),
+                    child: Wrap(spacing: 24, runSpacing: 12, children: [...sections.map(_buildSectionColumn)]),
                   ),
                 ],
               ),
@@ -212,7 +218,33 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
     );
   }
 
-  Widget _buildSection(IconData icon, String title, List<_Metric> metrics, {Widget? action}) {
+  /// Custom fork: only what matters, readable on a phone.
+  Widget _buildPhoneCard() {
+    final trace = PlaybackStartTrace.instance;
+    final hasStart = trace.steps.isNotEmpty;
+    final facts = Map.fromEntries(trace.facts.map((fact) => MapEntry(fact.$1, fact.$2)));
+    final longest = trace.longestStep;
+    return PhoneDebugCard(
+      copied: _copied,
+      onCopy: hasStart ? _copyStartTimes : null,
+      lines: [
+        if (hasStart) ...[
+          if (facts['Ton bereit nach'] case final sound?) ('Ton nach', sound),
+          // Without the details in brackets.
+          if (facts['Vorgewärmt'] case final warm?) ('Vorgewärmt', warm.split(' (').first),
+          if (longest != null) ('Längster Schritt', '${longest.$2}, ${longest.$1}'),
+        ],
+        (t.fileInfo.video, '${_stats.videoCodec ?? t.common.notAvailable} ${_stats.resolution}'),
+        ('Verworfene Bilder', _stats.droppedFramesFormatted),
+      ],
+    );
+  }
+
+  _Section _buildSection(IconData icon, String title, List<_Metric> metrics, {Widget? action}) =>
+      _Section(icon, title, metrics, action);
+
+  Widget _buildSectionColumn(_Section section) {
+    final _Section(:icon, :title, :metrics, :action) = section;
     return Column(
       crossAxisAlignment: .start,
       mainAxisSize: .min,
@@ -270,7 +302,17 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
       null => '',
     };
     final heading = 'Plezy Build $customBuildNumber ($platform, ${_stats.playerTypeFormatted}$method)';
-    await Clipboard.setData(ClipboardData(text: PlaybackStartTrace.instance.report(heading: heading)));
+    final details = [
+      // The phone does not show these, so they have to be in the text.
+      if (PhoneDebugCard.isUsed)
+        for (final section in _sections().skip(1))
+          '${section.title}: ${section.metrics.map((metric) => '${metric.label} ${metric.value}').join(', ')}',
+    ];
+    await Clipboard.setData(
+      ClipboardData(
+        text: PlaybackStartTrace.instance.report(heading: heading, details: details),
+      ),
+    );
     if (!mounted) return;
     setState(() => _copied = true);
     _copiedTimer?.cancel();
@@ -300,6 +342,14 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
   }
 
   _Metric _metric(String label, String value) => _Metric(label, value);
+}
+
+class _Section {
+  final IconData icon;
+  final String title;
+  final List<_Metric> metrics;
+  final Widget? action;
+  const _Section(this.icon, this.title, this.metrics, this.action);
 }
 
 class _Metric {

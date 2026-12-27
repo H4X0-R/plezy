@@ -335,13 +335,29 @@ class PlaybackStartTrace extends ChangeNotifier {
     for (final step in background) ('↳ ${step.label} (parallel)', format((step.end ?? total) - step.start)),
   ];
 
-  /// The whole list as text, for the clipboard.
-  String report({required String heading}) => [
+  /// Label and duration of the step that took longest, once the start is over.
+  (String, String)? get longestStep {
+    if (_running) return null;
+    PlaybackTraceStep? longest;
+    var time = Duration.zero;
+    for (final step in steps) {
+      final took = (step.end ?? total) - step.start;
+      if (took <= time) continue;
+      longest = step;
+      time = took;
+    }
+    return longest == null ? null : (longest.label, format(time));
+  }
+
+  /// The whole list as text, for the clipboard. [details] are lines about the
+  /// playback at this moment.
+  String report({required String heading, List<String> details = const []}) => [
     heading,
     '${_failed ? 'Start fehlgeschlagen' : 'Start gesamt'}: ${format(total)}',
     for (final (label, time) in lines) '$label: $time',
     if (facts.isNotEmpty) '',
     for (final (label, value) in facts) '$label: $value',
+    if (details.isNotEmpty) ...['', 'Werte beim Kopieren:', ...details],
     if (_playerLog.isNotEmpty) ...[
       '',
       'Player-Protokoll (ms seit Start):',

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../services/playback_start_trace.dart';
 import '../../../settings_builder.dart';
+import 'phone_debug_card.dart';
 
 /// Custom fork ("Debug" switch): live list of what a playback start is doing,
 /// shown over the loading screen. Once the picture is up, the same values move
@@ -46,6 +47,19 @@ class _PlaybackStartCardState extends State<PlaybackStartCard> {
       pref: PlaybackStartTrace.pref,
       builder: (context, enabled, _) {
         if (!enabled || _trace.steps.isEmpty) return const SizedBox.shrink();
+        if (PhoneDebugCard.isUsed) {
+          return IgnorePointer(
+            child: SafeArea(
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: PhoneDebugCard(lines: [('Gerade', _trace.steps.last.label)]),
+                ),
+              ),
+            ),
+          );
+        }
         return IgnorePointer(
           child: SafeArea(
             child: Align(
