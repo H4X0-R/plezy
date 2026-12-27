@@ -218,6 +218,7 @@ class PlaybackStartTrace extends ChangeNotifier {
     'Loaded extension',
     'Detected GLES',
     'Using container aspect ratio',
+    'Could not set AVOption tls_verify',
     'AO: Description',
     'VO: Description',
     '- ',

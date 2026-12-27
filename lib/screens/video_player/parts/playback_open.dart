@@ -1101,7 +1101,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
         trace.noteOf(
           run,
           'Aus dem Speicher',
-          '${mb(entry.servedBytes)} von ${mb(entry.length)}, '
+          '${mb(entry.length)} vorrätig, ${entry.servedRequests}-mal genutzt, '
               '${leftAt == null ? 'Plex noch nicht gebraucht' : 'dann Plex ab ${mb(leftAt)}'}',
         );
       }),
