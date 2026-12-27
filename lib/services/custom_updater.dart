@@ -13,6 +13,7 @@ import '../utils/app_logger.dart';
 import '../utils/dialogs.dart';
 import '../utils/snackbar_helper.dart';
 import '../widgets/custom_update_progress_dialog.dart';
+import 'windows_update_installer.dart';
 
 /// Custom fork: build number and flavor, injected by the custom workflow.
 const int customBuildNumber = int.fromEnvironment('CUSTOM_BUILD');
@@ -77,6 +78,7 @@ class CustomUpdater {
   }
 
   static Future<void> _check(GlobalKey<NavigatorState> navigatorKey, String key) async {
+    await _reportFailedInstall(navigatorKey);
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     Map<String, dynamic> entry;
     try {
@@ -168,52 +170,26 @@ class CustomUpdater {
     return close;
   }
 
-  /// Windows: a hidden PowerShell script waits for Plezy to exit, unpacks the
-  /// zip over the install folder and starts Plezy again.
+  /// Windows: a script swaps the files once Plezy has exited, then restarts it.
   static Future<void> _installWindows(File zip) async {
-    final exe = Platform.resolvedExecutable;
-    final dest = File(exe).parent.path;
-    final script = File('${zip.parent.path}${Platform.pathSeparator}plezy-custom-update.ps1');
-    await script.writeAsString(r'''
-param([int]$ProcId, [string]$Zip, [string]$Dest, [string]$Exe)
-$ErrorActionPreference = 'Stop'
-try { Wait-Process -Id $ProcId -Timeout 60 -ErrorAction SilentlyContinue } catch {}
-Start-Sleep -Milliseconds 800
-$tmp = Join-Path $env:TEMP ("plezy-update-" + [guid]::NewGuid())
-try {
-  Expand-Archive -LiteralPath $Zip -DestinationPath $tmp -Force
-  $src = $tmp
-  $inner = @(Get-ChildItem -LiteralPath $tmp)
-  if ($inner.Count -eq 1 -and $inner[0].PSIsContainer) { $src = $inner[0].FullName }
-  Copy-Item -Path (Join-Path $src '*') -Destination $Dest -Recurse -Force
-} finally {
-  Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue
-}
-Start-Process -FilePath $Exe -WorkingDirectory $Dest
-''');
-    await Process.start(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-WindowStyle',
-        'Hidden',
-        '-File',
-        script.path,
-        '-ProcId',
-        '$pid',
-        '-Zip',
-        zip.path,
-        '-Dest',
-        dest,
-        '-Exe',
-        exe,
-      ],
-      mode: ProcessStartMode.detached,
-    );
+    await WindowsUpdateInstaller(zip: zip, exe: Platform.resolvedExecutable).start();
     exit(0);
+  }
+
+  /// Windows: tells why the last file swap failed (Plezy was closed by then).
+  static Future<void> _reportFailedInstall(GlobalKey<NavigatorState> navigatorKey) async {
+    if (!Platform.isWindows) return;
+    try {
+      final file = WindowsUpdateInstaller.failureFile((await getTemporaryDirectory()).path);
+      if (!await file.exists()) return;
+      final reason = (await file.readAsString()).trim();
+      await file.delete();
+      appLogger.e('Custom update could not be installed: $reason');
+      final ctx = navigatorKey.currentContext;
+      if (ctx != null && ctx.mounted) showErrorSnackBar(ctx, 'Update fehlgeschlagen: $reason');
+    } catch (e) {
+      appLogger.d('Could not read update result: $e');
+    }
   }
 }
 
