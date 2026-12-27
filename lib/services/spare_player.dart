@@ -13,6 +13,7 @@ import '../utils/app_logger.dart';
 import '../utils/platform_detector.dart';
 import 'ambient_lighting_service.dart';
 import 'playback_coordinator.dart';
+import 'playback_start_trace.dart';
 import 'settings_service.dart';
 import 'shader_service.dart';
 
@@ -160,11 +161,26 @@ class SparePlayer {
       if (!_isGone(player)) await _discard();
       return false;
     }
+    if (PlaybackStartTrace.wantsPlayerLog) {
+      try {
+        // Creating the file stops mpv for 60 ms, which would count as part of
+        // the start.
+        final log = await startLogFile();
+        await player.writeProperty('log-file', log.path);
+        player.startLogPath = log.path;
+      } catch (e) {
+        appLogger.d('Start log not available', error: e);
+      }
+    }
     // Both are kept for the page, which would wait for them.
     unawaited(player.configureSubtitleFonts());
     unawaited(PlayerNative.getHeapSize());
     return true;
   }
+
+  /// Where the player writes its log during a start ("Debug" switch).
+  static Future<File> startLogFile() async =>
+      File('${(await getApplicationCacheDirectory()).path}${Platform.pathSeparator}mpv_start.log');
 
   /// Null while ExoPlayer is the player.
   static _TvCore? _tvCoreFor(SettingsService settings) => settings.read(SettingsService.useExoPlayer)

@@ -71,7 +71,8 @@ class _FrameRateStartupPlan {
 }
 
 /// The player's log file, and when on the clock of the start it was begun.
-typedef _StartLog = ({File file, Duration setAt});
+/// [mark] is the property set at that moment.
+typedef _StartLog = ({File file, Duration setAt, String mark});
 
 class _MediaOpenResult {
   const _MediaOpenResult({required this.didOpen, this.sidecarFallbackUsed = false});
@@ -978,6 +979,16 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       );
     }
 
+    // Custom fork: on a TV the word that the picture is there would otherwise
+    // wait for the audio output.
+    if (SparePlayer.onTv && player is PlayerNative) {
+      unawaited(
+        player
+            .writeProperty('picture-watch', 'yes')
+            .catchError((Object e) => appLogger.d('No early word of the picture', error: e)),
+      );
+    }
+
     // Custom fork: a spare player had its output set up without a file. From
     // the first picture on, the output comes and goes with the file again.
     if (SparePlayer.isSupported) {
@@ -1099,14 +1110,19 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     _startLog = null;
     final log = await (opened ?? _openStartLog(player));
     if (log == null) return;
-    final (:file, :setAt) = log;
+    final (:file, :setAt, :mark) = log;
     unawaited(
       outcome.firstFrame.then((_) async {
         try {
           // The lines after the restart tell whether it stays smooth.
           await Future<void>.delayed(const Duration(milliseconds: 100));
           if (!player.disposed) await player.writeProperty('log-file', '');
-          trace.importPlayerLog(run, utf8.decode(await file.readAsBytes(), allowMalformed: true), setAt: setAt);
+          trace.importPlayerLog(
+            run,
+            utf8.decode(await file.readAsBytes(), allowMalformed: true),
+            setAt: setAt,
+            mark: mark,
+          );
         } catch (e) {
           appLogger.d('Start log not read', error: e);
         } finally {
@@ -1121,15 +1137,35 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
   Future<_StartLog?> _openStartLog(PlayerNative player) async {
     final trace = PlaybackStartTrace.instance;
     try {
-      final file = File('${(await getApplicationCacheDirectory()).path}${Platform.pathSeparator}mpv_start.log');
+      final file = await SparePlayer.startLogFile();
       if (await file.exists()) await file.delete();
       final sent = trace.now;
       await player.writeProperty('log-file', file.path);
-      return (file: file, setAt: (sent + trace.now) ~/ 2);
+      return (file: file, setAt: (sent + trace.now) ~/ 2, mark: 'log-file');
     } catch (e) {
       appLogger.d('Start log not available', error: e);
       return null;
     }
+  }
+
+  /// The log for a start on a TV. A spare player has been writing one since
+  /// before; it only gets a mark.
+  Future<_StartLog?>? _takeOverStartLog(PlayerNative player, {required bool wanted}) {
+    final path = player.startLogPath;
+    player.startLogPath = null;
+    if (path == null) return wanted ? _openStartLog(player) : null;
+    final file = File(path);
+    if (!wanted) {
+      unawaited(player.writeProperty('log-file', '').then((_) => file.delete()).then<void>((_) {}, onError: (_) {}));
+      return null;
+    }
+    const mark = 'user-data/plezy-start';
+    final trace = PlaybackStartTrace.instance;
+    final sent = trace.now;
+    return player
+        .writeProperty(mark, '1')
+        .then<_StartLog?>((_) => (file: file, setAt: (sent + trace.now) ~/ 2, mark: mark))
+        .catchError((Object _) => null);
   }
 
   /// For a start that failed before the video was opened. The log names

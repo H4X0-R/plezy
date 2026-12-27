@@ -526,6 +526,7 @@ class MpvPlayerCore private constructor(
     }
 
     override fun onEvent(event: MpvEvent) {
+      if (event is MpvEvent.LogMessage && isForPictureWatchOnly(event)) return
       scope.launch { onMpvEvent(event) }
     }
 
@@ -1476,6 +1477,42 @@ class MpvPlayerCore private constructor(
       }
       if (!disposing) frameRateVote.onPresentedRateFactor(rateFactor)
     }
+  }
+
+  /** The level the app asked for; [watchForPicture] raises mpv's own above it for a while. */
+  @Volatile private var configuredLogLevel: String = initialLogLevel
+
+  @Volatile private var watchingForPicture: Boolean = false
+
+  /**
+   * Custom fork: tells the app as "picture-shown" when the next first picture is
+   * on screen. mpv says so in a log line, which reaches us even while its core
+   * waits for the audio output to start (110 ms on a Fire TV); `dwidth` and
+   * `playback-restart` only come after that.
+   */
+  private fun watchForPicture(onComplete: ((Result<Unit>) -> Unit)?) {
+    submitMpvOperation(writeOperations, "picture watch", { onComplete?.invoke(it) }) {
+      val p = player ?: throw CancellationException("MPV player unavailable")
+      watchingForPicture = true
+      if (configuredLogLevel == "warn") p.setLogLevel("v")
+    }
+  }
+
+  private fun endPictureWatch() {
+    watchingForPicture = false
+    launchMpvWrite("log level") { player?.setLogLevel(configuredLogLevel) }
+  }
+
+  /** On mpv's delivery thread, so the lines asked for in between never burden the main one. */
+  private fun isForPictureWatchOnly(msg: MpvEvent.LogMessage): Boolean {
+    if (watchingForPicture && msg.prefix == "cplayer" && msg.text.startsWith("first video frame after restart shown")) {
+      watchingForPicture = false
+      scope.launch {
+        delegate?.onEvent("picture-shown", null)
+        endPictureWatch()
+      }
+    }
+    return configuredLogLevel == "warn" && msg.level > LogLevel.Warn
   }
 
   private fun onMpvLog(msg: MpvEvent.LogMessage) {
@@ -2797,6 +2834,7 @@ class MpvPlayerCore private constructor(
   }
 
   fun setLogLevel(level: String, onComplete: (Result<Unit>) -> Unit) {
+    configuredLogLevel = level
     if (!isInitialized || disposing || !scope.isActive) {
       onComplete(Result.failure(CancellationException("MPV core unavailable")))
       return
@@ -2835,6 +2873,11 @@ class MpvPlayerCore private constructor(
 
     if (name == "content-color-transfer") {
       applyContentColorTransfer(value, onComplete)
+      return
+    }
+
+    if (name == "picture-watch") {
+      watchForPicture(onComplete)
       return
     }
 

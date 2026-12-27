@@ -196,11 +196,11 @@ class PlaybackStartTrace extends ChangeNotifier {
   /// Takes over what the player wrote into its own log file during the start
   /// with number [run]. Its lines carry the player's clock, which is exact
   /// where lines sent to the app arrive in batches whenever the app is busy.
-  /// [setAt] is when, on this clock, the player was told to write the file;
-  /// that is its first line of its own.
-  void importPlayerLog(int run, String text, {required Duration setAt}) {
+  /// [setAt] is when, on this clock, the player was told to set the property
+  /// [mark]; the line about it ties both clocks together.
+  void importPlayerLog(int run, String text, {required Duration setAt, String mark = 'log-file'}) {
     if (run != _run) return;
-    final lines = [
+    var lines = [
       for (final raw in const LineSplitter().convert(text))
         if (_logLine.firstMatch(raw) case final match?)
           (
@@ -210,8 +210,11 @@ class PlaybackStartTrace extends ChangeNotifier {
             text: match.group(4)!,
           ),
     ];
-    final anchor = lines.where((line) => line.text.startsWith('Set property: log-file')).firstOrNull;
-    if (anchor == null) return;
+    final anchorIndex = lines.indexWhere((line) => line.text.startsWith('Set property: $mark'));
+    if (anchorIndex < 0) return;
+    final anchor = lines[anchorIndex];
+    // Before it the player only stood ready.
+    if (mark != 'log-file') lines = lines.sublist(anchorIndex);
     Duration at(int micros) => setAt + Duration(microseconds: micros - anchor.micros);
 
     final kept = <int>[];
@@ -256,7 +259,7 @@ class PlaybackStartTrace extends ChangeNotifier {
         note(
           '$pauseLabel ${index + 1}',
           '${at(before.micros).inMilliseconds}–${at(after.micros).inMilliseconds} ms: '
-              '${before.prefix}: ${_clean(before.text, 38)} → ${after.prefix}: ${_clean(after.text, 38)}',
+              '${_clean('${before.prefix}: ${before.text}', 34)} → ${_clean('${after.prefix}: ${after.text}', 34)}',
         );
       }
     }
@@ -268,8 +271,8 @@ class PlaybackStartTrace extends ChangeNotifier {
   /// "[   0.207][v][cplayer] text", as in mpv's --log-file.
   static final RegExp _logLine = RegExp(r'^\[ *([\d.]+)\]\[(\w)\]\[([^\]]+)\] ?(.*)$');
   static const int _pauseMicros = 8000;
-  static const int _longPauseMicros = 20000;
-  static const int _maxPauses = 3;
+  static const int _longPauseMicros = 12000;
+  static const int _maxPauses = 7;
 
   /// The facts about pauses begin with this.
   static const String pauseLabel = 'Player-Pause';

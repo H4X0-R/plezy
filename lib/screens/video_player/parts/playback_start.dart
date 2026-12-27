@@ -310,7 +310,12 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
           // Fired in parallel with MPV setup in `_initializePlayer`; we await
           // the in-flight future here (usually already resolved).
           trace.step('Audiofokus und Startposition');
-          await ensureAudioFocus();
+          // Custom fork: the answer changes nothing, and on a TV it takes 15 ms.
+          if (SparePlayer.onTv) {
+            ensureAudioFocus().ignore();
+          } else {
+            await ensureAudioFocus();
+          }
           if (!attempt.isCurrent) return false;
 
           resumePosition = await _resolveOpenResumePosition(

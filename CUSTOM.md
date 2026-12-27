@@ -224,6 +224,10 @@ nur rund um Pausen ab 8 ms drin. Die Datei wird nach dem Lesen gelöscht.
   erst, wenn die Datei geöffnet wird (`_showPlayerOnTv`); Mediensteuerung,
   Vollbild und Wachhalten kommen nach dem ersten Bild. Beides hält sonst die App
   auf, die das Bild zeigen muss.
+- **Früh vom Bild erfahren (Fernseher, mpv)**: `dwidth` kommt dort erst, wenn mpv
+  den Tonausgang gestartet hat, 110 ms nach dem Bild. `picture-watch` lässt den
+  Android-Teil stattdessen auf mpvs Protokollzeile zum ersten Bild achten
+  (`watchForPicture` in `MpvPlayerCore.kt`) und sie als `picture-shown` melden.
 - **Dolby-Ausgang vorwärmen (Fernseher)**: Den Ausgang für durchgeleitetes AC3
   zu öffnen dauerte auf einem Fire TV beim ersten Mal 460 ms, und mpv zeigt
   solange kein Bild. `warmUpPlayer` öffnet ihn beim App-Start zweimal kurz und

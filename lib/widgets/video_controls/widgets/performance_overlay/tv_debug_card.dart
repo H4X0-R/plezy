@@ -18,7 +18,6 @@ class TvDebugCard extends StatelessWidget {
 
   /// Shorter steps explain nothing.
   static const _shortestStep = Duration(milliseconds: 5);
-  static const _maxPauses = 3;
 
   @override
   Widget build(BuildContext context) {
@@ -70,7 +69,9 @@ class TvDebugCard extends StatelessWidget {
                   _line('Video / Ton', '$video / $audio'),
                   _line('Verworfene Bilder', dropped),
                   if (facts['App stand still'] case final stalls?) _line('App stand still bei', stalls),
-                  for (final pause in pauses.take(_maxPauses)) _line('Pause', pause),
+                  if (pauses.isNotEmpty) const SizedBox(height: 4),
+                  for (final pause in pauses)
+                    Text(pause, maxLines: 1, overflow: .ellipsis, style: _style.copyWith(fontSize: 13, height: 1.35)),
                 ]),
               ),
             ],

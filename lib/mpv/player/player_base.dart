@@ -417,9 +417,7 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
         // mpv publishes the picture's size once it has waited for the first
         // frame to reach the screen, ahead of the audio that completes
         // `playback-restart`.
-        if ((_finiteDouble(value) ?? 0) <= 0 || !_primaryFileLoaded || _pictureShown || _state.hasRenderedFrame) break;
-        _pictureShown = true;
-        pictureShownController.add(null);
+        if ((_finiteDouble(value) ?? 0) > 0) _notePictureShown();
         break;
 
       case 'duration':
@@ -629,10 +627,21 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
     if (decoded || fed) demuxerProgressController.add(null);
   }
 
+  void _notePictureShown() {
+    if (!_primaryFileLoaded || _pictureShown || _state.hasRenderedFrame) return;
+    _pictureShown = true;
+    pictureShownController.add(null);
+  }
+
   void handlePlayerEvent(String name, Map? data) {
     if (_disposed) return;
     final sourceId = _finiteInt(data?['sourceId']);
     switch (name) {
+      // Custom fork, Android TV: asked for with `picture-watch`.
+      case 'picture-shown':
+        _notePictureShown();
+        break;
+
       case 'start-file':
         _deferringTrackList = false;
         _activeSourceId = sourceId;

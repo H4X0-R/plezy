@@ -942,6 +942,10 @@ class PlayerNative extends PlayerBase {
   /// [setProperty] that waits for the core's answer in any case.
   Future<void> writeProperty(String name, String value) => _setProperty(name, value, synchronizeRate: true);
 
+  /// The file this player has been writing its log to since before its video;
+  /// see [SparePlayer]. For the page to take over.
+  String? startLogPath;
+
   /// Whether the native side still has a core, Android only: it goes with the
   /// activity, whatever this object knows.
   Future<bool> hasNativeCore() async => await invoke<bool>('isInitialized') ?? false;

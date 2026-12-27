@@ -1927,7 +1927,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       if (!_isPlayerInitializationCurrent(generation)) return;
       Future<void>? passthroughOnTv;
       if (tvPlayer != null) {
-        if (PlaybackStartTrace.wantsPlayerLog && !widget.isLive) _startLog = _openStartLog(tvPlayer);
+        _startLog = _takeOverStartLog(tvPlayer, wanted: PlaybackStartTrace.wantsPlayerLog && !widget.isLive);
         // The surface takes its time as well, so it is made meanwhile, and in
         // the size the picture is going to have.
         final version = _currentMetadata.mediaVersions?.elementAtOrNull(_effectiveSelectedMediaIndex);
