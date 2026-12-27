@@ -139,8 +139,10 @@ Shader, Gerät, Startseite/Detailseite, Fenstergröße am PC, Netz
 (`lib/services/start_circumstances.dart`), Beginn, Datei, Verbindung, externe
 Untertitel, wann Bild und Ton da waren, Zeiten, in denen die App selbst die
 Oberfläche baute, Puffer, Decoder und mpv-Version. Der kopierte Text
-enthält zusätzlich das mpv-Protokoll bis zum ersten Bild (Stufe `v`, nur bei
-eingeschaltetem Debug), ohne Adressen und Token.
+enthält zusätzlich das mpv-Protokoll bis kurz nach dem ersten Bild (nur bei
+eingeschaltetem Debug), ohne Adressen und Token. mpv schreibt es selbst in eine
+Datei im App-Cache (`log-file`), daher stimmen die Zeiten genau; Details stehen
+nur rund um Pausen ab 8 ms drin. Die Datei wird nach dem Lesen gelöscht.
 
 ## Schneller Videostart
 
@@ -164,8 +166,9 @@ eingeschaltetem Debug), ohne Adressen und Token.
   Startposition und `loadfile` direkt hintereinander, statt auf jede Antwort zu
   warten. Baut die App gerade die Player-Seite, kostete das bis zu 80 ms.
 - **Player vorladen (Android)**: Beim ersten Vorwärmen lädt `warmUpPlayer`
-  (`PlezyActivity.kt`) libmpv, FFmpeg und die Codec-Liste und fragt den
-  Tondienst einmal an, sonst wartet der erste Start nach dem App-Öffnen darauf.
+  (`PlezyActivity.kt`) libmpv, FFmpeg und die Codec-Liste, öffnet einmal einen
+  Tonausgang und startet kurz einen HEVC-Decoder, sonst wartet der erste Start
+  nach dem App-Öffnen darauf.
 - **Start aus dem Speicher (mpv, alle Geräte)**: Was das Vorwärmen liest, bleibt
   in der App (`lib/services/start_cache.dart`). Beim Abspielen bekommt mpv eine
   Adresse auf `127.0.0.1` mit zufälligem Geheimnis im Pfad: Vorhandene Teile
@@ -173,8 +176,29 @@ eingeschaltetem Debug), ohne Adressen und Token.
   direkt weiterredet. Der Film läuft also nicht durch die App. Speichergrenze:
   Fernseher 48 MB, Handy 112 MB, sonst 256 MB, die ältesten Titel fallen zuerst
   weg. Scheitert ein Start, geht der nächste Versuch direkt zu Plex. Nicht bei
-  Downloads, Transcoding, Live-TV und ExoPlayer. Test:
-  `test/services/start_cache_test.dart`.
+  Downloads, Transcoding, Live-TV und ExoPlayer.
+  Lesen und Ausliefern laufen in einem eigenen Isolate
+  (`lib/services/start_cache_worker.dart`), damit sie die Oberfläche nicht
+  aufhalten; unter Windows im Haupt-Isolate, weil WinHTTP dorthin zurückruft.
+  Test: `test/services/start_cache_test.dart`.
+- **Player auf Vorrat (Windows)**: `lib/services/spare_player.dart` hält einen
+  Player bereit, dessen Bildausgabe (Direct3D, Fenster) schon steht
+  (`force-window=yes` im unsichtbaren Videofenster). Nach dem Vorwärmen spielt
+  er den Filmanfang einmal unsichtbar und ohne Ton aus dem Speicher an
+  („Generalprobe“, einmal je Bildart und Fenstergröße), damit Shader,
+  Grafiktreiber und Decoder warm sind. Die Player-Seite holt ihn mit `take()`.
+  Nach einem Fehlstart wird er bis zum nächsten App-Start nicht mehr benutzt,
+  ebenso bei eigenen mpv-Zeilen zu `vo`, `gpu-…`, `d3d11-…`.
+- **Bild vor Ton**: Das Bild erscheint, sobald mpv die Bildgröße meldet
+  (`dwidth`, kommt genau mit dem ersten Bild), nicht erst mit
+  `playback-restart`, wenn auch der Ton gefüllt ist (`pictureShown`). Ambiente-
+  Licht und Shader-Prüfung kommen einen Moment später dazu.
+- **Tonspur beim Öffnen**: `expectedAudioTrackNumber`
+  (`lib/services/playback_track_preview.dart`) sagt voraus, welche Spur die
+  Auswahl nehmen wird, und gibt sie `loadfile` als `aid` mit. Sonst startet mpv
+  mit der Standardspur und richtet den Ton zweimal ein.
+- **mpv-Skripte aus (Windows, Linux)**: Konsole, Statistik und Menüs von mpv
+  werden nicht mehr geladen (`shared/mpv/mpv_player_common.h`), wie auf Android.
 - **Vorwärmen (alle Geräte)**: `lib/services/playback_prewarmer.dart` liest die
   Teile der Datei, die der Start braucht: den Kopf (512 KB, bei H.264 4 MB,
   weil mpv dort zuerst ein Bild sucht), Index, Kapitel und Tags am Ende (bis

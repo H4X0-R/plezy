@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:convert' show LineSplitter;
 import 'dart:developer' show Timeline;
+import 'dart:math' as math;
 import 'dart:ui' show FramePhase;
 
-import 'package:flutter/foundation.dart';
+import 'package:collection/collection.dart' show mergeSort;
+import 'package:flutter/foundation.dart' hide mergeSort;
 import 'package:flutter/scheduler.dart';
 
 import '../utils/log_redaction_manager.dart';
@@ -68,8 +71,6 @@ class PlaybackStartTrace extends ChangeNotifier {
     facts.clear();
     _playerLog.clear();
     _playerLogDropped = 0;
-    _shaders = 0;
-    _shaderMs = 0;
     _clock = clock ?? (Stopwatch()..start());
     _total = null;
     _failed = false;
@@ -148,35 +149,77 @@ class PlaybackStartTrace extends ChangeNotifier {
   static bool get wantsPlayerLog => SettingsService.instanceOrNull?.read(pref) ?? false;
 
   /// Puts something the app did between the lines of the player.
-  void mark(String text) => playerLog('app', text);
+  void mark(String text) {
+    if (_running && wantsPlayerLog) _keep(_clock.elapsed, 'app', text);
+  }
 
-  /// Keeps a line the player logged during the start, for [report].
-  void playerLog(String prefix, String text) {
-    if (!_running || !wantsPlayerLog || _isNoise(prefix, text)) return;
-    // The start counts as over once both are there.
-    if (prefix == 'cplayer') {
-      if (text.startsWith('first video frame after restart shown')) note('Bild sichtbar nach', format(_clock.elapsed));
-      if (text.startsWith('audio ready')) note('Ton bereit nach', format(_clock.elapsed));
-    }
-    if (_shaderTime.firstMatch(text) case final match?) {
-      _shaders++;
-      _shaderMs += double.parse(match.group(1)!);
-      note('Shader neu gebaut', '$_shaders Schritte, ${_shaderMs.round()} ms (nächstes Mal aus dem Cache)');
-    }
-    if (_playerLog.length >= _maxPlayerLogLines) {
-      _playerLogDropped++;
-      return;
-    }
+  void _keep(Duration at, String prefix, String text) {
     // The text is made to be shared: no addresses, no tokens.
     var line = LogRedactionManager.redact(text.trim().replaceAllMapped(_url, (match) => _shortUrl(match.group(0)!)));
     if (line.length > 160) line = '${line.substring(0, 160)}…';
-    _playerLog.add((_clock.elapsed, '$prefix: $line'));
+    _playerLog.add((at, '$prefix: $line'));
   }
 
-  /// Only what takes over 10 ms is logged; a cached shader is far below.
+  /// Takes over what the player wrote into its own log file during the start
+  /// with number [run]. Its lines carry the player's clock, which is exact
+  /// where lines sent to the app arrive in batches whenever the app is busy.
+  /// [setAt] is when, on this clock, the player was told to write the file;
+  /// that is its first line of its own.
+  void importPlayerLog(int run, String text, {required Duration setAt}) {
+    if (run != _run) return;
+    final lines = [
+      for (final raw in const LineSplitter().convert(text))
+        if (_logLine.firstMatch(raw) case final match?)
+          (
+            micros: (double.parse(match.group(1)!) * 1000000).round(),
+            detail: match.group(2) == 'd' || match.group(2) == 't',
+            prefix: match.group(3)!,
+            text: match.group(4)!,
+          ),
+    ];
+    final anchor = lines.where((line) => line.text.startsWith('Set property: log-file')).firstOrNull;
+    if (anchor == null) return;
+    Duration at(int micros) => setAt + Duration(microseconds: micros - anchor.micros);
+
+    final kept = <int>[];
+    var shaders = 0;
+    var shaderMs = 0.0;
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      if (_shaderTime.firstMatch(line.text) case final match?) {
+        shaders++;
+        shaderMs += double.parse(match.group(1)!);
+      }
+      if (line.prefix == 'cplayer') {
+        if (line.text.startsWith('first video frame after restart shown')) {
+          note('Bild sichtbar nach', format(at(line.micros)));
+        }
+        if (line.text.startsWith('audio ready')) note('Ton bereit nach', format(at(line.micros)));
+      }
+      // Details only around a pause: they tell what it was spent on.
+      final pause =
+          (i > 0 && line.micros - lines[i - 1].micros >= _pauseMicros) ||
+          (i + 1 < lines.length && lines[i + 1].micros - line.micros >= _pauseMicros);
+      if (pause || (!line.detail && !_isNoise(line.prefix, line.text))) kept.add(i);
+    }
+    if (shaders > 0) {
+      note('Shader neu gebaut', '$shaders Schritte, ${shaderMs.round()} ms (nächstes Mal aus dem Cache)');
+    }
+    _playerLogDropped = math.max(0, kept.length - _maxPlayerLogLines);
+    for (final index in kept.take(_maxPlayerLogLines)) {
+      final line = lines[index];
+      _keep(at(line.micros), line.prefix, line.text);
+    }
+    // Stable, so lines of the same moment keep their order.
+    mergeSort(_playerLog, compare: (a, b) => a.$1.compareTo(b.$1));
+    _notify();
+  }
+
+  /// "[   0.207][v][cplayer] text", as in mpv's --log-file.
+  static final RegExp _logLine = RegExp(r'^\[ *([\d.]+)\]\[(\w)\]\[([^\]]+)\] ?(.*)$');
+  static const int _pauseMicros = 8000;
+
   static final RegExp _shaderTime = RegExp(r'^Spent ([\d.]+) ms (?:compiling shader|translating |generating shader)');
-  int _shaders = 0;
-  double _shaderMs = 0;
 
   static final RegExp _url = RegExp(r'[a-z][a-z0-9+.-]*://\S+', caseSensitive: false);
 
@@ -190,6 +233,7 @@ class PlaybackStartTrace extends ChangeNotifier {
   }
 
   static const _quietPrefixes = {
+    'global',
     'af',
     'vf',
     'osd',
@@ -202,6 +246,7 @@ class PlaybackStartTrace extends ChangeNotifier {
   };
   static const _quietStarts = [
     'Set property',
+    '[',
     'Setting option',
     'Run command',
     'Running hook',
@@ -212,6 +257,9 @@ class PlaybackStartTrace extends ChangeNotifier {
     'List of enabled features',
     'Channel layouts',
     'FFmpeg library versions',
+    'FFmpeg version',
+    'libplacebo version',
+    'mpv v',
     'Default edition',
     'New edition',
     'GL_',

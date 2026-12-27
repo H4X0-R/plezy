@@ -22,6 +22,7 @@ mixin PlayerStreamControllersMixin {
   final audioDevicesController = StreamController<List<AudioDevice>>.broadcast();
   final bufferRangesController = StreamController<List<BufferRange>>.broadcast();
   final playbackRestartController = StreamController<void>.broadcast();
+  final pictureShownController = StreamController<void>.broadcast();
   final fileLoadedController = StreamController<void>.broadcast();
   final fileStartedController = StreamController<void>.broadcast();
   final fileLoadFailedController = StreamController<void>.broadcast();
@@ -54,6 +55,7 @@ mixin PlayerStreamControllersMixin {
       audioDevices: audioDevicesController.stream,
       bufferRanges: bufferRangesController.stream,
       playbackRestart: playbackRestartController.stream,
+      pictureShown: pictureShownController.stream,
       fileLoaded: fileLoadedController.stream,
       fileStarted: fileStartedController.stream,
       fileLoadFailed: fileLoadFailedController.stream,
@@ -87,6 +89,7 @@ mixin PlayerStreamControllersMixin {
     await audioDevicesController.close();
     await bufferRangesController.close();
     await playbackRestartController.close();
+    await pictureShownController.close();
     await fileLoadedController.close();
     await fileStartedController.close();
     await fileLoadFailedController.close();

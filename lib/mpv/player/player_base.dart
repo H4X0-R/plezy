@@ -170,6 +170,13 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
   /// was abandoned mid-open (a newer open, a stop, a disposal), and mpv
   /// reports its underlying failure only in the log, never in the event.
   bool _primaryFileLoaded = false;
+
+  /// Custom fork: whether a file was started and has not reported its end.
+  bool get hasOpenFile => _hasOpenFile;
+  bool _hasOpenFile = false;
+
+  /// Custom fork: [PlayerStreams.pictureShown] went out for the current file.
+  bool _pictureShown = false;
   String? _lastErrorLogText;
   int? _activeSourceId;
   bool _activeSourceReadyEmitted = false;
@@ -266,7 +273,6 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
   }
 
   void _forwardToAppLogger(PlayerLog log) {
-    PlaybackStartTrace.instance.playerLog(log.prefix, log.text);
     final message = '[$logPrefix:${log.prefix}] ${log.text}'.trimRight();
     switch (log.level) {
       case PlayerLogLevel.fatal:
@@ -404,6 +410,16 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
             positionController.add(pos);
           }
         }
+        break;
+
+      case 'dwidth':
+        if (sourceId != null && sourceId != _activeSourceId) break;
+        // mpv publishes the picture's size once it has waited for the first
+        // frame to reach the screen, ahead of the audio that completes
+        // `playback-restart`.
+        if ((_finiteDouble(value) ?? 0) <= 0 || !_primaryFileLoaded || _pictureShown || _state.hasRenderedFrame) break;
+        _pictureShown = true;
+        pictureShownController.add(null);
         break;
 
       case 'duration':
@@ -620,10 +636,12 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
       case 'start-file':
         _deferringTrackList = false;
         _activeSourceId = sourceId;
+        _hasOpenFile = true;
         _activeSourceReadyEmitted = false;
         _primaryMediaLoadStarted = true;
         _primaryMediaReadyEmitted = false;
         _primaryFileLoaded = false;
+        _pictureShown = false;
         _lastDemuxerReaderSample = null;
         _lastErrorLogText = null;
         _state = _state.copyWith(hasRenderedFrame: false);
@@ -635,6 +653,7 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
 
       case 'end-file':
         if (sourceId != null && _activeSourceId != null && sourceId != _activeSourceId) break;
+        _hasOpenFile = false;
         final loadAbandoned = _primaryMediaLoadStarted && !_primaryFileLoaded;
         _primaryMediaLoadStarted = false;
         setSeekable(false);

@@ -8,9 +8,13 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.SurfaceTexture
+import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaCodec
+import android.media.MediaFormat
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
@@ -20,6 +24,7 @@ import android.util.Log
 import android.util.Rational
 import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -501,13 +506,66 @@ class PlezyActivity : FlutterActivity() {
         Class.forName(MpvPlayer::class.java.name, true, MpvPlayer::class.java.classLoader)
         // The first question to the audio service is the slow one.
         AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC)
-        AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
+        val audioBytes =
+          AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
+        warmUpAudioOutput(audioBytes)
+        warmUpDecoder()
       } catch (e: Throwable) {
         Log.w("PlayerWarmUp", "Player not loaded ahead of time", e)
       }
       val took = (SystemClock.elapsedRealtime() - started).toInt()
       runOnUiThread { result.success(took) }
     }, "player-warm-up").start()
+  }
+
+  /** Opens an output once without playing on it; the first one in a process takes several times as long. */
+  private fun warmUpAudioOutput(bufferBytes: Int) {
+    if (bufferBytes <= 0) return
+    AudioTrack.Builder()
+      .setAudioAttributes(
+        AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_MEDIA)
+          .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+          .build()
+      )
+      .setAudioFormat(
+        AudioFormat.Builder()
+          .setSampleRate(48000)
+          .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+          .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+          .build()
+      )
+      .setBufferSizeInBytes(bufferBytes)
+      .build()
+      .release()
+  }
+
+  /**
+   * Starts a hardware decoder once and gives it back at once. The first one in
+   * a process connects to the media service and loads the vendor's codec
+   * client, which took a phone 150 ms where the next one took 45.
+   */
+  private fun warmUpDecoder() {
+    // A detached SurfaceTexture needs no GL context.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val mime = MediaFormat.MIMETYPE_VIDEO_HEVC
+    var texture: SurfaceTexture? = null
+    var surface: Surface? = null
+    var codec: MediaCodec? = null
+    try {
+      texture = SurfaceTexture(false)
+      surface = Surface(texture)
+      codec = MediaCodec.createDecoderByType(mime)
+      codec.configure(MediaFormat.createVideoFormat(mime, 1920, 1080), surface, null, 0)
+      codec.start()
+      codec.stop()
+    } catch (e: Exception) {
+      Log.w("PlayerWarmUp", "Decoder not started ahead of time", e)
+    } finally {
+      codec?.release()
+      surface?.release()
+      texture?.release()
+    }
   }
 
   private fun getDeviceName(): String? {

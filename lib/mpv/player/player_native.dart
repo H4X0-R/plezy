@@ -311,6 +311,7 @@ class PlayerNative extends PlayerBase {
       } else {
         await observeCoreProperties(trackListFormat: _nodeFormat);
         await observeProperty('secondary-sid', 'string');
+        await observeProperty('dwidth', 'double');
         await observeProperty('demuxer-cache-state', _nodeFormat);
         await observeProperty('audio-device-list', _nodeFormat);
         await observeProperty('audio-device', 'string');
@@ -383,6 +384,9 @@ class PlayerNative extends PlayerBase {
   /// [startAtKeyframe] begins at the keyframe before the start position
   /// instead of decoding up to it unseen. It stays with this file, seeks
   /// included, until `hr-seek` is written.
+  ///
+  /// [audioTrack] is mpv's number of the audio track to begin with. Selecting
+  /// another one later works as ever.
   @override
   Future<int?> open(
     Media media, {
@@ -393,6 +397,7 @@ class PlayerNative extends PlayerBase {
     Duration timelineOffset = Duration.zero,
     bool startLivePlaylistFromBeginning = false,
     bool startAtKeyframe = false,
+    int? audioTrack,
   }) async {
     if (_nativeCoreUnavailable) return null;
     await _ensureInitialized();
@@ -430,6 +435,7 @@ class PlayerNative extends PlayerBase {
         externalSubtitles: externalSubtitles,
         startLivePlaylistFromBeginning: startLivePlaylistFromBeginning,
         startAtKeyframe: startAtKeyframe,
+        audioTrack: audioTrack,
       );
     } catch (_) {
       // Nothing loaded: no `start-file` will release the track-list gate, and
@@ -470,6 +476,7 @@ class PlayerNative extends PlayerBase {
     required List<SubtitleTrack>? externalSubtitles,
     required bool startLivePlaylistFromBeginning,
     required bool startAtKeyframe,
+    required int? audioTrack,
   }) async {
     // Rebuild the header list via `change-list` items — a plain
     // `setProperty('http-header-fields', joined)` splits on commas inside
@@ -566,6 +573,7 @@ class PlayerNative extends PlayerBase {
       if (isLive && startLivePlaylistFromBeginning) 'demuxer-lavf-o-append=live_start_index=0',
       // Custom fork: file-local like the rest, so no later file inherits it.
       if (startAtKeyframe && startPosition.inSeconds > 0) 'hr-seek=no',
+      if (audioTrack != null) 'aid=$audioTrack',
       // A live stream arrives at 1x, so mpv's defaults — start at the first
       // decodable frame, leave a stall once 1 s is buffered — ride the live
       // edge with one segment of headroom and stall on every segment that

@@ -58,6 +58,38 @@ PlaybackTrackPreview? previewPlaybackTracks(MediaItem item, MediaSourceInfo sour
   return PlaybackTrackPreview(source: source, audio: audio, subtitle: subtitle);
 }
 
+/// Custom fork: the number the player will give the audio track that the
+/// selection ladder is going to pick, so it can open the file with that track
+/// at once. Otherwise it starts with the container's default and changes over,
+/// which opens the audio output twice.
+///
+/// Players count the audio tracks of a file from 1, in container order. Null
+/// when the source does not say enough to be sure; the ladder then decides
+/// alone, as it does in any case once the tracks are known.
+int? expectedAudioTrackNumber(
+  MediaItem item,
+  MediaSourceInfo? source, {
+  AudioTrack? preferred,
+  MediaServerUserProfile? profile,
+}) {
+  if (source == null) return null;
+  final embedded = [
+    for (final row in source.audioTracks)
+      if (!row.external) row,
+  ];
+  if (embedded.isEmpty || embedded.any((row) => row.index == null)) return null;
+  final service = TrackSelectionService(profileSettings: profile, metadata: item, plexMediaInfo: source);
+  final result = service.selectAudioTrack(PlaybackSubtitleResolver.audioTracksForSource(source), preferred);
+  if (result == null ||
+      (result.priority != TrackSelectionPriority.navigation &&
+          result.priority != TrackSelectionPriority.serverSelected)) {
+    return null;
+  }
+  final chosen = _sourceAudioRow(source, result.track);
+  if (chosen == null || chosen.external) return null;
+  return 1 + embedded.where((row) => row.index! < chosen.index!).length;
+}
+
 int? _sourceIdOf(String trackId) {
   const prefix = 'source:';
   return trackId.startsWith(prefix) ? int.tryParse(trackId.substring(prefix.length)) : null;

@@ -1,0 +1,256 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show Size;
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../models/shader_preset.dart';
+import '../mpv/mpv.dart';
+import '../mpv/player/video_rect_support.dart';
+import '../utils/app_logger.dart';
+import 'ambient_lighting_service.dart';
+import 'playback_coordinator.dart';
+import 'settings_service.dart';
+import 'shader_service.dart';
+
+/// Custom fork (Windows): keeps a player ready while none is in use, with its
+/// video output already set up in the hidden video window.
+///
+/// Opening Direct3D, its swap chain and the window takes mpv a good part of a
+/// start, and the first picture of a kind needs shaders, the driver's own
+/// compiled code and the hardware decoder on top. The spare player has the
+/// first behind it, and [rehearse] the second: it shows the start of a film
+/// once, unseen and without sound, from what was read ahead.
+///
+/// The player page asks [take] for it and otherwise makes its own. A spare
+/// that failed once is not tried again until the app restarts.
+class SparePlayer {
+  SparePlayer._();
+
+  static final SparePlayer instance = SparePlayer._();
+
+  /// Time for the page that asked to finish building.
+  static const _settle = Duration(milliseconds: 1200);
+  static const _maxPostponed = 10;
+  static const _rehearsalLimit = Duration(seconds: 6);
+
+  /// How long the picture runs on: some shaders are only built for the frames
+  /// after the first, and an effect needs one to be drawn into.
+  static const _runOn = Duration(milliseconds: 250);
+
+  /// Lines of the viewer's own mpv config that choose or shape the output.
+  /// They are applied by the page, which would set the output up anew.
+  static const _outputOptions = ['vo', 'gpu-', 'd3d11-', 'opengl-', 'vulkan-', 'angle-', 'wid', 'force-window'];
+
+  Player? _player;
+
+  /// Completes once a spare was made, with whether it is in working order.
+  Completer<bool>? _ready;
+  Timer? _timer;
+  int _postponed = 0;
+  bool _givenUp = false;
+  bool _rehearsing = false;
+
+  /// What [rehearse] has shown already.
+  final Set<String> _rehearsed = {};
+  Size _size = Size.zero;
+  double _devicePixelRatio = 1;
+
+  static bool get isSupported => !kIsWeb && Platform.isWindows;
+
+  /// Has a spare ready soon, unless there is one or a video is open. [size] is
+  /// the app's window in physical pixels, which the picture will fill.
+  void prepare({Size? size, double? devicePixelRatio}) {
+    if (!isSupported || _givenUp) return;
+    if (size != null) _size = size;
+    if (devicePixelRatio != null) _devicePixelRatio = devicePixelRatio;
+    if (_ready != null || _size.isEmpty) return;
+    _ready = Completer<bool>();
+    _postponed = 0;
+    _schedule(_ready!);
+  }
+
+  void _schedule(Completer<bool> ready) {
+    _timer?.cancel();
+    _timer = Timer(_settle, () async {
+      // The last video may still be closing.
+      if (PlaybackCoordinator.instance.hasVideoSession && _postponed++ < _maxPostponed) return _schedule(ready);
+      final made = !PlaybackCoordinator.instance.hasVideoSession && await _create();
+      if (!made && identical(_ready, ready)) _ready = null;
+      ready.complete(made);
+    });
+  }
+
+  Future<bool> _create() async {
+    final settings = SettingsService.instanceOrNull;
+    if (settings == null) return false;
+    final ownConfig = SettingsService.parseMpvConfigText(settings.read(SettingsService.mpvConfigText));
+    if (ownConfig.keys.any((key) => _outputOptions.any(key.startsWith))) return false;
+
+    final player = _player = Player();
+    try {
+      final cache = Directory(
+        '${(await getApplicationCacheDirectory()).path}${Platform.pathSeparator}mpv_shader_cache',
+      );
+      await cache.create(recursive: true);
+      if (_isGone(player)) return true;
+      await player.setProperty('gpu-shader-cache-dir', cache.path);
+      await player.setProperty('hdr-enabled', settings.read(SettingsService.enableHDR) ? 'yes' : 'no');
+      await player.setProperty('hwdec', settings.read(SettingsService.enableHardwareDecoding) ? 'auto' : 'no');
+      await _fillWindow(player);
+      if (_isGone(player)) return true;
+      // Has mpv set its output up without a file.
+      await player.setProperty('force-window', 'yes');
+      return true;
+    } catch (e, stackTrace) {
+      appLogger.w('Spare player not ready', error: e, stackTrace: stackTrace);
+      _givenUp = true;
+      if (!_isGone(player)) await _discard();
+      return false;
+    }
+  }
+
+  /// Gives the picture the place it will have, so it need not change then.
+  Future<void> _fillWindow(Player player) async {
+    if (player is! VideoRectSupport) return;
+    await player.setVideoRect(
+      left: 0,
+      top: 0,
+      right: _size.width.ceil(),
+      bottom: _size.height.ceil(),
+      devicePixelRatio: _devicePixelRatio,
+    );
+  }
+
+  bool _isGone(Player player) => !identical(_player, player);
+
+  /// Hands the spare over, or null when there is none in working order. The
+  /// caller owns it from then on.
+  Future<Player?> take() async {
+    final waiting = _timer;
+    final player = _player;
+    final ready = _ready;
+    _player = null;
+    _ready = null;
+    if (player == null) {
+      waiting?.cancel();
+      if (ready != null && !ready.isCompleted) ready.complete(false);
+      return null;
+    }
+    final clean = _rehearsing ? await _clear(player) : true;
+    if (clean && ready != null && await ready.future && !player.disposed) return player;
+    try {
+      await player.dispose();
+    } catch (e) {
+      appLogger.d('Spare player not disposed', error: e);
+    }
+    return null;
+  }
+
+  /// No more spares: a video did not start with one.
+  void giveUp() {
+    _givenUp = true;
+    _timer?.cancel();
+    unawaited(_discard());
+  }
+
+  Future<void> _discard() async {
+    final player = _player;
+    _player = null;
+    _ready = null;
+    if (player == null) return;
+    try {
+      await player.dispose();
+    } catch (e) {
+      appLogger.d('Spare player not disposed', error: e);
+    }
+  }
+
+  /// Shows the picture at [start] of the file at [address] once, in the hidden
+  /// window. [format] says what kind of picture it is; one of the same kind is
+  /// not shown again. Ends early when the spare is taken.
+  Future<void> rehearse({
+    required Uri address,
+    required Duration start,
+    required String format,
+    required ShaderPreset preset,
+    required bool ambientLighting,
+  }) async {
+    final ready = _ready;
+    if (ready == null || !await ready.future) return;
+    final player = _player;
+    final kind = '$format ${_size.width.round()}x${_size.height.round()} ${preset.id} $ambientLighting';
+    if (player == null || _rehearsing || _rehearsed.contains(kind)) return;
+    _rehearsing = true;
+    try {
+      await _fillWindow(player);
+      final shaders = ShaderService(player);
+      if (preset.isEnabled) await shaders.applyPreset(preset);
+      if (_isGone(player)) return;
+      final shown = Future.any([
+        player.streams.playbackRestart.first.then((_) => true),
+        player.streams.fileLoadFailed.first.then((_) => false),
+      ]).timeout(_rehearsalLimit, onTimeout: () => false).catchError((Object _) => false);
+      await player.command([
+        'loadfile',
+        address.toString(),
+        'replace',
+        '-1',
+        // Only for this file; the player is as before when it ends. Without a
+        // cache it reads no further than it has to.
+        [
+          'aid=no',
+          'sid=no',
+          'secondary-sid=no',
+          'cache=no',
+          'hr-seek=no',
+          if (start > Duration.zero) 'start=${start.inMilliseconds / 1000}',
+        ].join(','),
+      ]);
+      if (!await shown || _isGone(player)) return;
+      _rehearsed.add(kind);
+      await Future<void>.delayed(_runOn);
+      if (_isGone(player)) return;
+      if (preset.isEnabled) await shaders.reapplyForContent();
+      if (ambientLighting) {
+        final width = double.tryParse(await player.getProperty('dwidth') ?? '');
+        final height = double.tryParse(await player.getProperty('dheight') ?? '');
+        if (width != null && height != null && height > 0 && !_isGone(player)) {
+          await AmbientLightingService(player).enable(width / height);
+        }
+      }
+      if (preset.isEnabled || ambientLighting) await Future<void>.delayed(_runOn);
+    } catch (e, stackTrace) {
+      appLogger.d('Rehearsal failed', error: e, stackTrace: stackTrace);
+    } finally {
+      final clean = _isGone(player) || await _clear(player);
+      _rehearsing = false;
+      if (!clean && !_isGone(player)) await _discard();
+    }
+  }
+
+  /// Ends a rehearsal and undoes its effects. False when the player does not
+  /// come to rest.
+  Future<bool> _clear(Player player) async {
+    try {
+      await player.command(['stop']);
+      await player.command(['change-list', 'glsl-shaders', 'clr', '']);
+      await player.setProperty('keepaspect', 'yes');
+      await player.setProperty('sub-video-rect-aspect', 'no');
+      // Its last event has to be through, or it could be taken for one of the
+      // next file. mpv calls itself idle a moment before that; twice in a row
+      // with no file open is certain.
+      var resting = 0;
+      for (var i = 0; i < 80; i++) {
+        final idle = await player.getProperty('idle-active') == 'yes' && !(player is PlayerBase && player.hasOpenFile);
+        if (idle && ++resting == 2) return true;
+        if (!idle) resting = 0;
+        await Future<void>.delayed(const Duration(milliseconds: 4));
+      }
+    } catch (e) {
+      appLogger.d('Spare player did not come to rest', error: e);
+    }
+    return false;
+  }
+}

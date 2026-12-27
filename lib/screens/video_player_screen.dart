@@ -1,6 +1,7 @@
 import 'dart:async';
 import '../services/playback_launch_observer.dart';
 import '../media/ids.dart';
+import 'dart:convert' show utf8;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -77,6 +78,8 @@ import '../services/settings_service.dart';
 import '../services/media_file_warmer.dart' show isHomeNetworkHost;
 import '../services/playback_start_trace.dart';
 import '../services/playback_prewarmer.dart';
+import '../services/playback_track_preview.dart';
+import '../services/spare_player.dart';
 import '../widgets/video_controls/widgets/performance_overlay/playback_start_card.dart';
 import '../services/sleep_timer_service.dart';
 import '../services/subtitle_preference.dart';
@@ -1894,7 +1897,13 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
       initPhase = 'creating player';
       trace.step('Player erzeugen');
-      final currentPlayer = Player(useExoPlayer: useExoPlayer, hardwareDecoding: enableHardwareDecoding);
+      final spare = await SparePlayer.instance.take();
+      if (!mounted || generation != _playerInitializationGeneration) {
+        unawaited(spare?.dispose());
+        return;
+      }
+      if (SparePlayer.isSupported) trace.note('Player auf Vorrat', spare == null ? 'nein' : 'ja');
+      final currentPlayer = spare ?? Player(useExoPlayer: useExoPlayer, hardwareDecoding: enableHardwareDecoding);
       attemptPlayer = currentPlayer;
       if (!mounted || generation != _playerInitializationGeneration) return;
       if (Platform.isAndroid) {
@@ -2527,6 +2536,8 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     _isBuffering.dispose();
     _firstFrame.dispose();
     _isExiting.dispose();
+    // Custom fork: ready for the next video once this one has closed.
+    SparePlayer.instance.prepare();
     _chromeController.dispose();
     _toastController.dispose();
 

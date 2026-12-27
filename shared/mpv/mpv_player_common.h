@@ -550,6 +550,16 @@ inline void ApplyCommonStartupOptions(mpv_handle* mpv, bool audio_only) {
   // it. mpv gates loading the builtin script on this option at mpv_initialize
   // time, so it has to be set here rather than from Dart.
   mpv_set_option_string(mpv, "ytdl", "no");
+  // Custom fork: mpv's other bundled scripts answer key bindings and script
+  // messages the app never sends (the Android core leaves them out as well).
+  // Each would be a Lua state with a thread of its own that the first loadfile
+  // waits for and that reacts to every file. A line in the user's mpv config
+  // still loads one.
+  for (const char* option :
+       {"load-stats-overlay", "load-console", "load-auto-profiles", "load-select", "load-positioning", "load-commands",
+        "load-context-menu"}) {
+    mpv_set_option_string(mpv, option, "no");
+  }
 }
 
 // kGiveUp is not a reload: the null-fallback budget is spent, the AO is still

@@ -887,6 +887,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     required bool play,
     List<SubtitleTrack>? externalSubtitlesAtOpen,
     bool startAtKeyframe = false,
+    int? audioTrack,
     required bool Function() shouldContinue,
     void Function()? onOpening,
     void Function()? onOpened,
@@ -912,7 +913,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       startAtKeyframe: startAtKeyframe,
       externalSubtitles: externalSubtitlesAtOpen?.length ?? 0,
     );
-    if (PlaybackStartTrace.wantsPlayerLog) await _captureStartLog(player, settingsService, outcome);
+    if (PlaybackStartTrace.wantsPlayerLog && player is PlayerNative) await _captureStartLog(player, outcome, run);
     unawaited(
       outcome.firstFrame.then((shown) async {
         if (!shown) return;
@@ -954,14 +955,15 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       // restriction pausing the outgoing item. `DD-3` allows video no exemption, and the gated
       // resume paths start it once parked.
       final playNow = shouldPlay && automotivePlaybackAllowedNow() && !_playbackHeldForProfileSelection;
-      if (startAtKeyframe && player is PlayerNative) {
+      if (player is PlayerNative) {
         return player.open(
           media,
           play: playNow,
           externalSubtitles: externalSubtitles,
           timelineDuration: timing.timelineDuration,
           timelineOffset: timing.timelineOffset,
-          startAtKeyframe: true,
+          startAtKeyframe: startAtKeyframe,
+          audioTrack: audioTrack,
         );
       }
       return player.open(
@@ -970,6 +972,19 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
         externalSubtitles: externalSubtitles,
         timelineDuration: timing.timelineDuration,
         timelineOffset: timing.timelineOffset,
+      );
+    }
+
+    // Custom fork: a spare player had its output set up without a file. From
+    // the first picture on, the output comes and goes with the file again.
+    if (SparePlayer.isSupported) {
+      unawaited(
+        outcome.firstFrame
+            .then((shown) async {
+              if (outcome.failed) SparePlayer.instance.giveUp();
+              if (shown && !player.disposed) await player.setProperty('force-window', 'no');
+            })
+            .catchError((Object e) => appLogger.d('Output still kept without a file', error: e)),
       );
     }
 
@@ -1058,11 +1073,19 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     trace.note('Externe Untertitel', '$externalSubtitles');
   }
 
-  /// Custom fork ("Debug" switch): has the player log in detail until the
-  /// first picture, for the copied start times.
-  Future<void> _captureStartLog(Player player, SettingsService settingsService, PlaybackOpenOutcome outcome) async {
+  /// Custom fork ("Debug" switch): has the player write its own detailed log
+  /// until sound and picture run, for the copied start times. A file keeps the
+  /// player's exact times and spares the app hundreds of messages meanwhile.
+  Future<void> _captureStartLog(Player player, PlaybackOpenOutcome outcome, int run) async {
+    final trace = PlaybackStartTrace.instance;
+    final File file;
+    final Duration setAt;
     try {
-      await player.setLogLevel('v');
+      file = File('${(await getApplicationCacheDirectory()).path}${Platform.pathSeparator}mpv_start.log');
+      if (await file.exists()) await file.delete();
+      final sent = trace.now;
+      await player.setProperty('log-file', file.path);
+      setAt = (sent + trace.now) ~/ 2;
     } catch (e) {
       appLogger.d('Start log not available', error: e);
       return;
@@ -1070,15 +1093,20 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     unawaited(
       outcome.firstFrame.then((_) async {
         try {
-          await player.setLogLevel(settingsService.read(SettingsService.enableDebugLogging) ? 'v' : 'warn');
+          // The lines after the restart tell whether it stays smooth.
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          if (!player.disposed) await player.setProperty('log-file', '');
+          trace.importPlayerLog(run, utf8.decode(await file.readAsBytes(), allowMalformed: true), setAt: setAt);
         } catch (e) {
-          appLogger.d('Start log not switched off', error: e);
+          appLogger.d('Start log not read', error: e);
+        } finally {
+          // It names addresses and the token.
+          await file.delete().catchError((Object _) => file);
         }
       }),
     );
   }
 
-  /// Custom fork ("Debug" switch): how the first picture was made.
   /// Custom fork: the address that plays [videoUrl] from the app's memory
   /// first, or [videoUrl] itself when nothing was read ahead.
   Future<String> _startCacheUrl(String videoUrl, {required PlaybackOpenOutcome outcome, required int run}) async {
@@ -1087,21 +1115,22 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     final source = Uri.tryParse(videoUrl);
     if (source == null || Platform.isIOS) return videoUrl;
     final address = await cache.addressFor(source);
-    final entry = address == null ? null : cache.find(source);
-    if (address == null || entry == null) {
+    if (address == null) {
       trace.noteOf(run, 'Aus dem Speicher', 'nein, alles von Plex');
       return videoUrl;
     }
     String mb(int bytes) => '${(bytes / (1024 * 1024)).toStringAsFixed(1).replaceFirst('.', ',')} MB';
     unawaited(
-      outcome.firstFrame.then((shown) {
+      outcome.firstFrame.then((shown) async {
         // Another try goes to the server.
-        if (!shown) return cache.forget(source);
-        final leftAt = entry.leftAt;
+        if (!shown) return PlaybackPrewarmer.instance.forget(source);
+        final use = await cache.useOf(source);
+        if (use == null) return;
+        final leftAt = use.leftAt;
         trace.noteOf(
           run,
           'Aus dem Speicher',
-          '${mb(entry.length)} vorrätig, ${entry.servedRequests}-mal genutzt, '
+          '${mb(use.length)} vorrätig, ${use.requests}-mal genutzt, '
               '${leftAt == null ? 'Plex noch nicht gebraucht' : 'dann Plex ab ${mb(leftAt)}'}',
         );
       }),
@@ -1339,6 +1368,14 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
             !wtOwnsStart &&
             (resumePosition() ?? Duration.zero) > Duration.zero &&
             !_appliedCustomMpvConfig.containsKey('hr-seek'),
+        audioTrack: result.isTranscoding || _appliedCustomMpvConfig.containsKey('aid')
+            ? null
+            : expectedAudioTrackNumber(
+                metadata,
+                result.mediaInfo,
+                preferred: preferredAudioTrack,
+                profile: getProfileSettings(),
+              ),
         shouldContinue: isCurrent,
         onOpening: onOpening,
         onOpened: onOpened,

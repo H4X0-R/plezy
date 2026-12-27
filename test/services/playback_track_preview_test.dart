@@ -234,4 +234,28 @@ void main() {
     expect(previewPlaybackTracks(plexEpisode, plexSource(const [])), isNull);
     expect(previewPlaybackTracks(jellyfinEpisode, jellyfinMediaSourceToMediaSourceInfo({'Id': 'x'})), isNull);
   });
+
+  group('expectedAudioTrackNumber', () {
+    test('counts the audio tracks in container order, whatever order the rows come in', () {
+      final first = {...english, 'index': 3, 'selected': false};
+      final selected = {...japanese, 'index': 5, 'selected': true};
+      expect(expectedAudioTrackNumber(plexEpisode, plexSource([first, selected])), 2);
+      expect(expectedAudioTrackNumber(plexEpisode, plexSource([selected, first])), 2);
+      expect(expectedAudioTrackNumber(plexEpisode, plexSource([english, japanese])), 1);
+    });
+
+    test('follows the track carried over from the last episode', () {
+      const carried = AudioTrack(id: '7', language: 'jpn', codec: 'aac', channels: 2);
+      expect(expectedAudioTrackNumber(plexEpisode, plexSource([english, japanese]), preferred: carried), 2);
+    });
+
+    test('says nothing where it would be a guess', () {
+      final unselected = {...english}..remove('selected');
+      final noIndex = {...english}..remove('index');
+      expect(expectedAudioTrackNumber(plexEpisode, plexSource([unselected, japanese])), isNull);
+      expect(expectedAudioTrackNumber(plexEpisode, plexSource([noIndex, japanese])), isNull);
+      expect(expectedAudioTrackNumber(plexEpisode, plexSource(const [])), isNull);
+      expect(expectedAudioTrackNumber(plexEpisode, null), isNull);
+    });
+  });
 }

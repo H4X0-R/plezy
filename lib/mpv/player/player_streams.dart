@@ -96,6 +96,12 @@ class PlayerStreams {
   /// Stream that emits when playback restarts (first frame ready after load/seek).
   final Stream<void> playbackRestart;
 
+  /// Custom fork: emits when the first picture of a file is on screen, which
+  /// is before [playbackRestart] while the audio output still fills. Only
+  /// libmpv reports it, and not for every file: a hint to be early, never the
+  /// only signal.
+  final Stream<void> pictureShown;
+
   /// Stream that emits when the player has loaded the current media file.
   final Stream<void> fileLoaded;
 
@@ -170,6 +176,7 @@ class PlayerStreams {
     required this.audioDevices,
     required this.bufferRanges,
     required this.playbackRestart,
+    this.pictureShown = const Stream<void>.empty(),
     this.playheadJump = const Stream<Duration?>.empty(),
     this.fileLoaded = const Stream<void>.empty(),
     this.fileStarted = const Stream<void>.empty(),

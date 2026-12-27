@@ -59,7 +59,14 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
     return completer.future;
   }
 
-  Future<void> _markFirstFrameReady(Player currentPlayer, SettingsService settingsService) async {
+  /// Custom fork: [pictureShown] is the early call, while the audio output is
+  /// still filling. It shows the picture and leaves everything that needs the
+  /// player to run until it does.
+  Future<void> _markFirstFrameReady(
+    Player currentPlayer,
+    SettingsService settingsService, {
+    bool pictureShown = false,
+  }) async {
     bool stale() =>
         !mounted || _shuttingDown || player != currentPlayer || _firstFrame.rendered || _hasFatalPlaybackError;
     if (stale()) return;
@@ -77,7 +84,7 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
     // able to latch.
     final outcome = _playbackAttempt?.outcome;
     if (outcome != null && !outcome.isSettled) {
-      if (!await outcome.firstFrame || stale()) return;
+      if (!pictureShown && !await outcome.firstFrame || stale()) return;
     }
 
     // The open is negotiating the display from this frame: keep it behind
@@ -99,7 +106,12 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
     // behind the loading UI, so the viewer never sees the frame they
     // replace. Concurrent callers await the same pass and re-check
     // staleness after it.
-    await _visualEffects.onFirstFrame();
+    //
+    // Custom fork: not waited for on the early call. The player answers only
+    // once the audio is ready, so waiting would undo it; an effect then joins
+    // the picture a moment later.
+    final effects = _visualEffects.onFirstFrame();
+    if (!pictureShown) await effects;
     if (stale()) return;
 
     _firstFrame.markReady();
@@ -108,6 +120,10 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
     _workingOpenRequest = _currentOpenRequest;
     _http503Watchdog.disarm();
     unawaited(Sentry.addBreadcrumb(Breadcrumb(message: 'First frame ready', category: 'player')));
+    if (pictureShown && outcome != null && !outcome.isSettled) {
+      if (!await outcome.firstFrame || !mounted || _shuttingDown || player != currentPlayer) return;
+      if (!identical(_playbackAttempt?.outcome, outcome)) return;
+    }
     final progressTracker = _progressTracker;
     if (progressTracker != null && currentPlayer.state.isActive) {
       unawaited(progressTracker.sendProgress('playing'));
@@ -260,6 +276,13 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
         _fatalHttpStatuses.clear();
         _resetLiveLadderOnPlaybackRestart();
         await _markFirstFrameReady(currentPlayer, settingsService);
+      }),
+    );
+
+    _playerStreamSubscriptions.add(
+      currentPlayer.streams.pictureShown.listen((_) {
+        if (!mounted || player != currentPlayer) return;
+        unawaited(_markFirstFrameReady(currentPlayer, settingsService, pictureShown: true));
       }),
     );
 

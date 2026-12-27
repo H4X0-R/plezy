@@ -7,9 +7,11 @@ import 'package:provider/provider.dart';
 import '../media/ids.dart';
 import '../media/media_item.dart';
 import '../media/media_kind.dart';
+import '../models/shader_preset.dart';
 import '../models/transcode_quality_preset.dart';
 import '../providers/download_provider.dart';
 import '../providers/offline_mode_provider.dart';
+import '../providers/shader_provider.dart';
 import '../providers/watch_state_store.dart';
 import '../utils/app_logger.dart';
 import '../utils/device_channel.dart';
@@ -21,12 +23,14 @@ import '../utils/video_player_navigation.dart';
 import 'media_file_warmer.dart';
 import 'playback_start_trace.dart';
 import 'plex_client.dart';
+import 'scoped_player_prefs.dart';
 import 'settings_service.dart';
-import 'start_cache.dart';
+import 'spare_player.dart';
+import 'start_cache_worker.dart';
 import 'start_circumstances.dart';
 
 /// Custom fork: reads the start of the files Play is likely to open next, so
-/// the picture comes up from memory (see [MediaFileWarmer], [StartCache]): the
+/// the picture comes up from memory (see [MediaFileWarmer], [StartCacheWorker]): the
 /// title of a detail page and the first cards of Continue Watching, which play
 /// without a detail page.
 ///
@@ -49,15 +53,34 @@ class PlaybackPrewarmer {
   static const _maxFailures = 2;
 
   /// What was read, for the player.
-  late final StartCache cache = StartCache(
-    maxBytes: (_onTv ? 48 : (defaultTargetPlatform == TargetPlatform.android ? 112 : 256)) * 1024 * 1024,
-    onNote: PlaybackStartTrace.instance.mark,
-  );
+  late final StartCacheWorker cache = _createCache();
+
+  static final int _maxCacheBytes =
+      (_onTv ? 48 : (defaultTargetPlatform == TargetPlatform.android ? 112 : 256)) * 1024 * 1024;
+
+  static StartCacheWorker _createCache() {
+    final onNote = PlaybackStartTrace.instance.mark;
+    final factory = isolateClientFactory();
+    return factory == null
+        ? StartCacheWorker.local(maxBytes: _maxCacheBytes, createClient: createPlatformClient, onNote: onNote)
+        : StartCacheWorker.isolated(maxBytes: _maxCacheBytes, createClient: factory, onNote: onNote);
+  }
+
+  /// Drops what was read of the file at [source], because playing it from
+  /// memory failed.
+  void forget(Uri source) {
+    cache.forget(source);
+    _held = {..._held}..remove(StartCacheWorker.keyOf(source));
+  }
+
+  /// Files in the cache and their size there, as of the last reading.
+  Map<String, int> _held = const {};
+  int _nextWarm = 0;
 
   static bool get _onTv => PlatformDetector.isTV();
 
   /// Item and version → what was last read completely.
-  final Map<String, ({DateTime at, String file, Duration position, StartCacheEntry entry})> _warmed = {};
+  final Map<String, ({DateTime at, String file, Duration position, String held})> _warmed = {};
   _PrewarmJob? _job;
 
   /// The latest attempt per item, for [describe]. Newest last.
@@ -122,7 +145,7 @@ class PlaybackPrewarmer {
       ..waiting.removeWhere((waiting) => waiting.item.globalKey == itemKey)
       ..waiting.insertAll(0, [target, ?current?.again()]);
     current?.interrupted = true;
-    running.warmer?.cancel();
+    running.stopReading?.call();
   }
 
   /// How far reading [item] ahead has come, for the start times. Has to be
@@ -137,16 +160,16 @@ class PlaybackPrewarmer {
     String decimal(double value) => value.toStringAsFixed(1).replaceFirst('.', ',');
     String seconds(Duration value) =>
         value.inMinutes >= 2 ? '${value.inMinutes} min' : '${decimal(value.inMilliseconds / 1000)} s';
-    final warmer = record.warmer;
+    final progress = record.progress;
     final details = [
-      if (warmer != null) '${decimal(warmer.bytesRead / (1024 * 1024))} MB',
+      if (progress != null) '${decimal(progress.bytes / (1024 * 1024))} MB',
       'in ${seconds(record.took ?? DateTime.now().difference(record.startedAt))}',
-      if (warmer != null && warmer.answers.isNotEmpty)
-        'Antworten ${warmer.answers.map((answer) => answer.inMilliseconds).join('/')} ms',
-      if (warmer?.megabitsPerSecond case final speed?) '${speed.round()} Mbit/s',
+      if (progress != null && progress.answers.isNotEmpty)
+        'Antworten ${progress.answers.map((answer) => answer.inMilliseconds).join('/')} ms',
+      if (progress?.megabitsPerSecond case final speed?) '${speed.round()} Mbit/s',
       if (record.page case final page?) 'von $page',
       if (record.position > Duration.zero)
-        warmer?.resumeRange != null
+        progress?.hasResume ?? false
             ? 'Stelle ${formatDurationTimestamp(record.position)} gelesen'
             : 'Stelle ${formatDurationTimestamp(record.position)} fehlt',
     ].join(', ');
@@ -162,6 +185,10 @@ class PlaybackPrewarmer {
   /// Android loads libmpv and asks the audio service for the first time when a
   /// video starts. Both can be out of the way before.
   void _warmUpPlayer() {
+    if (SparePlayer.isSupported) {
+      final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
+      SparePlayer.instance.prepare(size: view?.physicalSize, devicePixelRatio: view?.devicePixelRatio);
+    }
     if (_playerWarmed || kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     _playerWarmed = true;
     unawaited(() async {
@@ -226,9 +253,35 @@ class PlaybackPrewarmer {
         continue;
       }
       final resumeMs = context.readFreshWatchState(item).viewOffsetMs ?? 0;
-      targets.add(_PrewarmTarget(client, item, Duration(milliseconds: resumeMs)));
+      targets.add(_PrewarmTarget(client, item, Duration(milliseconds: resumeMs), preset: _presetFor(context, item)));
     }
     return targets;
+  }
+
+  /// The shader preset the player page is going to use, for a rehearsal.
+  static ShaderPreset _presetFor(BuildContext context, MediaItem item) {
+    if (!SparePlayer.isSupported) return ShaderPreset.none;
+    final id = ScopedPlayerPrefs.resolve(ScopedPlayerPrefs.shaderPreset, item);
+    return context.read<ShaderProvider?>()?.findPresetById(id) ?? ShaderPreset.none;
+  }
+
+  /// Has the spare player show the start of what was read, for the kinds of
+  /// picture it has not shown yet.
+  Future<void> _rehearse(List<_Rehearsal> read) async {
+    final stops = _stops;
+    final ambientLighting = SettingsService.instanceOrNull?.read(SettingsService.ambientLighting) ?? false;
+    for (final (:uri, :start, :format, :preset) in read) {
+      if (stops != _stops) return;
+      final address = await cache.addressFor(uri);
+      if (address == null || stops != _stops) continue;
+      await SparePlayer.instance.rehearse(
+        address: address,
+        start: start,
+        format: format,
+        preset: preset,
+        ambientLighting: ambientLighting,
+      );
+    }
   }
 
   void _begin(Object owner, List<_PrewarmTarget> targets) {
@@ -241,7 +294,8 @@ class PlaybackPrewarmer {
     while (!job.isCancelled && failures < _maxFailures && job.waiting.isNotEmpty) {
       final target = job.waiting.removeAt(0);
       // The cards behind must not push out the ones in front.
-      if (job.keptBytes > cache.maxBytes * 3 ~/ 4 && target.item.globalKey != job.prioritized) {
+      final kept = job.files.fold(0, (sum, file) => sum + (_held[file] ?? 0));
+      if (kept > _maxCacheBytes * 3 ~/ 4 && target.item.globalKey != job.prioritized) {
         _skipped[target.item.globalKey] = 'Speicher voll';
         continue;
       }
@@ -250,6 +304,7 @@ class PlaybackPrewarmer {
       job.current = null;
     }
     if (identical(_job, job)) _job = null;
+    if (!job.isCancelled && job.read.isNotEmpty) await _rehearse(job.read);
   }
 
   static String _keyOf(_PrewarmTarget target, ResolvedMediaVersionPreference? version) =>
@@ -257,7 +312,7 @@ class PlaybackPrewarmer {
 
   bool _isWarm(_PrewarmTarget target, ResolvedMediaVersionPreference? version) {
     final last = _warmed[_keyOf(target, version)];
-    if (last == null || last.entry.isDropped || DateTime.now().difference(last.at) >= _again) return false;
+    if (last == null || !_held.containsKey(last.held) || DateTime.now().difference(last.at) >= _again) return false;
     final file = _fileOf(target.item, version?.index ?? 0);
     // Rows from some lists do not name the file.
     final sameFile = last.file.isEmpty || file.isEmpty || last.file == file;
@@ -285,7 +340,7 @@ class PlaybackPrewarmer {
       final version = await resolveSavedMediaVersionFor(item);
       if (stopped()) return true;
       if (_isWarm(target, version)) {
-        job.entries.add(_warmed[_keyOf(target, version)]!.entry);
+        job.files.add(_warmed[_keyOf(target, version)]!.held);
         return true;
       }
       record = _PrewarmRecord(position, page: _pageOf(job.owner));
@@ -315,38 +370,55 @@ class PlaybackPrewarmer {
       // A version stacked across several files resumes inside one of them.
       final partStart = data.mediaInfo?.partTimeline?.current.start ?? Duration.zero;
       final inFile = position - partStart;
-      final entry = cache.open(uri);
-      job.entries.add(entry);
-      final httpClient = createPlatformClient();
-      try {
-        final warmer = MediaFileWarmer(client: httpClient, entry: entry, headers: client.streamHeaders, small: _onTv);
-        job.warmer = warmer;
-        record.warmer = warmer;
-        final lengthMs = item.durationMs;
-        await warmer.run(
-          position: inFile > Duration.zero ? inFile : Duration.zero,
-          length: lengthMs == null ? null : Duration(milliseconds: lengthMs),
-        );
-        if (stopped()) {
-          finish('abgebrochen');
-          return true;
-        }
-        finish('fertig');
-        _warmed[_keyOf(target, version)] = (
-          at: DateTime.now(),
-          file: _fileOf(item, versionIndex),
-          position: position,
-          entry: entry,
-        );
-        appLogger.d(
-          'Prewarmed item ${item.id}: ${warmer.bytesRead ~/ (1024 * 1024)} MB in ${clock.elapsedMilliseconds} ms '
-          '(resume position: ${warmer.resumeRange != null})',
-        );
-      } finally {
-        job.warmer = null;
-        httpClient.close();
-        cache.trim();
+      final file = StartCacheWorker.keyOf(uri);
+      job.files.add(file);
+      final id = ++_nextWarm;
+      job.stopReading = () => cache.cancel(id);
+      final lengthMs = item.durationMs;
+      final outcome = await cache.warm((
+        id: id,
+        source: uri,
+        headers: client.streamHeaders,
+        position: inFile > Duration.zero ? inFile : Duration.zero,
+        length: lengthMs == null ? null : Duration(milliseconds: lengthMs),
+        small: _onTv,
+      ), onProgress: (progress) => record?.progress = progress);
+      job.stopReading = null;
+      record.progress = outcome.progress;
+      _held = outcome.held;
+      if (stopped() || outcome.cancelled) {
+        finish('abgebrochen');
+        return true;
       }
+      if (outcome.error case final error?) {
+        finish('fehlgeschlagen');
+        appLogger.d('Prewarming item ${item.id} failed', error: error);
+        return false;
+      }
+      finish('fertig');
+      if (SparePlayer.isSupported) {
+        final versions = item.mediaVersions;
+        final picture = versions != null && versionIndex < versions.length ? versions[versionIndex] : null;
+        final colors = data.mediaInfo?.displayCriteria;
+        job.read.add((
+          uri: uri,
+          start: inFile > Duration.zero ? inFile : Duration.zero,
+          format:
+              '${picture?.videoCodec} ${picture?.width}x${picture?.height} '
+              '${colors?.transfer} ${colors?.primaries} ${colors?.doviProfile}',
+          preset: target.preset,
+        ));
+      }
+      _warmed[_keyOf(target, version)] = (
+        at: DateTime.now(),
+        file: _fileOf(item, versionIndex),
+        position: position,
+        held: file,
+      );
+      appLogger.d(
+        'Prewarmed item ${item.id}: ${outcome.progress.bytes ~/ (1024 * 1024)} MB in ${clock.elapsedMilliseconds} ms '
+        '(resume position: ${outcome.progress.hasResume})',
+      );
       return true;
     } catch (e, stackTrace) {
       finish(stopped() ? 'abgebrochen' : 'fehlgeschlagen');
@@ -357,17 +429,20 @@ class PlaybackPrewarmer {
   }
 }
 
+typedef _Rehearsal = ({Uri uri, Duration start, String format, ShaderPreset preset});
+
 class _PrewarmTarget {
-  _PrewarmTarget(this.client, this.item, this.position);
+  _PrewarmTarget(this.client, this.item, this.position, {this.preset = ShaderPreset.none});
 
   final PlexClient client;
   final MediaItem item;
   final Duration position;
+  final ShaderPreset preset;
 
   /// Stopped for another card; a copy of it waits in line.
   bool interrupted = false;
 
-  _PrewarmTarget again() => _PrewarmTarget(client, item, position);
+  _PrewarmTarget again() => _PrewarmTarget(client, item, position, preset: preset);
 }
 
 /// What became of reading one item ahead.
@@ -379,7 +454,7 @@ class _PrewarmRecord {
 
   /// The page that asked for it.
   final String? page;
-  MediaFileWarmer? warmer;
+  WarmProgress? progress;
   Duration? took;
 
   /// Null while it runs.
@@ -397,11 +472,15 @@ class _PrewarmJob {
 
   /// The item [PlaybackPrewarmer.prioritize] last moved to the front.
   String? prioritized;
-  MediaFileWarmer? warmer;
 
-  /// What this pass read or found still there.
-  final Set<StartCacheEntry> entries = {};
-  int get keptBytes => entries.fold(0, (sum, entry) => sum + entry.length);
+  /// Ends the reading that is under way.
+  void Function()? stopReading;
+
+  /// Files this pass read or found still there, by [StartCacheWorker.keyOf].
+  final Set<String> files = {};
+
+  /// What this pass read, in that order.
+  final List<_Rehearsal> read = [];
   bool _cancelled = false;
 
   bool get isCancelled => _cancelled;
@@ -409,6 +488,6 @@ class _PrewarmJob {
   void cancel() {
     _cancelled = true;
     waiting.clear();
-    warmer?.cancel();
+    stopReading?.call();
   }
 }
