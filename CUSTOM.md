@@ -132,6 +132,11 @@ Karte live jeden Schritt und seine Dauer, danach stehen die Werte als Abschnitt
 am Fernseher). Messpunkte: `PlaybackStartTrace`
 (`lib/services/playback_start_trace.dart`).
 
+Am Fernseher lässt sich nichts kopieren. Dafür stehen dort die Build-Nummer, die
+längsten Pausen aus dem mpv-Protokoll („Player-Pause 1“ bis 6, ab 20 ms) und
+Momente, in denen die App stand („App stand still“, ab 30 ms), zum
+Abfotografieren.
+
 Auf Android-Handys und -Tablets zeigen beide Anzeigen nur das Wichtigste
 (`phone_debug_card.dart`): Startzeit (so groß wie die Dauer im Player), Ton,
 Vorwärm-Stand, längster Schritt, Video und verworfene Bilder. Alles, was dort nicht mehr
@@ -195,6 +200,17 @@ nur rund um Pausen ab 8 ms drin. Die Datei wird nach dem Lesen gelöscht.
   Fehlstart gibt es bis zum nächsten App-Start keinen mehr, ebenso bei eigenen
   mpv-Zeilen zu `vo`, `gpu-…`, `d3d11-…`; nach dem Ruhezustand wird er neu
   gemacht. Abschalten: `force-window=no` in die eigene mpv-Konfiguration.
+- **Player auf Vorrat (Fernseher, mpv)**: Derselbe `SparePlayer` startet mpv
+  dort 1,2 s nach dem ersten Vorwärmen und nach jedem Video neu, ohne Generalprobe. Die
+  Ansichten bleiben unsichtbar (`visibility: hidden` bei `initialize`), damit
+  keine Bildfläche umsonst entsteht. Passt er nicht mehr (Hardware-Decoder,
+  Debug-Protokoll, Untertitel-Auflösung, ExoPlayer), macht die Player-Seite
+  einen eigenen.
+- **Einrichten in einem Rutsch (Fernseher, mpv)**: `relaysWrites`
+  (`player_native.dart`) schickt die rund 25 Einstellungen, ohne auf jede
+  Antwort zu warten; eine abgelehnte steht im Protokoll. Die Bildfläche entsteht
+  schon währenddessen und mit `video-size-hint` gleich in der Größe des Bildes.
+  Sonst ändert Android sie unter dem ersten Bild und hält dabei die App auf.
 - **Bild vor Ton**: Das Bild erscheint, sobald mpv die Bildgröße meldet
   (`dwidth`, kommt genau mit dem ersten Bild), nicht erst mit
   `playback-restart`, wenn auch der Ton gefüllt ist (`_revealPicture`). Als

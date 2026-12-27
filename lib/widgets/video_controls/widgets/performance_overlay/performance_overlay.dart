@@ -88,7 +88,8 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
       if (trace.steps.isNotEmpty)
         _buildSection(
           Symbols.timer_rounded,
-          'Start',
+          // A photo of the TV tells the build no other way.
+          PlatformDetector.isTV() ? 'Start (Build $customBuildNumber)' : 'Start',
           [
             _metric('Gesamt', PlaybackStartTrace.format(trace.total)),
             for (final (label, time) in trace.lines) _metric(label, time),

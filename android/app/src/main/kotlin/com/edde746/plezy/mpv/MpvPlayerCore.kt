@@ -444,6 +444,16 @@ class MpvPlayerCore private constructor(
 
   @Volatile private var videoDisplayHeight: Int = 0
 
+  /** The size above is the server's word ([applyVideoSizeHint]), not yet mpv's. */
+  @Volatile private var videoSizeHinted: Boolean = false
+
+  /**
+   * Custom fork: for a core made ahead of its video. Its views stay out of
+   * sight from the start, so no surface is made only to be taken away again.
+   * Set before [initialize]; the first [setVisible] ends it.
+   */
+  internal var startsHidden: Boolean = false
+
   /** Latest `panscan` (0..1) and `video-zoom` (log2) the app applied. The
    * plane owns scaling, so these are view geometry here; see
    * [applyVideoRectLayout]. */
@@ -1004,6 +1014,7 @@ class MpvPlayerCore private constructor(
       attachedOsdSurface = null
       videoDisplayWidth = 0
       videoDisplayHeight = 0
+      videoSizeHinted = false
       videoPanscan = 0f
       videoZoomLog2 = 0f
       pendingVideoRectUpdate.set(null)
@@ -1051,6 +1062,7 @@ class MpvPlayerCore private constructor(
         )
 
         surfaceContainer = PlayerSurfaceHost.createContainer(activity)
+        if (startsHidden) surfaceContainer!!.visibility = View.INVISIBLE
         surfaceView = PlayerSurfaceHost.createVideoSurface(activity, this@MpvPlayerCore)
         surfaceContainer!!.addView(surfaceView)
         if (usesMediaCodecVo) {
@@ -1563,11 +1575,27 @@ class MpvPlayerCore private constructor(
         videoDisplayWidth = size
         applyVideoRectLayout()
       }
-      "dheight" -> if (size != videoDisplayHeight) {
+      "dheight" -> if (size != videoDisplayHeight || videoSizeHinted) {
+        videoSizeHinted = false
         videoDisplayHeight = size
         applyVideoRectLayout()
       }
     }
+  }
+
+  /**
+   * Custom fork: "WIDTHxHEIGHT" as the server knows it, ahead of the file. The
+   * video view then has its final size before there is a picture; resizing it
+   * under the first one holds up the main thread, and with it the app that has
+   * to show the picture. A wrong size is corrected by mpv's own, as ever.
+   */
+  private fun applyVideoSizeHint(value: String) {
+    val (width, height) = value.split('x').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 } ?: return
+    if (width <= 0 || height <= 0) return
+    videoDisplayWidth = width
+    videoDisplayHeight = height
+    videoSizeHinted = true
+    applyVideoRectLayout()
   }
 
   /**
@@ -2810,6 +2838,12 @@ class MpvPlayerCore private constructor(
       return
     }
 
+    if (name == "video-size-hint") {
+      applyVideoSizeHint(value)
+      onComplete?.invoke(Result.success(Unit))
+      return
+    }
+
     // The user's custom decoder line composes with the session's own keys
     // (DecoderOptions) instead of replacing them: an `async=0` in it still
     // wins for that key, while the DV routing, the stream rate and the
@@ -3159,6 +3193,12 @@ class MpvPlayerCore private constructor(
     if (audioOnly || disposing) return
     runOnMain {
       if (disposing) return@runOnMain
+      if (visible && startsHidden) {
+        // Another screen may have been plugged in since the core was made.
+        startsHidden = false
+        displayHdrSupported = DoviBridge.displaySupportsHdr(context)
+        displayDvSupported = DoviBridge.displaySupportsDolbyVision(context)
+      }
       surfaceContainer?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
       if (visible) {
         flutterOverlayApplied = false

@@ -34,7 +34,10 @@ class PlayerNative extends PlayerBase {
   /// initializes: the fork's vo=mediacodec (with gpu behind it) for hardware
   /// sessions, gpu-next for software ones (see
   /// MpvPlayerCore.initialVideoOutput; #2010). Other platforms ignore it.
-  PlayerNative({this._hardwareDecoding = true})
+  ///
+  /// [visibility] is for Android: "hidden" keeps the video views out of sight
+  /// from the start, "shown" leaves them in place for the video to come.
+  PlayerNative({this._hardwareDecoding = true, this._visibility})
     : methodChannel = const MethodChannel('com.plezy/mpv_player'),
       eventChannel = const EventChannel('com.plezy/mpv_player/events'),
       audioOnly = false;
@@ -47,11 +50,13 @@ class PlayerNative extends PlayerBase {
     : methodChannel = const MethodChannel('com.plezy/mpv_audio_player'),
       eventChannel = const EventChannel('com.plezy/mpv_audio_player/events'),
       audioOnly = true,
-      _hardwareDecoding = true;
+      _hardwareDecoding = true,
+      _visibility = null;
 
   /// Whether this session intends to hardware-decode; carried on
   /// `initialize` for the Android core's vo decision.
   final bool _hardwareDecoding;
+  final String? _visibility;
 
   String _dvConversionMode = 'auto';
   String _dvConversionLog = 'no';
@@ -270,6 +275,7 @@ class PlayerNative extends PlayerBase {
               .read(SettingsService.subtitleRenderResolution)
               .androidRenderScale,
         if (Platform.isAndroid) 'logLevel': _requestedLogLevel,
+        'visibility': ?_visibility,
         'instanceId': nativeInstanceId,
       });
       if (result != true) {
@@ -919,8 +925,26 @@ class PlayerNative extends PlayerBase {
     }
   }
 
+  /// Custom fork: while true, [setProperty] sends its write and answers at
+  /// once; a refusal is logged. The core carries writes out in the order sent,
+  /// so a `loadfile` after them finds them done. Waiting for some thirty
+  /// answers one by one took a TV up to 180 ms of a start.
+  bool relaysWrites = false;
+
   @override
-  Future<void> setProperty(String name, String value) => _setProperty(name, value, synchronizeRate: true);
+  Future<void> setProperty(String name, String value) {
+    final write = writeProperty(name, value);
+    if (!relaysWrites) return write;
+    unawaited(write.then<void>((_) {}, onError: (Object e) => appLogger.w('MPV: $name not applied', error: e)));
+    return Future<void>.value();
+  }
+
+  /// [setProperty] that waits for the core's answer in any case.
+  Future<void> writeProperty(String name, String value) => _setProperty(name, value, synchronizeRate: true);
+
+  /// Whether the native side still has a core, Android only: it goes with the
+  /// activity, whatever this object knows.
+  Future<bool> hasNativeCore() async => await invoke<bool>('isInitialized') ?? false;
 
   Future<void> _setProperty(String name, String value, {required bool synchronizeRate}) async {
     if (_nativeCoreUnavailable) return;

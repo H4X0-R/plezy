@@ -7,15 +7,21 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/shader_preset.dart';
 import '../mpv/mpv.dart';
+import '../mpv/player/player_native.dart';
 import '../mpv/player/video_rect_support.dart';
 import '../utils/app_logger.dart';
+import '../utils/platform_detector.dart';
 import 'ambient_lighting_service.dart';
 import 'playback_coordinator.dart';
 import 'settings_service.dart';
 import 'shader_service.dart';
 
-/// Custom fork (Windows): keeps a player ready while none is in use, with its
-/// video output already set up in the hidden video window.
+typedef _TvCore = ({bool hardwareDecoding, String logLevel, double subtitleScale});
+
+/// Custom fork (Windows, Android TV): keeps a player ready while none is in
+/// use, on Windows with its video output already set up in the hidden video
+/// window. A TV has no such output to set up; there, starting mpv is what
+/// takes long.
 ///
 /// Opening Direct3D, its swap chain and the window takes mpv a good part of a
 /// start, and the first picture of a kind needs shaders, the driver's own
@@ -72,7 +78,15 @@ class SparePlayer {
   Size _size = Size.zero;
   double _devicePixelRatio = 1;
 
-  static bool get isSupported => !kIsWeb && Platform.isWindows;
+  /// How the core of a spare on a TV was started; the page needs the same.
+  _TvCore? _tvCore;
+
+  static bool get isSupported => rehearses || onTv;
+
+  /// Whether a spare can play unseen.
+  static bool get rehearses => !kIsWeb && Platform.isWindows;
+
+  static bool get onTv => !kIsWeb && Platform.isAndroid && PlatformDetector.isTV();
 
   /// Has a spare ready soon, unless there is one or a video is open. [size] is
   /// the app's window in physical pixels, which the picture will fill.
@@ -100,6 +114,7 @@ class SparePlayer {
   Future<bool> _create() async {
     final settings = SettingsService.instanceOrNull;
     if (settings == null) return false;
+    if (onTv) return _createOnTv(settings);
     final ownConfig = SettingsService.parseMpvConfigText(settings.read(SettingsService.mpvConfigText));
     if (ownConfig.keys.any((key) => _outputOptions.contains(key) || _outputOptionGroups.any(key.startsWith))) {
       return false;
@@ -128,6 +143,43 @@ class SparePlayer {
       if (!_isGone(player)) await _discard();
       return false;
     }
+  }
+
+  Future<bool> _createOnTv(SettingsService settings) async {
+    final core = _tvCoreFor(settings);
+    if (core == null) return false;
+    final player = PlayerNative(hardwareDecoding: core.hardwareDecoding, visibility: 'hidden');
+    _player = player;
+    _tvCore = core;
+    try {
+      // The first call starts the core.
+      await player.setLogLevel(core.logLevel);
+    } catch (e, stackTrace) {
+      appLogger.w('Spare player not ready', error: e, stackTrace: stackTrace);
+      _givenUp = true;
+      if (!_isGone(player)) await _discard();
+      return false;
+    }
+    // Both are kept for the page, which would wait for them.
+    unawaited(player.configureSubtitleFonts());
+    unawaited(PlayerNative.getHeapSize());
+    return true;
+  }
+
+  /// Null while ExoPlayer is the player.
+  static _TvCore? _tvCoreFor(SettingsService settings) => settings.read(SettingsService.useExoPlayer)
+      ? null
+      : (
+          hardwareDecoding: settings.read(SettingsService.enableHardwareDecoding),
+          logLevel: settings.read(SettingsService.enableDebugLogging) ? 'v' : 'warn',
+          subtitleScale: settings.read(SettingsService.subtitleRenderResolution).androidRenderScale,
+        );
+
+  /// Whether the spare is one the page could have made itself just now.
+  Future<bool> _fitsTv(Player player) async {
+    final settings = SettingsService.instanceOrNull;
+    if (settings == null || player is! PlayerNative || _tvCoreFor(settings) != _tvCore) return false;
+    return player.hasNativeCore().timeout(_patience, onTimeout: () => false);
   }
 
   /// Gives the picture the place it will have, so it need not change then.
@@ -177,9 +229,10 @@ class SparePlayer {
     // A spare that hangs must not hold the video up for good.
     final usable =
         ready != null &&
-        !_hasSlept &&
+        (onTv || !_hasSlept) &&
         await ready.future.timeout(_patience, onTimeout: () => false) &&
         (!rehearsing || await _clear(player)) &&
+        (!onTv || await _fitsTv(player)) &&
         !player.disposed;
     if (usable) {
       _handedOver = player;
@@ -230,6 +283,7 @@ class SparePlayer {
     required ShaderPreset preset,
     required bool ambientLighting,
   }) async {
+    if (!rehearses) return;
     final ready = _ready;
     if (ready == null || !await ready.future) return;
     final player = _player;

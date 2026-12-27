@@ -277,6 +277,10 @@ open class MpvPlayerPlugin(
     // Absent from older callers and the audio-only core; full is the default.
     val subtitleRenderScale = call.argument<Double>("subtitleRenderScale")?.toFloat() ?: 1f
     val logLevel = call.argument<String>("logLevel") ?: "warn"
+    // Custom fork: "hidden" for a core made ahead of its video, "shown" for one
+    // whose video comes next, so its surfaces need not be made twice. Without
+    // it the views are there during initialization and hidden after it.
+    val visibility = call.argument<String>("visibility")
     // Video cores need the Activity (surface/view hierarchy); the audio-only
     // core is built on the application context so it can outlive it.
     val coreContext: Context? = if (audioOnly) applicationContext else activity
@@ -337,6 +341,7 @@ open class MpvPlayerPlugin(
         gen = ++sessionGeneration
         core = createCore(coreContext, hardwareDecoding, subtitleRenderScale, logLevel).apply {
           delegate = this@MpvPlayerPlugin
+          if (visibility == "hidden") startsHidden = true
         }
         playerCore = core
         coreInstanceId = call.argument<Number>("instanceId")?.toLong()
@@ -376,7 +381,7 @@ open class MpvPlayerPlugin(
           // Start hidden - now safe because setVisible operates on the container,
           // not the SurfaceView directly (matching ExoPlayer's approach).
           // No-op on the audio-only core, which has no render layer.
-          core.setVisible(false)
+          if (visibility != "shown") core.setVisible(false)
           PlayerDebugLog.d(tag) { "Initialized: true" }
         }
         completePendingInits(attempt, success = !stale && success)

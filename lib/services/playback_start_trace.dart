@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart' hide mergeSort;
 import 'package:flutter/scheduler.dart';
 
 import '../utils/log_redaction_manager.dart';
+import '../utils/platform_detector.dart';
 import 'settings_service.dart';
 
 /// One measured step of a playback start.
@@ -76,7 +77,38 @@ class PlaybackStartTrace extends ChangeNotifier {
     _failed = false;
     _running = true;
     if (wantsPlayerLog) _watchFrames();
+    _watchStalls();
     _notify();
+  }
+
+  /// On a TV the text cannot be copied, so what it would tell about pauses is
+  /// among the facts, to be photographed.
+  static bool get _showsPauses => PlatformDetector.isTV();
+
+  // Moments in which nothing in the app moved. They include the platform's own
+  // work on the main thread, which no other measurement here sees.
+  static const Duration _stallTick = Duration(milliseconds: 5);
+  static const int _stallMs = 30;
+  final List<String> _stalls = [];
+  Timer? _stallTimer;
+  Duration _lastStallTick = Duration.zero;
+
+  void _watchStalls() {
+    _stallTimer?.cancel();
+    _stallTimer = null;
+    _stalls.clear();
+    if (!wantsPlayerLog || !_showsPauses) return;
+    _lastStallTick = _clock.elapsed;
+    _stallTimer = Timer.periodic(_stallTick, (_) => _checkStall());
+  }
+
+  void _checkStall() {
+    final at = _clock.elapsed;
+    final stall = at - _lastStallTick;
+    if (stall.inMilliseconds >= _stallMs) {
+      _stalls.add('bei ${_lastStallTick.inMilliseconds} ms: ${stall.inMilliseconds} ms');
+    }
+    _lastStallTick = at;
   }
 
   // Frames the app itself took long to build: until they are done, neither
@@ -153,11 +185,12 @@ class PlaybackStartTrace extends ChangeNotifier {
     if (_running && wantsPlayerLog) _keep(_clock.elapsed, 'app', text);
   }
 
-  void _keep(Duration at, String prefix, String text) {
-    // The text is made to be shared: no addresses, no tokens.
-    var line = LogRedactionManager.redact(text.trim().replaceAllMapped(_url, (match) => _shortUrl(match.group(0)!)));
-    if (line.length > 160) line = '${line.substring(0, 160)}…';
-    _playerLog.add((at, '$prefix: $line'));
+  void _keep(Duration at, String prefix, String text) => _playerLog.add((at, '$prefix: ${_clean(text, 160)}'));
+
+  /// The text is made to be shared: no addresses, no tokens.
+  static String _clean(String text, int maxLength) {
+    final line = LogRedactionManager.redact(text.trim().replaceAllMapped(_url, (match) => _shortUrl(match.group(0)!)));
+    return line.length > maxLength ? '${line.substring(0, maxLength)}…' : line;
   }
 
   /// Takes over what the player wrote into its own log file during the start
@@ -210,6 +243,23 @@ class PlaybackStartTrace extends ChangeNotifier {
       final line = lines[index];
       _keep(at(line.micros), line.prefix, line.text);
     }
+    if (_showsPauses) {
+      final end = lines.indexWhere((line) => line.text.startsWith('playback restart complete'));
+      final pauses = [
+        for (var i = 1; i < (end < 0 ? lines.length : end + 1); i++)
+          if (lines[i].micros - lines[i - 1].micros >= _longPauseMicros) i,
+      ]..sort((a, b) => (lines[b].micros - lines[b - 1].micros).compareTo(lines[a].micros - lines[a - 1].micros));
+      final shown = pauses.take(_maxPauses).toList()..sort();
+      for (final (index, i) in shown.indexed) {
+        final before = lines[i - 1];
+        final after = lines[i];
+        note(
+          'Player-Pause ${index + 1}',
+          '${at(before.micros).inMilliseconds}–${at(after.micros).inMilliseconds} ms: '
+              '${before.prefix}: ${_clean(before.text, 60)} → ${after.prefix}: ${_clean(after.text, 60)}',
+        );
+      }
+    }
     // Stable, so lines of the same moment keep their order.
     mergeSort(_playerLog, compare: (a, b) => a.$1.compareTo(b.$1));
     _notify();
@@ -218,6 +268,8 @@ class PlaybackStartTrace extends ChangeNotifier {
   /// "[   0.207][v][cplayer] text", as in mpv's --log-file.
   static final RegExp _logLine = RegExp(r'^\[ *([\d.]+)\]\[(\w)\]\[([^\]]+)\] ?(.*)$');
   static const int _pauseMicros = 8000;
+  static const int _longPauseMicros = 20000;
+  static const int _maxPauses = 6;
 
   static final RegExp _shaderTime = RegExp(r'^Spent ([\d.]+) ms (?:compiling shader|translating |generating shader)');
 
@@ -305,6 +357,12 @@ class PlaybackStartTrace extends ChangeNotifier {
     _failed = failed;
     _total = _clock.elapsed;
     if (steps.isNotEmpty) steps.last.end = _total;
+    if (_stallTimer != null) {
+      _stallTimer!.cancel();
+      _stallTimer = null;
+      _checkStall();
+      note('App stand still', _stalls.isEmpty ? 'nein' : _stalls.join(', '));
+    }
     _unwatchFramesSoon();
     _notify();
   }

@@ -70,6 +70,9 @@ class _FrameRateStartupPlan {
   }
 }
 
+/// The player's log file, and when on the clock of the start it was begun.
+typedef _StartLog = ({File file, Duration setAt});
+
 class _MediaOpenResult {
   const _MediaOpenResult({required this.didOpen, this.sidecarFallbackUsed = false});
 
@@ -982,7 +985,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
         outcome.firstFrame
             .then((shown) async {
               if (outcome.failed) SparePlayer.instance.reportFailure(player);
-              if (shown && !player.disposed) await player.setProperty('force-window', 'no');
+              if (shown && SparePlayer.rehearses && !player.disposed) await player.setProperty('force-window', 'no');
             })
             .catchError((Object e) => appLogger.d('Output still kept without a file', error: e)),
       );
@@ -1090,26 +1093,19 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
   /// Custom fork ("Debug" switch): has the player write its own detailed log
   /// until sound and picture run, for the copied start times. A file keeps the
   /// player's exact times and spares the app hundreds of messages meanwhile.
-  Future<void> _captureStartLog(Player player, PlaybackOpenOutcome outcome, int run) async {
+  Future<void> _captureStartLog(PlayerNative player, PlaybackOpenOutcome outcome, int run) async {
     final trace = PlaybackStartTrace.instance;
-    final File file;
-    final Duration setAt;
-    try {
-      file = File('${(await getApplicationCacheDirectory()).path}${Platform.pathSeparator}mpv_start.log');
-      if (await file.exists()) await file.delete();
-      final sent = trace.now;
-      await player.setProperty('log-file', file.path);
-      setAt = (sent + trace.now) ~/ 2;
-    } catch (e) {
-      appLogger.d('Start log not available', error: e);
-      return;
-    }
+    final opened = _startLog;
+    _startLog = null;
+    final log = await (opened ?? _openStartLog(player));
+    if (log == null) return;
+    final (:file, :setAt) = log;
     unawaited(
       outcome.firstFrame.then((_) async {
         try {
           // The lines after the restart tell whether it stays smooth.
           await Future<void>.delayed(const Duration(milliseconds: 100));
-          if (!player.disposed) await player.setProperty('log-file', '');
+          if (!player.disposed) await player.writeProperty('log-file', '');
           trace.importPlayerLog(run, utf8.decode(await file.readAsBytes(), allowMalformed: true), setAt: setAt);
         } catch (e) {
           appLogger.d('Start log not read', error: e);
@@ -1119,6 +1115,30 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
         }
       }),
     );
+  }
+
+  /// Has [player] write its log from now on. Null when it cannot.
+  Future<_StartLog?> _openStartLog(PlayerNative player) async {
+    final trace = PlaybackStartTrace.instance;
+    try {
+      final file = File('${(await getApplicationCacheDirectory()).path}${Platform.pathSeparator}mpv_start.log');
+      if (await file.exists()) await file.delete();
+      final sent = trace.now;
+      await player.writeProperty('log-file', file.path);
+      return (file: file, setAt: (sent + trace.now) ~/ 2);
+    } catch (e) {
+      appLogger.d('Start log not available', error: e);
+      return null;
+    }
+  }
+
+  /// For a start that failed before the video was opened. The log names
+  /// addresses and the token.
+  void _discardStartLog() {
+    final opened = _startLog;
+    _startLog = null;
+    if (opened == null) return;
+    unawaited(opened.then((log) async => log?.file.delete()).catchError((Object _) => null));
   }
 
   /// Custom fork: the address that plays [videoUrl] from the app's memory

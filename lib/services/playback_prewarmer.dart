@@ -260,7 +260,7 @@ class PlaybackPrewarmer {
 
   /// The shader preset the player page is going to use, for a rehearsal.
   static ShaderPreset _presetFor(BuildContext context, MediaItem item) {
-    if (!SparePlayer.isSupported) return ShaderPreset.none;
+    if (!SparePlayer.rehearses) return ShaderPreset.none;
     final id = ScopedPlayerPrefs.resolve(ScopedPlayerPrefs.shaderPreset, item);
     return context.read<ShaderProvider?>()?.findPresetById(id) ?? ShaderPreset.none;
   }
@@ -396,7 +396,7 @@ class PlaybackPrewarmer {
         return false;
       }
       finish('fertig');
-      if (SparePlayer.isSupported) {
+      if (SparePlayer.rehearses) {
         final versions = item.mediaVersions;
         final picture = versions != null && versionIndex < versions.length ? versions[versionIndex] : null;
         final colors = data.mediaInfo?.displayCriteria;

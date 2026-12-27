@@ -1903,10 +1903,17 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
         return;
       }
       if (SparePlayer.isSupported) trace.note('Player auf Vorrat', spare == null ? 'nein' : 'ja');
-      final currentPlayer = spare ?? Player(useExoPlayer: useExoPlayer, hardwareDecoding: enableHardwareDecoding);
+      // Custom fork: mpv on a TV, where every answer waited for costs time.
+      final onTv = SparePlayer.onTv && !useExoPlayer;
+      final currentPlayer =
+          spare ??
+          (onTv
+              ? PlayerNative(hardwareDecoding: enableHardwareDecoding, visibility: 'shown')
+              : Player(useExoPlayer: useExoPlayer, hardwareDecoding: enableHardwareDecoding));
       attemptPlayer = currentPlayer;
       if (!mounted || generation != _playerInitializationGeneration) return;
-      if (Platform.isAndroid) {
+      // A spare on a TV was started with the level it needs.
+      if (Platform.isAndroid && !(onTv && spare != null)) {
         await currentPlayer.setLogLevel(debugLoggingEnabled ? 'v' : 'warn');
         if (!mounted || generation != _playerInitializationGeneration) return;
       }
@@ -1914,6 +1921,24 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       if (!_isPlayerInitializationCurrent(generation)) return;
       initPhase = 'configuring player';
       trace.step('Player einrichten');
+      final tvPlayer = onTv && currentPlayer is PlayerNative ? currentPlayer : null;
+      Future<void>? passthroughOnTv;
+      if (tvPlayer != null) {
+        if (PlaybackStartTrace.wantsPlayerLog && !widget.isLive) _startLog = _openStartLog(tvPlayer);
+        // The surface takes its time as well, so it is made meanwhile, and in
+        // the size the picture is going to have.
+        final version = _currentMetadata.mediaVersions?.elementAtOrNull(_effectiveSelectedMediaIndex);
+        tvPlayer.relaysWrites = true;
+        if (version?.width case final width? when version?.height != null) {
+          await tvPlayer.setProperty('video-size-hint', '${width}x${version?.height}');
+        }
+        unawaited(tvPlayer.setVisible(true));
+        if (PlatformDetector.supportsAudioPassthrough()) {
+          passthroughOnTv = tvPlayer.setAudioPassthrough(settingsService.read(SettingsService.audioPassthrough));
+          // Waited for below; a failure is reported there.
+          passthroughOnTv.ignore();
+        }
+      }
       await currentPlayer.configureSubtitleFonts();
       await currentPlayer.setProperty('sub-ass', 'yes'); // Enable libass
       if (Platform.isAndroid && useExoPlayer) {
@@ -2072,7 +2097,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       // Audio passthrough (Windows/Linux, Android TV, and Apple TV, where the
       // native sample-buffer renderer handles AC3/EAC3, including JOC metadata;
       // never macOS — see PlatformDetector.supportsAudioPassthrough).
-      if (PlatformDetector.supportsAudioPassthrough()) {
+      if (tvPlayer == null && PlatformDetector.supportsAudioPassthrough()) {
         await currentPlayer.setAudioPassthrough(settingsService.read(SettingsService.audioPassthrough));
       }
 
@@ -2257,6 +2282,9 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
         onUserChange: _announceVolumeCommand,
       );
 
+      await passthroughOnTv;
+      if (!_isPlayerInitializationCurrent(generation)) return;
+
       player = currentPlayer;
       _playerBackendLabel = currentPlayer.playerType;
 
@@ -2282,6 +2310,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
       initPhase = 'starting playback';
       await _startPlayback();
+      tvPlayer?.relaysWrites = false;
       if (!_ownsPlayerInitializationAttempt(generation, currentPlayer)) return;
 
       // Set fullscreen mode and orientation based on rotation lock setting
@@ -2334,6 +2363,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       appLogger.e('Failed to initialize player during $initPhase', error: e, stackTrace: st);
     } finally {
       final failedAttempt = attemptPlayer;
+      if (!committed) _discardStartLog();
       if (!committed && failedAttempt != null) {
         await _disposePlayerInitializationAttempt(failedAttempt);
       }
@@ -2347,6 +2377,10 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       _focusFailureActionAfterBuild();
     }
   }
+
+  /// Custom fork ("Debug" switch): the player's own log of this start, opened
+  /// ahead of the video on a TV; see [_captureStartLog].
+  Future<_StartLog?>? _startLog;
 
   /// Desktop display mode matching service (Windows, macOS).
   DisplayModeService? _displayModeService;
