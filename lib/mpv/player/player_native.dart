@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../../models/audio_channel_limit.dart';
 import '../../services/settings_service.dart';
+import '../../services/playback_start_trace.dart';
 import '../../utils/app_logger.dart';
 import '../models.dart';
 import 'audio_rendering_mode.dart';
@@ -470,8 +471,6 @@ class PlayerNative extends PlayerBase {
     required bool startLivePlaylistFromBeginning,
     required bool startAtKeyframe,
   }) async {
-    if (!audioOnly) await setVisible(true);
-
     // Rebuild the header list via `change-list` items — a plain
     // `setProperty('http-header-fields', joined)` splits on commas inside
     // header VALUES (`X-Plex-Device: Mac17,9` on Apple hardware), producing a
@@ -482,18 +481,36 @@ class PlayerNative extends PlayerBase {
     // send order and the native side executes them in arrival order; awaiting
     // each round trip serially cost ~12 round trips per open with Plex's
     // identity headers.
-    final headerCommands = <Future<void>>[
-      command(['change-list', 'http-header-fields', 'clr', '']),
-    ];
-    if (media.headers != null && media.headers!.isNotEmpty) {
-      for (final entry in media.headers!.entries) {
-        headerCommands.add(command(['change-list', 'http-header-fields', 'append', '${entry.key}: ${entry.value}']));
-      }
+    //
+    // Custom fork: the video core gets all of it and the `loadfile` in one go.
+    // Each reply waited for takes a turn of the event loop, and while the
+    // player page is being built such a turn took up to 80 ms. Everything goes
+    // through [invoke] here, so the messages leave in the order written.
+    final trace = PlaybackStartTrace.instance;
+    if (!audioOnly) {
+      trace.mark('Öffnen beginnt');
+      unawaited(setVisible(true).then((_) => trace.mark('Videofläche eingeblendet')));
     }
+    Future<void> sendHeader(List<String> args) => audioOnly ? command(args) : invoke<void>('command', {'args': args});
+    final headerCommands = <Future<void>>[
+      sendHeader(['change-list', 'http-header-fields', 'clr', '']),
+      for (final MapEntry(:key, :value) in (media.headers ?? const <String, String>{}).entries)
+        sendHeader(['change-list', 'http-header-fields', 'append', '$key: $value']),
+    ];
     // A failed replacement leaves the playing entry on this rewritten list,
     // so until the load is accepted no arm may prefetch with it (setNext).
-    if (audioOnly) _prefetchHeaders = null;
-    await Future.wait(headerCommands);
+    if (audioOnly) {
+      _prefetchHeaders = null;
+      await Future.wait(headerCommands);
+    } else {
+      // The address carries the token as well: a refused header is worth a
+      // line in the log, not a failed start.
+      unawaited(
+        Future.wait(headerCommands).then<void>((_) {}).catchError((Object e) {
+          appLogger.w('MPV: request headers not applied', error: e);
+        }),
+      );
+    }
 
     // 'start' must be set before loadfile. These are playback defaults, not
     // user track selection, and mpv refuses a property write with
@@ -501,19 +518,23 @@ class PlayerNative extends PlayerBase {
     // same refusal that surfaces as SET_PROPERTY_FAILED on the channel. A
     // refused default must degrade to mpv's own behaviour, not abort the
     // open: the loadfile below is what actually starts playback.
-    try {
-      if (startPosition.inSeconds > 0) {
-        await setProperty('start', (startPosition.inMilliseconds / 1000.0).toString());
-      } else {
-        await setProperty('start', 'none');
+    final start = startPosition.inSeconds > 0 ? (startPosition.inMilliseconds / 1000.0).toString() : 'none';
+    if (audioOnly) {
+      try {
+        await setProperty('start', start);
+        if (!play) await setProperty('pause', 'yes');
+      } catch (e) {
+        appLogger.w('MPV: pre-open playback defaults not applied', error: e);
       }
-
+    } else {
+      void sendDefault(String name, String value) => unawaited(
+        invoke<void>('setProperty', {'name': name, 'value': value}).catchError((Object e) {
+          appLogger.w('MPV: pre-open playback default $name not applied', error: e);
+        }),
+      );
+      sendDefault('start', start);
       // Prevents race condition that can freeze the video decoder on Android (issue #226).
-      if (!play) {
-        await setProperty('pause', 'yes');
-      }
-    } catch (e) {
-      appLogger.w('MPV: pre-open playback defaults not applied', error: e);
+      if (!play) sendDefault('pause', 'yes');
     }
 
     // Convert content:// URIs to fdclose:// for MPV on Android (SAF SD card
@@ -563,7 +584,9 @@ class PlayerNative extends PlayerBase {
     // The core can be torn down while the awaits above were suspended; the
     // `command` path makes the same re-check before dispatching.
     if (_nativeCoreUnavailable) return null;
+    if (!audioOnly) trace.mark('loadfile abgeschickt');
     final loadfileReply = await invoke<Map>('command', {'args': loadfileArgs});
+    if (!audioOnly) trace.mark('loadfile angenommen');
     if (audioOnly) _prefetchHeaders = media.headers ?? const {};
     final playlistEntryId = loadfileReply?['playlistEntryId'];
     return playlistEntryId is int ? playlistEntryId : null;

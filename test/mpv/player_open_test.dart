@@ -257,13 +257,15 @@ void main() {
       );
     });
 
-    test('MPV restores the outgoing file when a pre-loadfile command is rejected', () async {
-      // The header rebuild runs after the teardown too; a failure there must
-      // roll back the same way as a rejected loadfile.
+    test('MPV opens the file even when a header command is rejected', () async {
+      // Custom fork: headers and loadfile leave in one go, so the load is on
+      // its way by the time a refusal could arrive.
+      final calls = <MethodCall>[];
       await withMockPlayerChannels(
         methodChannelName: 'com.plezy/mpv_player',
         eventChannelName: 'com.plezy/mpv_player/events',
         methodHandler: (call) {
+          calls.add(call);
           if (call.method == 'initialize') return Future.value(true);
           if (call.method == 'command' && (call.arguments as Map)['args'][0] == 'change-list') {
             throw PlatformException(code: 'COMMAND_FAILED', message: 'rejected');
@@ -273,18 +275,9 @@ void main() {
         testBody: () async {
           final player = PlayerNative();
           try {
-            _seedTracks(player);
-            player.handlePlayerEvent('start-file', {'sourceId': 1});
-            player.handlePlayerEvent('playback-restart', {'sourceId': 1, 'positionSeconds': 0.0});
-            player.handlePropertyChange('seekable', true);
+            await player.open(Media('https://example.test/next.mkv'));
 
-            await expectLater(player.open(Media('https://example.test/next.mkv')), throwsA(isA<PlatformException>()));
-
-            expect(player.state.hasRenderedFrame, isTrue);
-            expect(player.state.seekable, isTrue);
-            expect(player.state.tracks.audio.single.title, 'English');
-            _seedTracks(player);
-            expect(player.state.tracks.subtitle.single.title, 'English');
+            expect(_loadfileCallIndex(calls), greaterThanOrEqualTo(0));
           } finally {
             await player.dispose();
           }

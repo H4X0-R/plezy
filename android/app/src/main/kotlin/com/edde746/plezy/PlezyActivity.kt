@@ -8,7 +8,9 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
@@ -28,6 +30,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import androidx.annotation.RequiresApi
 import com.edde746.mpv.MediaCodecQuery
+import com.edde746.mpv.MpvPlayer
 import com.edde746.plezy.car.CarRestrictionsMonitor
 import com.edde746.plezy.deeplink.DeepLinkPlugin
 import com.edde746.plezy.exoplayer.ExoPlayerPlugin
@@ -486,6 +489,27 @@ class PlezyActivity : FlutterActivity() {
   }
 
   /** User-assigned device name (Settings > About > Device name), or null. */
+  /**
+   * Custom fork: does ahead of time what the first video would wait for.
+   * Answers with the milliseconds it took.
+   */
+  private fun warmUpPlayer(result: MethodChannel.Result) {
+    Thread({
+      val started = SystemClock.elapsedRealtime()
+      try {
+        // Runs the class's static setup: codec list, libmpv, FFmpeg.
+        Class.forName(MpvPlayer::class.java.name, true, MpvPlayer::class.java.classLoader)
+        // The first question to the audio service is the slow one.
+        AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC)
+        AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
+      } catch (e: Throwable) {
+        Log.w("PlayerWarmUp", "Player not loaded ahead of time", e)
+      }
+      val took = (SystemClock.elapsedRealtime() - started).toInt()
+      runOnUiThread { result.success(took) }
+    }, "player-warm-up").start()
+  }
+
   private fun getDeviceName(): String? {
     // The name the user gave the device; also used by Cast/Nearby.
     val name = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
@@ -894,6 +918,7 @@ class PlezyActivity : FlutterActivity() {
           val target = BackgroundSettingsTarget.fromId(call.arguments as? String)
           result.success(target != null && BackgroundWorkDiagnostics.openSettings(this, target))
         }
+        "warmUpPlayer" -> warmUpPlayer(result)
         "getPreviousExit" -> handlePreviousExit(result)
         "setStartupPhase" -> queueStartupPhase(call.arguments as? String, result)
         "setRuntimeUiState" -> {
