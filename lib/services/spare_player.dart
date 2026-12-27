@@ -164,6 +164,8 @@ class SparePlayer {
     final waiting = _timer;
     final player = _player;
     final ready = _ready;
+    // Now: a rehearsal that finds its player gone ends without clearing it.
+    final rehearsing = _rehearsing;
     _player = null;
     _ready = null;
     _ticker?.cancel();
@@ -177,7 +179,7 @@ class SparePlayer {
         ready != null &&
         !_hasSlept &&
         await ready.future.timeout(_patience, onTimeout: () => false) &&
-        (!_rehearsing || await _clear(player)) &&
+        (!rehearsing || await _clear(player)) &&
         !player.disposed;
     if (usable) {
       _handedOver = player;
