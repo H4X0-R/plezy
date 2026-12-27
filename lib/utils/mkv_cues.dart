@@ -6,7 +6,15 @@ import 'dart:typed_data';
 /// Every reader returns null instead of throwing when the data is not a
 /// Matroska file, is cut off, or lacks what is asked for.
 class MkvHead {
-  const MkvHead._({required this.segmentStart, required this.timestampScale, this.cuesOffset, this.videoTrack});
+  const MkvHead._({
+    required this.segmentStart,
+    required this.timestampScale,
+    this.cuesOffset,
+    this.videoTrack,
+    this.firstCluster,
+    this.elementOffsets = const [],
+    this.isAvc = false,
+  });
 
   static const int _ebml = 0x1A45DFA3;
   static const int _segment = 0x18538067;
@@ -20,6 +28,7 @@ class MkvHead {
   static const int _trackEntry = 0xAE;
   static const int _trackNumber = 0xD7;
   static const int _trackType = 0x83;
+  static const int _codecId = 0x86;
   static const int _cluster = 0x1F43B675;
   static const int _cues = 0x1C53BB6B;
   static const int _cuePoint = 0xBB;
@@ -37,6 +46,17 @@ class MkvHead {
   /// File offset of the Cues element; null when the file has no index.
   final int? cuesOffset;
 
+  /// File offset of the first Cluster, where the header ends; null when it is
+  /// not in the read part.
+  final int? firstCluster;
+
+  /// File offsets of everything the SeekHead lists, in no order.
+  final List<int> elementOffsets;
+
+  /// Whether the video is H.264. mpv reads its first picture before anything
+  /// else.
+  final bool isAvc;
+
   /// Number of the first video track; null when it is not in the read part.
   final int? videoTrack;
 
@@ -53,16 +73,25 @@ class MkvHead {
     var scale = 1000000;
     int? cuesOffset;
     int? videoTrack;
+    int? firstCluster;
+    var isAvc = false;
+    final elementOffsets = <int>[];
     final children = _Reader(head, segmentStart, head.length);
     while (true) {
       final element = children.next();
-      if (element == null || element.id == _cluster) break;
+      if (element == null) break;
+      if (element.id == _cluster) {
+        firstCluster = element.headerStart;
+        break;
+      }
       switch (element.id) {
         case _seekHead:
           for (final seek in _childrenOf(head, element, _seek)) {
             final id = _uintChild(head, seek, _seekId);
             final position = _uintChild(head, seek, _seekPosition);
-            if (id == _cues && position != null) cuesOffset ??= segmentStart + position;
+            if (position == null) continue;
+            elementOffsets.add(segmentStart + position);
+            if (id == _cues) cuesOffset ??= segmentStart + position;
           }
         case _info:
           scale = _uintChild(head, element, _timestampScale) ?? scale;
@@ -70,6 +99,7 @@ class MkvHead {
           for (final track in _childrenOf(head, element, _trackEntry)) {
             if (videoTrack == null && _uintChild(head, track, _trackType) == 1) {
               videoTrack = _uintChild(head, track, _trackNumber);
+              isAvc = _textChild(head, track, _codecId)?.startsWith('V_MPEG4/ISO/AVC') ?? false;
             }
           }
         case _cues:
@@ -85,6 +115,9 @@ class MkvHead {
       timestampScale: scale,
       cuesOffset: cuesOffset,
       videoTrack: videoTrack,
+      firstCluster: firstCluster,
+      elementOffsets: elementOffsets,
+      isAvc: isAvc,
     );
   }
 
@@ -140,6 +173,15 @@ class MkvHead {
       if (end == null || end > limit) return;
       reader.position = end;
     }
+  }
+
+  static String? _textChild(Uint8List data, _Element parent, int id) {
+    for (final child in _childrenOf(data, parent, id)) {
+      final end = child.end;
+      if (end == null || end > data.length) return null;
+      return String.fromCharCodes(data, child.start, end);
+    }
+    return null;
   }
 
   static int? _uintChild(Uint8List data, _Element parent, int id) {

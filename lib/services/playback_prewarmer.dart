@@ -14,17 +14,21 @@ import '../providers/watch_state_store.dart';
 import '../utils/app_logger.dart';
 import '../utils/device_channel.dart';
 import '../utils/formatters.dart' show formatDurationTimestamp;
+import '../utils/platform_detector.dart';
 import '../utils/platform_http_client_stub.dart' if (dart.library.io) '../utils/platform_http_client_io.dart';
 import '../utils/provider_extensions.dart';
 import '../utils/video_player_navigation.dart';
 import 'media_file_warmer.dart';
+import 'playback_start_trace.dart';
 import 'plex_client.dart';
 import 'settings_service.dart';
+import 'start_cache.dart';
 import 'start_circumstances.dart';
 
-/// Custom fork: warms the files Play is likely to open next, so the picture
-/// comes up faster (see [MediaFileWarmer]): the title of a detail page and the
-/// first cards of Continue Watching, which play without a detail page.
+/// Custom fork: reads the start of the files Play is likely to open next, so
+/// the picture comes up from memory (see [MediaFileWarmer], [StartCache]): the
+/// title of a detail page and the first cards of Continue Watching, which play
+/// without a detail page.
 ///
 /// One file at a time, only from a server in the home network, only files the
 /// player opens as they are. The page asking for it owns the reading: another
@@ -44,8 +48,16 @@ class PlaybackPrewarmer {
   /// A server that fails this often in a row is left alone.
   static const _maxFailures = 2;
 
+  /// What was read, for the player.
+  late final StartCache cache = StartCache(
+    maxBytes: (_onTv ? 48 : (defaultTargetPlatform == TargetPlatform.android ? 112 : 256)) * 1024 * 1024,
+    onNote: PlaybackStartTrace.instance.mark,
+  );
+
+  static bool get _onTv => PlatformDetector.isTV();
+
   /// Item and version → what was last read completely.
-  final Map<String, ({DateTime at, String file, Duration position})> _warmed = {};
+  final Map<String, ({DateTime at, String file, Duration position, StartCacheEntry entry})> _warmed = {};
   _PrewarmJob? _job;
 
   /// The latest attempt per item, for [describe]. Newest last.
@@ -228,6 +240,11 @@ class PlaybackPrewarmer {
     var failures = 0;
     while (!job.isCancelled && failures < _maxFailures && job.waiting.isNotEmpty) {
       final target = job.waiting.removeAt(0);
+      // The cards behind must not push out the ones in front.
+      if (job.keptBytes > cache.maxBytes * 3 ~/ 4 && target.item.globalKey != job.prioritized) {
+        _skipped[target.item.globalKey] = 'Speicher voll';
+        continue;
+      }
       job.current = target;
       failures = await _read(job, target) ? 0 : failures + 1;
       job.current = null;
@@ -240,7 +257,7 @@ class PlaybackPrewarmer {
 
   bool _isWarm(_PrewarmTarget target, ResolvedMediaVersionPreference? version) {
     final last = _warmed[_keyOf(target, version)];
-    if (last == null || DateTime.now().difference(last.at) >= _again) return false;
+    if (last == null || last.entry.isDropped || DateTime.now().difference(last.at) >= _again) return false;
     final file = _fileOf(target.item, version?.index ?? 0);
     // Rows from some lists do not name the file.
     final sameFile = last.file.isEmpty || file.isEmpty || last.file == file;
@@ -266,7 +283,11 @@ class PlaybackPrewarmer {
     try {
       // Same version, and the same request, as the player will use.
       final version = await resolveSavedMediaVersionFor(item);
-      if (stopped() || _isWarm(target, version)) return true;
+      if (stopped()) return true;
+      if (_isWarm(target, version)) {
+        job.entries.add(_warmed[_keyOf(target, version)]!.entry);
+        return true;
+      }
       record = _PrewarmRecord(position, page: _pageOf(job.owner));
       _records
         ..remove(item.globalKey)
@@ -294,18 +315,29 @@ class PlaybackPrewarmer {
       // A version stacked across several files resumes inside one of them.
       final partStart = data.mediaInfo?.partTimeline?.current.start ?? Duration.zero;
       final inFile = position - partStart;
+      final entry = cache.open(uri);
+      job.entries.add(entry);
       final httpClient = createPlatformClient();
       try {
-        final warmer = MediaFileWarmer(client: httpClient, uri: uri, headers: client.streamHeaders);
+        final warmer = MediaFileWarmer(client: httpClient, entry: entry, headers: client.streamHeaders, small: _onTv);
         job.warmer = warmer;
         record.warmer = warmer;
-        await warmer.run(position: inFile > Duration.zero ? inFile : Duration.zero);
+        final lengthMs = item.durationMs;
+        await warmer.run(
+          position: inFile > Duration.zero ? inFile : Duration.zero,
+          length: lengthMs == null ? null : Duration(milliseconds: lengthMs),
+        );
         if (stopped()) {
           finish('abgebrochen');
           return true;
         }
         finish('fertig');
-        _warmed[_keyOf(target, version)] = (at: DateTime.now(), file: _fileOf(item, versionIndex), position: position);
+        _warmed[_keyOf(target, version)] = (
+          at: DateTime.now(),
+          file: _fileOf(item, versionIndex),
+          position: position,
+          entry: entry,
+        );
         appLogger.d(
           'Prewarmed item ${item.id}: ${warmer.bytesRead ~/ (1024 * 1024)} MB in ${clock.elapsedMilliseconds} ms '
           '(resume position: ${warmer.resumeRange != null})',
@@ -313,6 +345,7 @@ class PlaybackPrewarmer {
       } finally {
         job.warmer = null;
         httpClient.close();
+        cache.trim();
       }
       return true;
     } catch (e, stackTrace) {
@@ -365,6 +398,10 @@ class _PrewarmJob {
   /// The item [PlaybackPrewarmer.prioritize] last moved to the front.
   String? prioritized;
   MediaFileWarmer? warmer;
+
+  /// What this pass read or found still there.
+  final Set<StartCacheEntry> entries = {};
+  int get keptBytes => entries.fold(0, (sum, entry) => sum + entry.length);
   bool _cancelled = false;
 
   bool get isCancelled => _cancelled;

@@ -134,7 +134,8 @@ am Fernseher). Messpunkte: `PlaybackStartTrace`
 
 Dazu stehen dort: Vorwärm-Stand beim Drücken auf Play (fertig, lief noch,
 wartete, abgebrochen oder warum gar nicht, mit MB, Dauer, Server-Antwortzeiten
-und Tempo), Gerät, Startseite/Detailseite, Netz
+und Tempo), was davon aus dem Speicher kam und ab wo Plex übernahm, neu gebaute
+Shader, Gerät, Startseite/Detailseite, Fenstergröße am PC, Netz
 (`lib/services/start_circumstances.dart`), Beginn, Datei, Verbindung, externe
 Untertitel, wann Bild und Ton da waren, Zeiten, in denen die App selbst die
 Oberfläche baute, Puffer, Decoder und mpv-Version. Der kopierte Text
@@ -165,11 +166,22 @@ eingeschaltetem Debug), ohne Adressen und Token.
 - **Player vorladen (Android)**: Beim ersten Vorwärmen lädt `warmUpPlayer`
   (`PlezyActivity.kt`) libmpv, FFmpeg und die Codec-Liste und fragt den
   Tondienst einmal an, sonst wartet der erste Start nach dem App-Öffnen darauf.
-- **Vorwärmen (alle Geräte)**: `lib/services/playback_prewarmer.dart` lässt den
-  Server die Teile der Datei lesen, die der Start braucht: Anfang (8 MB, beim
-  Fortsetzen 2 MB), MKV-Index und die Fortsetzen-Stelle daraus (bis 2 s weiter,
-  höchstens 6 MB). Ohne MKV-Index stattdessen das Ende (4 MB), die Stelle
-  entfällt. Index: `lib/utils/mkv_cues.dart`, Lesen:
+- **Start aus dem Speicher (mpv, alle Geräte)**: Was das Vorwärmen liest, bleibt
+  in der App (`lib/services/start_cache.dart`). Beim Abspielen bekommt mpv eine
+  Adresse auf `127.0.0.1` mit zufälligem Geheimnis im Pfad: Vorhandene Teile
+  kommen von dort, alles andere leitet ein 307 zu Plex um, mit dem mpv danach
+  direkt weiterredet. Der Film läuft also nicht durch die App. Speichergrenze:
+  Fernseher 48 MB, Handy 112 MB, sonst 256 MB, die ältesten Titel fallen zuerst
+  weg. Scheitert ein Start, geht der nächste Versuch direkt zu Plex. Nicht bei
+  Downloads, Transcoding, Live-TV und ExoPlayer. Test:
+  `test/services/start_cache_test.dart`.
+- **Vorwärmen (alle Geräte)**: `lib/services/playback_prewarmer.dart` liest die
+  Teile der Datei, die der Start braucht: den Kopf (512 KB, bei H.264 4 MB,
+  weil mpv dort zuerst ein Bild sucht), Index, Kapitel und Tags am Ende (bis
+  8 MB) und 2,5 s Film nach der mittleren Bitrate (4 bis 20 MB, Fernseher 3 bis
+  10 MB), von vorn oder ab dem Keyframe der Fortsetzen-Stelle. Ohne MKV-Index
+  stattdessen das Ende (4 MB) und den Anfang, die Stelle entfällt. Bricht es
+  ab, zählt, was schon da ist. Index: `lib/utils/mkv_cues.dart`, Lesen:
   `lib/services/media_file_warmer.dart`.
   - Detailseite: der Titel, den „Abspielen“ starten würde. Hängt an der Suche
     hinter der Ton-/Untertitelzeile neben den Knöpfen; wo die Zeile keinen Platz

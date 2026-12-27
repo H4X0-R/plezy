@@ -1,0 +1,161 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
+import 'package:plezy/services/media_file_warmer.dart';
+import 'package:plezy/services/start_cache.dart';
+
+/// A media server with one file that counts the ranges it was asked for.
+class _Origin {
+  _Origin(this.server, this.data);
+
+  final HttpServer server;
+  final Uint8List data;
+  final List<(int, int)> asked = [];
+
+  Uri get uri => Uri.parse('http://127.0.0.1:${server.port}/library/parts/1/2/film.bin?token=x');
+
+  static Future<_Origin> start(int size) async {
+    final random = math.Random(1);
+    final data = Uint8List.fromList([for (var i = 0; i < size; i++) random.nextInt(256)]);
+    final origin = _Origin(await HttpServer.bind(InternetAddress.loopbackIPv4, 0), data);
+    origin.server.listen((request) async {
+      final match = RegExp(r'bytes=(\d+)-(\d*)').firstMatch(request.headers.value('range') ?? 'bytes=0-')!;
+      final start = int.parse(match.group(1)!);
+      final end = match.group(2)!.isEmpty ? size : math.min(size, int.parse(match.group(2)!) + 1);
+      origin.asked.add((start, end));
+      request.response
+        ..statusCode = 206
+        ..headers.set('content-range', 'bytes $start-${end - 1}/$size')
+        ..contentLength = end - start
+        ..add(Uint8List.sublistView(data, start, end));
+      await request.response.close();
+    });
+    return origin;
+  }
+}
+
+void main() {
+  late _Origin origin;
+  late StartCache cache;
+  late HttpClient io;
+  const size = 9 * 1024 * 1024 + 123;
+
+  setUp(() async {
+    origin = await _Origin.start(size);
+    cache = StartCache(maxBytes: 64 * 1024 * 1024);
+    io = HttpClient();
+  });
+  tearDown(() async {
+    io.close(force: true);
+    await cache.close();
+    await origin.server.close(force: true);
+  });
+
+  /// Reads like the player: a short answer is continued, a redirect followed.
+  Future<Uint8List> read(Uri uri, int start, int end) async {
+    final out = BytesBuilder();
+    var at = uri;
+    while (out.length < end - start) {
+      final request = await io.getUrl(at);
+      request
+        ..followRedirects = false
+        ..headers.set('range', 'bytes=${start + out.length}-');
+      final response = await request.close();
+      if (response.statusCode == 307) {
+        await response.drain<void>();
+        at = Uri.parse(response.headers.value('location')!);
+        continue;
+      }
+      expect(response.statusCode, 206);
+      expect(response.headers.value('content-range'), endsWith('/$size'));
+      await response.forEach(out.add);
+    }
+    return Uint8List.sublistView(out.takeBytes(), 0, end - start);
+  }
+
+  Future<StartCacheEntry> warm() async {
+    final entry = cache.open(origin.uri);
+    await MediaFileWarmer(client: IOClient(io), entry: entry, small: true).run();
+    return entry;
+  }
+
+  test('serves what was read ahead and sends the player on for the rest', () async {
+    final entry = await warm();
+    const head = 4 * 1024 * 1024;
+    expect(entry.availableFrom(0), head);
+    expect(entry.availableFrom(size - head), head);
+    origin.asked.clear();
+
+    final address = await cache.addressFor(origin.uri);
+    expect(address!.host, '127.0.0.1');
+    expect(await read(address, 0, 1000), Uint8List.sublistView(origin.data, 0, 1000));
+    expect(await read(address, size - 500, size), Uint8List.sublistView(origin.data, size - 500, size));
+    expect(origin.asked, isEmpty);
+    expect(await read(address, 0, size), origin.data);
+    expect(origin.asked, [(head, size)]);
+    expect(entry.leftAt, head);
+  });
+
+  test('gives the right bytes at any place, whatever part is there', () async {
+    final entry = cache.open(origin.uri)
+      ..size = size
+      ..contentType = 'video/x-matroska';
+    final random = math.Random(7);
+    for (var i = 0; i < 12; i++) {
+      final start = random.nextInt(size - 400000);
+      final add = entry.pieceAt(start, resume: i.isOdd);
+      for (var at = start; at < start + 300000; at += 70000) {
+        add(Uint8List.sublistView(origin.data, at, at + 70000));
+      }
+    }
+    entry.pieceAt(0)(Uint8List.sublistView(origin.data, 0, 5000));
+    final address = await cache.addressFor(origin.uri);
+    for (var i = 0; i < 40; i++) {
+      final start = random.nextInt(size - 1);
+      final end = math.min(size, start + 1 + random.nextInt(900000));
+      expect(await read(address!, start, end), Uint8List.sublistView(origin.data, start, end));
+    }
+  });
+
+  test('reads nothing twice', () async {
+    await warm();
+    origin.asked.clear();
+    await warm();
+    expect(origin.asked, isEmpty);
+  });
+
+  test('keeps what arrived before it was cancelled', () async {
+    final entry = cache.open(origin.uri);
+    final warmer = MediaFileWarmer(client: IOClient(io), entry: entry);
+    final run = warmer.run();
+    await Future<void>.delayed(const Duration(milliseconds: 15));
+    warmer.cancel();
+    await run.catchError((Object _) {});
+    final address = await cache.addressFor(origin.uri);
+    if (address != null) expect(await read(address, 0, size), origin.data);
+  });
+
+  test('drops the oldest beyond its size and still sends its player on', () async {
+    await warm();
+    final address = await cache.addressFor(origin.uri);
+    final other = cache.open(Uri.parse('http://127.0.0.1:1/library/parts/9/9/other.bin'));
+    other.pieceAt(0)(Uint8List(60 * 1024 * 1024));
+    cache.trim();
+    expect(other.isDropped, isFalse);
+    expect(cache.find(origin.uri), isNull);
+    expect(await cache.addressFor(origin.uri), isNull);
+    expect(await read(address!, 100, 5000), Uint8List.sublistView(origin.data, 100, 5000));
+  });
+
+  test('gives nothing to anyone who does not know the secret', () async {
+    await warm();
+    final address = await cache.addressFor(origin.uri);
+    final response = await http.get(address!.replace(pathSegments: ['guess', 'film.bin']));
+    expect(response.statusCode, 404);
+  });
+}

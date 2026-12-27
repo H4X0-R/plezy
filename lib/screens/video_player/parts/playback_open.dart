@@ -915,7 +915,10 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     if (PlaybackStartTrace.wantsPlayerLog) await _captureStartLog(player, settingsService, outcome);
     unawaited(
       outcome.firstFrame.then((shown) async {
-        if (shown) await _noteFirstFrameFacts(player, run);
+        if (!shown) return;
+        // Asking the player must not hold up showing the picture.
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        if (mounted && this.player == player) await _noteFirstFrameFacts(player, run);
       }),
     );
     await _applyNetworkStreamTuning(
@@ -928,7 +931,12 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     );
     if (!shouldContinue()) return const _MediaOpenResult(didOpen: false);
 
-    final media = Media(videoUrl, start: timing.mediaStart, headers: headers);
+    // Custom fork: from memory as far as it was read ahead.
+    final openUrl = player is PlayerNative && !isLocalMedia && !isTranscoding && !widget.isLive
+        ? await _startCacheUrl(videoUrl, outcome: outcome, run: run)
+        : videoUrl;
+    if (!shouldContinue()) return const _MediaOpenResult(didOpen: false);
+    final media = Media(openUrl, start: timing.mediaStart, headers: headers);
     final sidecarOpenGuard = MpvSidecarOpenGuard.armIfNeeded(outcome: outcome, subtitles: externalSubtitlesAtOpen);
     // Both call sites check [shouldContinue] on the statement before, with no
     // await in between, so this closure does not re-check: a staleness signal
@@ -1071,6 +1079,36 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
   }
 
   /// Custom fork ("Debug" switch): how the first picture was made.
+  /// Custom fork: the address that plays [videoUrl] from the app's memory
+  /// first, or [videoUrl] itself when nothing was read ahead.
+  Future<String> _startCacheUrl(String videoUrl, {required PlaybackOpenOutcome outcome, required int run}) async {
+    final trace = PlaybackStartTrace.instance;
+    final cache = PlaybackPrewarmer.instance.cache;
+    final source = Uri.tryParse(videoUrl);
+    if (source == null || Platform.isIOS) return videoUrl;
+    final address = await cache.addressFor(source);
+    final entry = address == null ? null : cache.find(source);
+    if (address == null || entry == null) {
+      trace.noteOf(run, 'Aus dem Speicher', 'nein, alles von Plex');
+      return videoUrl;
+    }
+    String mb(int bytes) => '${(bytes / (1024 * 1024)).toStringAsFixed(1).replaceFirst('.', ',')} MB';
+    unawaited(
+      outcome.firstFrame.then((shown) {
+        // Another try goes to the server.
+        if (!shown) return cache.forget(source);
+        final leftAt = entry.leftAt;
+        trace.noteOf(
+          run,
+          'Aus dem Speicher',
+          '${mb(entry.servedBytes)} von ${mb(entry.length)}, '
+              '${leftAt == null ? 'Plex noch nicht gebraucht' : 'dann Plex ab ${mb(leftAt)}'}',
+        );
+      }),
+    );
+    return address.toString();
+  }
+
   Future<void> _noteFirstFrameFacts(Player player, int run) async {
     if (player is! PlayerNative) return;
     final trace = PlaybackStartTrace.instance;
