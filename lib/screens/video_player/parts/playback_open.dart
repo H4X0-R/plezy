@@ -917,7 +917,16 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       startAtKeyframe: startAtKeyframe,
       externalSubtitles: externalSubtitlesAtOpen?.length ?? 0,
     );
-    if (PlaybackStartTrace.wantsPlayerLog && player is PlayerNative) await _captureStartLog(player, outcome, run);
+    if (PlaybackStartTrace.wantsPlayerLog && player is PlayerNative) {
+      final running = _startLogRunning;
+      final captured = _captureStartLog(player, outcome, run);
+      // Only a log yet to be opened has to be there before the file is.
+      if (running) {
+        unawaited(captured);
+      } else {
+        await captured;
+      }
+    }
     unawaited(
       outcome.firstFrame.then(
         (_) => StartReportUpload.schedule(
@@ -1117,6 +1126,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     final trace = PlaybackStartTrace.instance;
     final opened = _startLog;
     _startLog = null;
+    _startLogRunning = false;
     final log = await (opened ?? _openStartLog(player));
     if (log == null) return;
     final (:file, :setAt, :mark) = log;
@@ -1162,6 +1172,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
   Future<_StartLog?>? _takeOverStartLog(PlayerNative player, {required bool wanted}) {
     final path = player.startLogPath;
     player.startLogPath = null;
+    _startLogRunning = path != null && wanted;
     if (path == null) return wanted ? _openStartLog(player) : null;
     final file = File(path);
     if (!wanted) {

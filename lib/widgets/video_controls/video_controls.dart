@@ -21,6 +21,7 @@ import 'package:flutter/services.dart'
 import '../../services/fullscreen_state_manager.dart';
 import '../../services/macos_window_service.dart';
 import '../../services/pip_service.dart';
+import '../../services/playback_cast.dart';
 import '../../services/playback_initialization_types.dart';
 import '../../services/playback_subtitle_resolver.dart';
 import 'package:window_manager/window_manager.dart';
@@ -36,6 +37,7 @@ import '../../focus/transport_keys.dart';
 import '../../database/app_database.dart';
 import '../../media/media_backend.dart';
 import '../../media/media_item.dart';
+import '../../media/media_role.dart';
 import '../../media/stepped_seek.dart';
 import '../../models/livetv_capture_buffer.dart';
 import '../../providers/multi_server_provider.dart';
@@ -783,6 +785,11 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   String? _extrasLoadKey;
   late List<MediaChapter> _chapters = widget.initialChapters ?? [];
   late bool _chaptersLoaded = widget.initialChapters != null;
+
+  /// Custom fork: who is in the video; see [_loadCastSoon].
+  List<MediaRole> _cast = const [];
+  String? _castKey;
+  Timer? _castTimer;
   bool _isAlwaysOnTop = false;
   late final FocusNode _focusNode;
 
@@ -1042,6 +1049,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
       _lastReportedRate = widget.player.state.rate;
       _rateSubscription = widget.player.streams.rate.listen(_onRateChanged);
       _loadPlaybackExtras();
+      _loadCastSoon();
       // The player surface owns the remote whenever no chrome control was
       // deliberately given focus. A route that opens with the chrome already up
       // (every desktop route — see playerChromeStartsVisible) never runs the
@@ -1101,7 +1109,10 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
       _hiddenSeek.cancel();
       _desktopControlsKey.currentState?.abandonPendingSeek();
       _dismissSkipFeedback();
+      _castTimer?.cancel();
+      _castKey = null;
       _setControlsState(() {
+        _cast = const [];
         _chapters = [];
         _chaptersLoaded = false;
         _markers = [];
@@ -1109,6 +1120,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
       });
       _clearCurrentMarker();
       _loadPlaybackExtras();
+      _loadCastSoon();
     }
     // Whether credits that run to the end have anywhere to skip to.
     if ((oldWidget.onNext == null && oldWidget.onReachedEnd == null) !=
@@ -1128,6 +1140,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     _edgeAdjustmentIndicatorClearTimer?.cancel();
     _edgeAdjustmentLifecycleListener?.dispose();
     _edgeAdjustmentLifecycleListener = null;
+    _castTimer?.cancel();
     _autoSkipTimer?.cancel();
     _autoSkipProgress.dispose();
     _autoSkipActive.dispose();
@@ -1362,7 +1375,8 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                                                     final playbackState = context.watch<PlaybackStateProvider>();
                                                     final canShowQueue =
                                                         playbackState.isQueueActive && widget.canNavigateMediaItems;
-                                                    final hasStripContent = _chapters.isNotEmpty || canShowQueue;
+                                                    final hasStripContent =
+                                                        _cast.isNotEmpty || _chapters.isNotEmpty || canShowQueue;
                                                     return MobileVideoControls(
                                                       player: widget.player,
                                                       metadata: widget.metadata,
@@ -1396,6 +1410,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                                                       onLiveSeek: _liveSeekAbandoningBurst(widget.onLiveSeek),
                                                       serverId: widget.metadata.serverId,
                                                       showQueueTab: canShowQueue,
+                                                      cast: _cast,
                                                       onQueueItemSelected: canShowQueue ? _onQueueItemSelected : null,
                                                       chromeController: widget.chromeController,
                                                       onStripVisibilityChanged: (visible) {

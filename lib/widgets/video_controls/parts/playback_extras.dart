@@ -43,4 +43,26 @@ extension _PlexVideoControlsPlaybackExtrasMethods on _PlexVideoControlsState {
     });
     _syncCurrentMarkerForCurrentPosition();
   }
+
+  /// Custom fork: loads the cast for the content strip, once per item and only
+  /// when the picture has been there for a while: a start waits for nothing.
+  void _loadCastSoon() {
+    if (widget.isLive || !_hasRenderedFirstFrame || _castKey == widget.metadata.globalKey) return;
+    final key = _castKey = widget.metadata.globalKey;
+    _castTimer?.cancel();
+    _castTimer = Timer(const Duration(seconds: 2), () async {
+      final metadata = widget.metadata;
+      if (!mounted || metadata.globalKey != key) return;
+      if (!_hasRenderedFirstFrame) {
+        // The next video is on its way; its picture asks again.
+        _castKey = null;
+        return;
+      }
+      final serverId = metadata.serverId;
+      final client = serverId == null ? null : context.tryGetMediaClientForServer(ServerId(serverId));
+      final cast = client == null ? metadata.roles : await loadPlaybackCast(metadata, client);
+      if (!mounted || widget.metadata.globalKey != key || cast == null || cast.isEmpty) return;
+      _setControlsState(() => _cast = cast);
+    });
+  }
 }

@@ -505,10 +505,16 @@ class PlayerNative extends PlayerBase {
       unawaited(setVisible(true).then((_) => trace.mark('Videofläche eingeblendet')));
     }
     Future<void> sendHeader(List<String> args) => audioOnly ? command(args) : invoke<void>('command', {'args': args});
+    // On a TV each of these commands holds mpv up on its way to the file. There
+    // the headers travel with the `loadfile`, as they do for music.
+    if (relaysWrites) _headersInLoadfile = true;
+    final headersInLoadfile = audioOnly || _headersInLoadfile;
     final headerCommands = <Future<void>>[
-      sendHeader(['change-list', 'http-header-fields', 'clr', '']),
-      for (final MapEntry(:key, :value) in (media.headers ?? const <String, String>{}).entries)
-        sendHeader(['change-list', 'http-header-fields', 'append', '$key: $value']),
+      if (!_headersInLoadfile) ...[
+        sendHeader(['change-list', 'http-header-fields', 'clr', '']),
+        for (final MapEntry(:key, :value) in (media.headers ?? const <String, String>{}).entries)
+          sendHeader(['change-list', 'http-header-fields', 'append', '$key: $value']),
+      ],
     ];
     // A failed replacement leaves the playing entry on this rewritten list,
     // so until the load is accepted no arm may prefetch with it (setNext).
@@ -564,7 +570,7 @@ class PlayerNative extends PlayerBase {
       // change-list above, before this file opens — so the global list alone
       // would open this file with an older track's headers, possibly another
       // server's.
-      if (audioOnly) _httpHeaderFieldsLoadfileOption(media.headers ?? const {}),
+      if (headersInLoadfile) _httpHeaderFieldsLoadfileOption(media.headers ?? const {}),
       // Suppress mpv's own default subtitle selection so it cannot race the
       // server-backed TrackManager decision. File-local, never a property
       // write: writing `sid` while the outgoing file is still loaded
@@ -931,8 +937,43 @@ class PlayerNative extends PlayerBase {
   /// answers one by one took a TV up to 180 ms of a start.
   bool relaysWrites = false;
 
+  /// Custom fork: what [preset] has sent and nothing has changed since.
+  final Map<String, String> _presets = {};
+
+  /// Custom fork: the headers went out with a `loadfile` once. They have to
+  /// from then on: when such a file ends, mpv puts the list from before it
+  /// back, and with it undoes what was written for the next one meanwhile.
+  bool _headersInLoadfile = false;
+
+  /// How many writes [preset] has spared the page.
+  int presetsUsed = 0;
+
+  /// Sends a write the page is going to make, while the player waits for its
+  /// video. The page's own, while it [relaysWrites], is then left out if the
+  /// value is the same.
+  void preset(String name, String value) {
+    _presets[name] = value;
+    unawaited(
+      writeProperty(name, value).then<void>(
+        (_) {},
+        onError: (Object e) {
+          if (_presets[name] == value) _presets.remove(name);
+          appLogger.w('MPV: $name not preset', error: e);
+        },
+      ),
+    );
+  }
+
   @override
   Future<void> setProperty(String name, String value) {
+    if (_presets.isNotEmpty) {
+      final same = _presets[name] == value;
+      if (same && relaysWrites) {
+        presetsUsed++;
+        return Future<void>.value();
+      }
+      if (!same) _presets.remove(name);
+    }
     final write = writeProperty(name, value);
     if (!relaysWrites) return write;
     unawaited(write.then<void>((_) {}, onError: (Object e) => appLogger.w('MPV: $name not applied', error: e)));

@@ -6,6 +6,7 @@ extension _PlexVideoControlsVisibilityMethods on _PlexVideoControlsState {
     final hasFrame = widget.hasFirstFrame?.value ?? true;
     widget.chromeController.setHasFirstFrame(hasFrame);
     if (hasFrame) {
+      _loadCastSoon();
       if (_chromeFocusLostToFirstFrameGate) {
         _chromeFocusLostToFirstFrameGate = false;
         _restoreChromeFocusAfterOpen();

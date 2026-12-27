@@ -189,7 +189,12 @@ class PlaybackStartTrace extends ChangeNotifier {
 
   /// The text is made to be shared: no addresses, no tokens.
   static String _clean(String text, int maxLength) {
-    final line = LogRedactionManager.redact(text.trim().replaceAllMapped(_url, (match) => _shortUrl(match.group(0)!)));
+    final line = LogRedactionManager.redact(
+      text
+          .trim()
+          .replaceFirst(_requestHeaders, 'http-header-fields…')
+          .replaceAllMapped(_url, (match) => _shortUrl(match.group(0)!)),
+    );
     return line.length > maxLength ? '${line.substring(0, maxLength)}…' : line;
   }
 
@@ -278,6 +283,9 @@ class PlaybackStartTrace extends ChangeNotifier {
   static const String pauseLabel = 'Player-Pause';
 
   static final RegExp _shaderTime = RegExp(r'^Spent ([\d.]+) ms (?:compiling shader|translating |generating shader)');
+
+  /// Request headers hold the token, on a TV all in one line.
+  static final RegExp _requestHeaders = RegExp(r'http-header-fields.*');
 
   static final RegExp _url = RegExp(r'[a-z][a-z0-9+.-]*://\S+', caseSensitive: false);
 

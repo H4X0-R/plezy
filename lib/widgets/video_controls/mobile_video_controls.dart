@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../media/media_item.dart';
+import '../../media/media_role.dart';
 import '../../mpv/mpv.dart';
 import '../../models/livetv_capture_buffer.dart';
 import '../../media/media_source_info.dart';
@@ -75,6 +76,9 @@ class MobileVideoControls extends StatefulWidget {
 
   final bool showQueueTab;
 
+  /// Custom fork: who is in the video, for the content strip.
+  final List<MediaRole> cast;
+
   /// Callback when a queue item is selected from the content strip
   final Function(MediaItem)? onQueueItemSelected;
 
@@ -119,6 +123,7 @@ class MobileVideoControls extends StatefulWidget {
     this.onLiveSeek,
     this.serverId,
     this.showQueueTab = false,
+    this.cast = const [],
     this.onQueueItemSelected,
     this.chromeController,
     this.onStripVisibilityChanged,
@@ -139,7 +144,9 @@ class _MobileVideoControlsState extends State<MobileVideoControls> with SingleTi
   static const _dragExtent = 150.0;
 
   bool get _hasStripContent =>
-      widget.chapters.isNotEmpty || (widget.showQueueTab && widget.onQueueItemSelected != null);
+      widget.cast.isNotEmpty ||
+      widget.chapters.isNotEmpty ||
+      (widget.showQueueTab && widget.onQueueItemSelected != null);
 
   @override
   void initState() {
@@ -293,6 +300,7 @@ class _MobileVideoControlsState extends State<MobileVideoControls> with SingleTi
                                 canControl: widget.canControl,
                                 serverId: widget.serverId,
                                 showQueueTab: widget.showQueueTab,
+                                cast: widget.cast,
                                 onQueueItemSelected: widget.onQueueItemSelected,
                                 onSeekRequested: widget.onSeekRequested,
                                 onSeekCompleted: widget.onSeekCompleted,

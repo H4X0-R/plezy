@@ -229,6 +229,17 @@ warten bis zu 20 Texte auf den nächsten Start.
   Antwort zu warten; eine abgelehnte steht im Protokoll. Die Bildfläche entsteht
   schon währenddessen und mit `video-size-hint` gleich in der Größe des Bildes.
   Sonst ändert Android sie unter dem ersten Bild und hält dabei die App auf.
+- **Vorab eingestellt (Fernseher, mpv)**: Der Player auf Vorrat bekommt die immer
+  gleichen Einstellungen (Untertitel, Lautstärke, Decoder) schon beim Warten
+  (`lib/services/player_presets.dart`). Die Player-Seite schreibt weiter alle,
+  `setProperty` lässt nur aus, was denselben Wert schon hat. Fehlt dort eine
+  Zeile, kostet das nur Zeit. „Vorab eingestellt“ im Starttext sagt, wie viele
+  das waren. Vorher hielten sie mpv nach dem Klick rund 0,1 s auf.
+- **Header mit der Datei (Fernseher, mpv)**: Statt rund zehn einzelner Befehle
+  gehen sie als Option mit `loadfile` hinaus. Hat ein Player das einmal getan,
+  bleibt er dabei: mpv stellt am Ende der Datei die alte Liste wieder her und
+  löscht damit, was für die nächste schon eingetragen war. Im Starttext werden
+  sie ausgeblendet, denn sie enthalten das Token.
 - **Erst öffnen, dann aufbauen (Fernseher, mpv)**: Die Bedienelemente entstehen
   erst, wenn die Datei geöffnet wird (`_showPlayerOnTv`); Mediensteuerung,
   Vollbild und Wachhalten kommen nach dem ersten Bild. Beides hält sonst die App
@@ -282,6 +293,15 @@ warten bis zu 20 Texte auf den nächsten Start.
     Downloads. Dieselbe Datei frühestens nach 30 Minuten wieder, außer Datei
     oder Fortsetzen-Stelle haben sich geändert.
   - Beim Verlassen der Seite und beim Start eines Videos bricht es sofort ab.
+
+## Besetzung unter der Zeitleiste
+
+Im Player steht vor „Kapitel“ und „Warteschlange“ als erste Seite „Besetzung“
+(Bild, Name, Rolle), am Handy nach dem Hochwischen, mit Fernbedienung oder
+Pfeiltasten nach unten. Filme zeigen die Besetzung des Films, Folgen zuerst die
+Personen der Folge, dann die übrigen der Serie. Auswählen tut nichts. Geladen
+wird sie erst 2 s nach dem ersten Bild (`_loadCastSoon`), damit kein Start
+darauf wartet. Code: `lib/services/playback_cast.dart`, `content_strip.dart`.
 
 ## Einzelbilder (PC)
 

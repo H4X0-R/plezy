@@ -13,6 +13,7 @@ import '../../../i18n/strings.g.dart';
 import '../../../media/media_item.dart';
 import '../../../media/media_item_labels.dart';
 import '../../../media/media_item_types.dart';
+import '../../../media/media_role.dart';
 import '../../../media/media_server_client.dart';
 import '../../../mpv/mpv.dart';
 import '../../../media/media_source_info.dart';
@@ -20,6 +21,7 @@ import '../../../providers/playback_state_provider.dart';
 import '../../../services/settings_service.dart';
 import '../../../services/download_storage_service.dart';
 import '../../../utils/formatters.dart';
+import '../../../utils/media_image_helper.dart';
 import '../../../utils/player_utils.dart';
 import '../../../utils/provider_extensions.dart';
 import '../../../utils/scroll_utils.dart';
@@ -29,10 +31,13 @@ import '../../optimized_media_image.dart';
 import '../../settings_builder.dart';
 import 'media_selector_thumbnail.dart';
 
-/// Horizontal scrollable strip of chapter/queue items shown on swipe-up.
+/// Horizontal scrollable strip of cast/chapter/queue items shown on swipe-up.
 class ContentStrip extends StatefulWidget {
   final Player player;
   final List<MediaChapter> chapters;
+
+  /// Custom fork: who is in the video, on the first page.
+  final List<MediaRole> cast;
   final bool canControl;
   final String? serverId;
   final bool showQueueTab;
@@ -54,6 +59,7 @@ class ContentStrip extends StatefulWidget {
     super.key,
     required this.player,
     required this.chapters,
+    this.cast = const [],
     required this.canControl,
     this.serverId,
     this.showQueueTab = false,
@@ -69,29 +75,40 @@ class ContentStrip extends StatefulWidget {
   State<ContentStrip> createState() => ContentStripState();
 }
 
-enum _StripTab { chapters, queue }
+/// In the order of the pages.
+enum _StripTab { cast, chapters, queue }
 
 class ContentStripState extends State<ContentStrip> {
   late _StripTab _activeTab;
+
+  /// Whether the viewer chose the page, who then stays there.
+  bool _tabChosen = false;
+  final ScrollController _castScrollController = ScrollController();
   final ScrollController _chapterScrollController = ScrollController();
   final ScrollController _queueScrollController = ScrollController();
   final Map<_StripTab, Object?> _lastAutoScrolled = {};
+  final Map<int, GlobalKey> _castItemKeys = {};
   final Map<int, GlobalKey> _chapterItemKeys = {};
   final Map<int, GlobalKey> _queueItemKeys = {};
   late Stream<int?> _chapterIndexStream;
 
   // Focus nodes for focus navigation mode
+  final List<FocusNode> _castFocusNodes = [];
   final List<FocusNode> _chapterFocusNodes = [];
   final List<FocusNode> _queueFocusNodes = [];
 
   bool get _hasChapters => widget.chapters.isNotEmpty;
   bool get _hasQueue => widget.showQueueTab && widget.onQueueItemSelected != null;
-  bool get _hasBothTabs => _hasChapters && _hasQueue;
+  List<_StripTab> get _tabs => [
+    if (widget.cast.isNotEmpty) _StripTab.cast,
+    if (_hasChapters) _StripTab.chapters,
+    if (_hasQueue) _StripTab.queue,
+  ];
 
   @override
   void initState() {
     super.initState();
-    _activeTab = _hasChapters ? _StripTab.chapters : _StripTab.queue;
+    _activeTab = _tabs.firstOrNull ?? _StripTab.queue;
     _bindChapterIndexStream();
   }
 
@@ -101,17 +118,19 @@ class ContentStripState extends State<ContentStrip> {
     if (!identical(oldWidget.player, widget.player) || !identical(oldWidget.chapters, widget.chapters)) {
       _bindChapterIndexStream();
     }
+    // The cast arrives after the rest. On a page with the focus the viewer is
+    // already somewhere.
+    if (oldWidget.cast.isEmpty && widget.cast.isNotEmpty && !_tabChosen && !widget.useFocusNavigation) {
+      _activeTab = _StripTab.cast;
+    }
     _normalizeActiveTab();
   }
 
   void _normalizeActiveTab() {
-    if (_activeTab == _StripTab.chapters && !_hasChapters && _hasQueue) {
-      _activeTab = _StripTab.queue;
-      _lastAutoScrolled.remove(_StripTab.queue);
-    } else if (_activeTab == _StripTab.queue && !_hasQueue && _hasChapters) {
-      _activeTab = _StripTab.chapters;
-      _lastAutoScrolled.remove(_StripTab.chapters);
-    }
+    final tabs = _tabs;
+    if (tabs.isEmpty || tabs.contains(_activeTab)) return;
+    _activeTab = tabs.first;
+    _lastAutoScrolled.remove(_activeTab);
   }
 
   void _bindChapterIndexStream() {
@@ -127,31 +146,34 @@ class ContentStripState extends State<ContentStrip> {
 
   @override
   void dispose() {
+    _castScrollController.dispose();
     _chapterScrollController.dispose();
     _queueScrollController.dispose();
-    for (final node in _chapterFocusNodes) {
-      node.dispose();
-    }
-    for (final node in _queueFocusNodes) {
+    for (final node in [..._castFocusNodes, ..._chapterFocusNodes, ..._queueFocusNodes]) {
       node.dispose();
     }
     super.dispose();
   }
 
-  /// Request focus on the current chapter or queue item (called by parent when strip appears).
+  /// Request focus on the current item of the page (called by parent when strip appears).
   void requestInitialFocus() {
-    if (_activeTab == _StripTab.chapters && _chapterFocusNodes.isNotEmpty) {
-      final currentIndex = MediaChapter.indexAtPosition(widget.player.state.position, widget.chapters);
-      final idx = (currentIndex ?? 0).clamp(0, _chapterFocusNodes.length - 1);
-      _chapterFocusNodes[idx].requestFocus();
-      _scrollToFocusedNode(_chapterFocusNodes[idx]);
-    } else if (_activeTab == _StripTab.queue && _queueFocusNodes.isNotEmpty) {
-      final currentIndex = _getCurrentQueueIndex();
-      final idx = (currentIndex ?? 0).clamp(0, _queueFocusNodes.length - 1);
-      _queueFocusNodes[idx].requestFocus();
-      _scrollToFocusedNode(_queueFocusNodes[idx]);
-    }
+    final nodes = _focusNodesOf(_activeTab);
+    if (nodes.isEmpty) return;
+    final current = switch (_activeTab) {
+      _StripTab.cast => 0,
+      _StripTab.chapters => MediaChapter.indexAtPosition(widget.player.state.position, widget.chapters),
+      _StripTab.queue => _getCurrentQueueIndex(),
+    };
+    final node = nodes[(current ?? 0).clamp(0, nodes.length - 1)];
+    node.requestFocus();
+    _scrollToFocusedNode(node);
   }
+
+  List<FocusNode> _focusNodesOf(_StripTab tab) => switch (tab) {
+    _StripTab.cast => _castFocusNodes,
+    _StripTab.chapters => _chapterFocusNodes,
+    _StripTab.queue => _queueFocusNodes,
+  };
 
   Future<void> _handleChapterTap(Duration position) async {
     if (!widget.canControl) return;
@@ -199,6 +221,7 @@ class ContentStripState extends State<ContentStrip> {
 
   void _selectTab(_StripTab tab) {
     setState(() {
+      _tabChosen = true;
       _activeTab = tab;
       _lastAutoScrolled.remove(tab);
     });
@@ -210,7 +233,7 @@ class ContentStripState extends State<ContentStrip> {
     final key = event.logicalKey;
 
     if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.arrowRight) {
-      final nodes = page == _StripTab.chapters ? _chapterFocusNodes : _queueFocusNodes;
+      final nodes = _focusNodesOf(page);
       final target = index + (key == LogicalKeyboardKey.arrowLeft ? -1 : 1);
       if (target >= 0 && target < totalItems) {
         nodes[target].requestFocus();
@@ -220,46 +243,21 @@ class ContentStripState extends State<ContentStrip> {
       return KeyEventResult.handled;
     }
 
-    if (key == LogicalKeyboardKey.arrowUp) {
-      if (page == _StripTab.queue && _hasChapters) {
-        // Switch to chapters page and focus current chapter
-        setState(() {
-          _activeTab = _StripTab.chapters;
-          _lastAutoScrolled.remove(_StripTab.chapters);
-        });
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _chapterFocusNodes.isNotEmpty) {
-            final currentIndex = MediaChapter.indexAtPosition(widget.player.state.position, widget.chapters);
-            final idx = (currentIndex ?? 0).clamp(0, _chapterFocusNodes.length - 1);
-            _chapterFocusNodes[idx].requestFocus();
-            _scrollToFocusedNode(_chapterFocusNodes[idx]);
-          }
-        });
-        widget.onFocusActivity?.call();
-      } else {
-        // chapters page (or queue without chapters) → go back to buttons
+    if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) {
+      final up = key == LogicalKeyboardKey.arrowUp;
+      final tabs = _tabs;
+      final target = tabs.indexOf(page) + (up ? -1 : 1);
+      if (target < 0) {
+        // From the first page back to the buttons.
         widget.onNavigateUp?.call();
-      }
-      return KeyEventResult.handled;
-    }
-
-    if (key == LogicalKeyboardKey.arrowDown) {
-      if (page == _StripTab.chapters && _hasQueue) {
-        // Switch to queue page and focus current queue item
-        setState(() {
-          _activeTab = _StripTab.queue;
-          _lastAutoScrolled.remove(_StripTab.queue);
-        });
+      } else if (target < tabs.length) {
+        _selectTab(tabs[target]);
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _queueFocusNodes.isNotEmpty) {
-            final idx = (_getCurrentQueueIndex() ?? 0).clamp(0, _queueFocusNodes.length - 1);
-            _queueFocusNodes[idx].requestFocus();
-            _scrollToFocusedNode(_queueFocusNodes[idx]);
-          }
+          if (mounted) requestInitialFocus();
         });
         widget.onFocusActivity?.call();
       }
-      // On queue page or chapters-only, consume to prevent bubbling
+      // On the last page, consume to prevent bubbling
       return KeyEventResult.handled;
     }
 
@@ -317,7 +315,8 @@ class ContentStripState extends State<ContentStrip> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_hasChapters && !_hasQueue) return const SizedBox.shrink();
+    final tabs = _tabs;
+    if (tabs.isEmpty) return const SizedBox.shrink();
 
     final isTablet = MediaQuery.sizeOf(context).shortestSide >= 600;
     final stripHeight = isTablet ? 170.0 : 106.0;
@@ -331,21 +330,25 @@ class ContentStripState extends State<ContentStrip> {
         child: Column(
           mainAxisSize: .min,
           children: [
-            // Tab bar only shown in touch mode when both tabs exist
-            if (_hasBothTabs && !widget.useFocusNavigation) _buildTabBar(),
+            // Tab bar only shown in touch mode when there is a choice
+            if (tabs.length > 1 && !widget.useFocusNavigation) _buildTabBar(tabs),
             // In focus mode, show a small label for the current page
             if (widget.useFocusNavigation)
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
                 child: Text(
-                  _activeTab == _StripTab.chapters ? t.videoControls.chapters : t.videoControls.queue,
+                  _labelOf(_activeTab),
                   style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: .w500),
                 ),
               ),
             if (!widget.useFocusNavigation) const SizedBox(height: 8),
             SizedBox(
               height: effectiveStripHeight,
-              child: _activeTab == _StripTab.chapters ? _buildChapterStrip(isTablet) : _buildQueueStrip(isTablet),
+              child: switch (_activeTab) {
+                _StripTab.cast => _buildCastStrip(isTablet),
+                _StripTab.chapters => _buildChapterStrip(isTablet),
+                _StripTab.queue => _buildQueueStrip(isTablet),
+              },
             ),
           ],
         ),
@@ -353,14 +356,17 @@ class ContentStripState extends State<ContentStrip> {
     );
   }
 
-  Widget _buildTabBar() {
+  String _labelOf(_StripTab tab) => switch (tab) {
+    _StripTab.cast => t.discover.cast,
+    _StripTab.chapters => t.videoControls.chapters,
+    _StripTab.queue => t.videoControls.queue,
+  };
+
+  Widget _buildTabBar(List<_StripTab> tabs) {
     return Row(
       mainAxisAlignment: .center,
-      children: [
-        _buildTabLabel(t.videoControls.chapters, _StripTab.chapters),
-        const SizedBox(width: 24),
-        _buildTabLabel(t.videoControls.queue, _StripTab.queue),
-      ],
+      spacing: 24,
+      children: [for (final tab in tabs) _buildTabLabel(_labelOf(tab), tab)],
     );
   }
 
@@ -447,6 +453,68 @@ class ContentStripState extends State<ContentStrip> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildCastStrip(bool isTablet) {
+    final client = _tryGetClient(context, serverIdOrNull(widget.serverId));
+    return _buildStrip(
+      tab: _StripTab.cast,
+      controller: _castScrollController,
+      keys: _castItemKeys,
+      nodes: _castFocusNodes,
+      focusPrefix: 'CastFocus',
+      itemCount: widget.cast.length,
+      isTablet: isTablet,
+      autoScrollIndex: null,
+      autoScrollToken: null,
+      itemBuilder: (context, index, itemKey) =>
+          (_buildCastItem(widget.cast[index], key: itemKey, client: client, isTablet: isTablet), null),
+    );
+  }
+
+  /// As tall as a chapter, so the page keeps its height.
+  Widget _buildCastItem(
+    MediaRole person, {
+    required Key key,
+    required MediaServerClient? client,
+    required bool isTablet,
+  }) {
+    final imageSize = isTablet ? 112.0 : 68.0;
+    return Container(
+      key: key,
+      width: isTablet ? 136.0 : 96.0,
+      margin: .symmetric(horizontal: 4, vertical: widget.useFocusNavigation ? 4.0 : 0.0),
+      child: Column(
+        mainAxisSize: .min,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: OptimizedMediaImage(
+              client: client,
+              imagePath: person.thumbPath,
+              width: imageSize,
+              height: imageSize,
+              fit: BoxFit.cover,
+              imageType: ImageType.square,
+              fallbackIcon: Symbols.person_rounded,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            person.tag,
+            style: TextStyle(color: Colors.white, fontSize: isTablet ? 13.0 : 11.0),
+            maxLines: 1,
+            overflow: .ellipsis,
+          ),
+          Text(
+            person.role ?? '',
+            style: TextStyle(color: Colors.white60, fontSize: isTablet ? 12.0 : 10.0),
+            maxLines: 1,
+            overflow: .ellipsis,
+          ),
+        ],
+      ),
     );
   }
 

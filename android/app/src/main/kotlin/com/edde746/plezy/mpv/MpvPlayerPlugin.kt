@@ -251,7 +251,8 @@ open class MpvPlayerPlugin(
         val am = context?.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         result.success(am?.largeMemoryClass ?: 0)
       }
-      "isInitialized" -> result.success(playerCore?.isInitialized ?: false)
+      // Custom fork: a core that gave up still counts as initialized, but plays nothing.
+      "isInitialized" -> result.success(playerCore?.let { it.isInitialized && it.sessionFailure == null } ?: false)
       "setLogLevel" -> handleSetLogLevel(call, result)
       else -> result.notImplemented()
     }

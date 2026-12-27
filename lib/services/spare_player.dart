@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/shader_preset.dart';
+import '../mpv/font_loader.dart';
 import '../mpv/mpv.dart';
 import '../mpv/player/player_native.dart';
 import '../mpv/player/video_rect_support.dart';
@@ -14,6 +15,7 @@ import '../utils/platform_detector.dart';
 import 'ambient_lighting_service.dart';
 import 'playback_coordinator.dart';
 import 'playback_start_trace.dart';
+import 'player_presets.dart';
 import 'settings_service.dart';
 import 'shader_service.dart';
 
@@ -172,10 +174,29 @@ class SparePlayer {
         appLogger.d('Start log not available', error: e);
       }
     }
-    // Both are kept for the page, which would wait for them.
-    unawaited(player.configureSubtitleFonts());
+    // Kept for the page, which would wait for it.
     unawaited(PlayerNative.getHeapSize());
+    unawaited(_presetFonts(player));
+    // Each takes mpv some milliseconds on a TV, and it opens no file before the
+    // last one. Nothing here is waited for: they go out before whatever the
+    // page sends.
+    for (final (name, value) in playerPresets(settings)) {
+      player.preset(name, value);
+    }
     return true;
+  }
+
+  /// As [Player.configureSubtitleFonts] does for the page.
+  Future<void> _presetFonts(PlayerNative player) async {
+    try {
+      final directory = await SubtitleFontLoader.loadSubtitleFont();
+      // Taken meanwhile: the page sets them itself.
+      if (directory == null || _isGone(player)) return;
+      player.preset('sub-fonts-dir', directory);
+      player.preset('sub-font', SubtitleFontLoader.fontName);
+    } catch (e) {
+      appLogger.d('Subtitle fonts not preset', error: e);
+    }
   }
 
   /// Where the player writes its log during a start ("Debug" switch).

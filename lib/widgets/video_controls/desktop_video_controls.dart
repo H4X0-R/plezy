@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../../focus/dpad_navigator.dart';
 import '../../media/media_item.dart';
+import '../../media/media_role.dart';
 import '../../media/stepped_seek.dart';
 import '../../mpv/mpv.dart';
 import '../../media/media_source_info.dart';
@@ -94,6 +95,9 @@ class DesktopVideoControls extends StatefulWidget {
 
   final bool showQueueTab;
 
+  /// Custom fork: who is in the video, for the content strip.
+  final List<MediaRole> cast;
+
   /// Called when a queue item is selected in the content strip
   final Function(MediaItem)? onQueueItemSelected;
 
@@ -151,6 +155,7 @@ class DesktopVideoControls extends StatefulWidget {
     required this.useDpadNavigation,
     this.serverId,
     this.showQueueTab = false,
+    this.cast = const [],
     this.onQueueItemSelected,
     this.onCancelAutoHide,
     this.onStartAutoHide,
@@ -201,7 +206,9 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
   FocusNode? _lastFocusedButtonNode;
 
   bool get _hasStripContent {
-    return widget.chapters.isNotEmpty || (widget.showQueueTab && widget.onQueueItemSelected != null);
+    return widget.cast.isNotEmpty ||
+        widget.chapters.isNotEmpty ||
+        (widget.showQueueTab && widget.onQueueItemSelected != null);
   }
 
   @override
@@ -645,6 +652,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
                         serverId: widget.serverId,
                         canControl: _canControl,
                         showQueueTab: widget.showQueueTab,
+                        cast: widget.cast,
                         onQueueItemSelected: widget.onQueueItemSelected,
                         onSeekRequested: widget.onSeekRequested,
                         onSeekCompleted: widget.onSeekCompleted,

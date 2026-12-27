@@ -106,6 +106,7 @@ import '../utils/platform_detector.dart';
 import '../utils/provider_extensions.dart';
 import '../utils/snackbar_helper.dart';
 import '../utils/stream_buffer_sizing.dart';
+import '../utils/subtitle_color.dart';
 import '../utils/formatters.dart' show formatDurationTimestamp;
 import '../utils/video_player_navigation.dart';
 import '../utils/android_exit_diagnostics.dart';
@@ -2286,6 +2287,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
         onUserChange: _announceVolumeCommand,
       );
 
+      if (tvPlayer != null) trace.note('Vorab eingestellt', '${tvPlayer.presetsUsed}');
       await passthroughOnTv;
       if (!_isPlayerInitializationCurrent(generation)) return;
 
@@ -2405,6 +2407,9 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
   /// Custom fork ("Debug" switch): the player's own log of this start, opened
   /// ahead of the video on a TV; see [_captureStartLog].
   Future<_StartLog?>? _startLog;
+
+  /// Whether [_startLog] is the one a spare player has been writing all along.
+  bool _startLogRunning = false;
 
   /// Desktop display mode matching service (Windows, macOS).
   DisplayModeService? _displayModeService;
@@ -3262,18 +3267,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
   }
 }
 
-/// mpv's OPT_COLOR parser accepts only #RRGGBB / #AARRGGBB (plus r/g/b/a
-/// floats). The stored subtitle colours are free-form strings, so a legacy,
-/// tampered or foreign value (named colour, 3-digit hex, ARGB-int text) makes
-/// mpv refuse the write with MPV_ERROR_PROPERTY_FORMAT. Sanitized here so a
-/// bad preference degrades to the default colour instead of failing playback.
-String _sanitizedSubtitleColor(String value, String fallback) {
-  final cleaned = value.replaceFirst('#', '').toUpperCase();
-  if (RegExp(r'^[0-9A-F]{6}([0-9A-F]{2})?$').hasMatch(cleaned)) {
-    return '#$cleaned';
-  }
-  return fallback;
-}
+String _sanitizedSubtitleColor(String value, String fallback) => sanitizedSubtitleColor(value, fallback);
 
 /// Returns the appropriate hwdec value based on platform and user preference.
 String _getHwdecValue(bool enabled) {
