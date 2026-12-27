@@ -160,7 +160,8 @@ Zurücksetzen: Einstellungen → Erweitert → „Gemerkte PINs vergessen“.
   Apps installieren“ erlauben). Windows: PowerShell-Skript
   (`lib/services/windows_update_installer.dart`) tauscht die Dateien nach dem
   Beenden aus und startet neu. Plezy beendet sich erst, wenn das Skript
-  wirklich läuft; ein Fehler beim Tauschen wird beim nächsten Start angezeigt.
+  wirklich läuft. Ein kleines Fenster zeigt die Schritte und bleibt bei einem
+  Fehler offen; Protokoll: `%TEMP%\plezy-custom-update.log`.
 
 ## Auswahl statt Kontextmenü (Handy, PC)
 
