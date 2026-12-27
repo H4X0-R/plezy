@@ -119,6 +119,22 @@ nach dem Einrasten durch FancyZones ein neues Bild zeichnet
   ausgeblendet. Ein noch eingeschaltetes Debug-Protokoll wird beim Start
   abgeschaltet.
 
+- **Leistungsoverlay automatisch ausblenden** und **Videoplayer-Navigation**
+  sind immer an und haben keinen Schalter mehr.
+
+## Debug-Schalter
+
+Einstellungen → Erweitert → „Debug“, derselbe Schalter steht in den
+Player-Einstellungen (Pref `show_performance_overlay`). Beim Starten zeigt eine
+Karte live jeden Schritt und seine Dauer, danach stehen die Werte als Abschnitt
+„Start“ in der Leistungsanzeige. Messpunkte: `PlaybackStartTrace`
+(`lib/services/playback_start_trace.dart`).
+
+## Einzelbilder (PC)
+
+Strg+Umschalt+Rechts/Links geht in Pause ein Bild vor/zurück
+(`ShortcutAction.frameForward/frameBackward`, in den Tastenkürzeln änderbar).
+
 ## Serveraufgaben
 
 Der Knopf auf der Startseite (laufende Plex-Aufgaben, abbrechbar) ist auch auf

@@ -5,6 +5,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../../../i18n/strings.g.dart';
 import '../../../../mpv/mpv.dart';
+import '../../../../services/playback_start_trace.dart';
 import '../../../../widgets/app_icon.dart';
 import 'performance_stats.dart';
 import 'performance_stats_service.dart';
@@ -73,7 +74,14 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
   Widget build(BuildContext context) {
     final isMpv = _stats.playerType == 'mpv';
 
+    final trace = PlaybackStartTrace.instance;
     final sections = <Widget>[
+      // Custom fork: how long the start took, step by step.
+      if (trace.steps.isNotEmpty)
+        _buildSection(Symbols.timer_rounded, 'Start', [
+          _metric('Gesamt', PlaybackStartTrace.format(trace.total)),
+          for (final (label, time) in trace.lines) _metric(label, time),
+        ]),
       _buildSection(Symbols.videocam_rounded, t.fileInfo.video, [
         _metric(t.fileInfo.codec, _stats.videoCodec ?? t.common.notAvailable),
         _metric(t.fileInfo.resolution, _stats.resolution),

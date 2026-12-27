@@ -310,6 +310,9 @@ class KeyboardShortcutsService extends ChangeNotifier {
     /// each press rebases off `player.state.position`, which a slow backend
     /// has not applied yet.
     ValueChanged<int>? onSeekBy,
+
+    /// Moves a paused picture by one frame.
+    void Function({required bool forward})? onFrameStep,
   }) {
     final isRepeat = event is KeyRepeatEvent;
     if (event is! KeyDownEvent && !isRepeat) return KeyEventResult.ignored;
@@ -405,6 +408,10 @@ class KeyboardShortcutsService extends ChangeNotifier {
           onZoomOut?.call();
         case ShortcutAction.zoomReset:
           onZoomReset?.call();
+        case ShortcutAction.frameForward:
+          onFrameStep?.call(forward: true);
+        case ShortcutAction.frameBackward:
+          onFrameStep?.call(forward: false);
       }
       return KeyEventResult.handled;
     }

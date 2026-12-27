@@ -886,6 +886,18 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     void Function()? onOpened,
     void Function(bool available)? onMediaAvailabilityChanged,
   }) async {
+    final trace = PlaybackStartTrace.instance;
+    trace.step('Stream einstellen');
+    // The backend's own signals; the app is already done with its part then.
+    final run = trace.run;
+    void stepWhen(Future<bool> signal, String next) => unawaited(
+      signal.then((ok) {
+        if (ok) trace.stepOf(run, next);
+      }),
+    );
+    stepWhen(outcome.primaryMediaReady, 'Untertitel-Dateien laden');
+    stepWhen(outcome.fileLoaded, 'Puffern bis zum ersten Bild');
+    stepWhen(outcome.firstFrame, 'Bild anzeigen');
     await _applyNetworkStreamTuning(
       player: player,
       videoUrl: videoUrl,
@@ -907,6 +919,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       _lastLogError = null;
       _transportFaultSeen = false;
       onOpening?.call();
+      trace.step('Stream öffnen und Datei lesen');
       return player.open(
         media,
         // The last word on the vehicle and the resume profile picker, taken here because this is
@@ -1074,6 +1087,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
   }) async {
     final displayCriteria = result.mediaInfo?.displayCriteria;
 
+    PlaybackStartTrace.instance.step('Bildrate und Anzeige vorbereiten');
     final frameRatePlan = await _prepareFrameRateForOpen(
       currentPlayer: currentPlayer,
       settingsService: settingsService,

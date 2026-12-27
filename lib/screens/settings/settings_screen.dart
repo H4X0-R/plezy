@@ -115,7 +115,7 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
   static const _kCompanionRemoteServer = 'companion_remote_server';
   static const _kCrashReporting = 'crash_reporting';
   static const _kDebugLogging = 'debug_logging';
-  static const _kAutoHidePerformanceOverlay = 'auto_hide_performance_overlay';
+  static const _kDebug = 'debug';
   static const _kViewLogs = 'view_logs';
   static const _kClearImageCache = 'clear_image_cache';
   static const _kResetSettings = 'reset_settings';
@@ -545,13 +545,14 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
             );
           },
         ),
-        SettingSwitchTile(
-          focusNode: _focusTracker.get(_kVideoPlayerNavigation),
-          pref: settings.SettingsService.videoPlayerNavigationEnabled,
-          icon: Symbols.gamepad_rounded,
-          title: t.settings.videoPlayerNavigation,
-          subtitle: t.settings.videoPlayerNavigationDescription,
-        ),
+        if (extraSettingsEnabled)
+          SettingSwitchTile(
+            focusNode: _focusTracker.get(_kVideoPlayerNavigation),
+            pref: settings.SettingsService.videoPlayerNavigationEnabled,
+            icon: Symbols.gamepad_rounded,
+            title: t.settings.videoPlayerNavigation,
+            subtitle: t.settings.videoPlayerNavigationDescription,
+          ),
       ],
       if (companionRemoteEnabled && PlatformDetector.shouldActAsRemoteHost(context))
         SettingSwitchTile(
@@ -614,11 +615,11 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           ),
         ],
         SettingSwitchTile(
-          focusNode: _focusTracker.get(_kAutoHidePerformanceOverlay),
-          pref: settings.SettingsService.autoHidePerformanceOverlay,
-          icon: Symbols.speed_rounded,
-          title: t.settings.autoHidePerformanceOverlay,
-          subtitle: t.settings.autoHidePerformanceOverlayDescription,
+          focusNode: _focusTracker.get(_kDebug),
+          pref: settings.SettingsService.showPerformanceOverlay,
+          icon: Symbols.bug_report_rounded,
+          title: 'Debug',
+          subtitle: 'Zeigt im Player, was beim Starten passiert, wie lange es dauert und die Leistungsanzeige',
         ),
         SettingNavigationTile(
           focusNode: _focusTracker.get(_kViewLogs),

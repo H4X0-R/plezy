@@ -21,6 +21,7 @@ import '../services/external_player_service.dart';
 import '../services/local_playback_history.dart';
 import '../services/offline_watch_sync_service.dart';
 import '../services/settings_service.dart';
+import '../services/playback_start_trace.dart';
 import '../services/playback_launch_observer.dart';
 import '../services/playback_coordinator.dart';
 import '../services/music/music_playback_service.dart';
@@ -322,6 +323,7 @@ Future<bool?> navigateToVideoPlayer(
   bool explicitStartPolicy = false,
   PlaybackLaunchObserver? launchObserver,
 }) async {
+  final launchClock = Stopwatch()..start();
   final watchTogether = isOffline || watchTogetherCopy == null ? null : context.read<WatchTogetherProvider?>();
   // A launch for the Watch Together room is stale once the room moved on.
   bool launchCurrent() =>
@@ -490,6 +492,9 @@ Future<bool?> navigateToVideoPlayer(
       return null;
     }
 
+    PlaybackStartTrace.instance
+      ..begin('Version und Download prüfen', clock: launchClock)
+      ..step('Player-Seite öffnen');
     final route = VideoPlayerRoute(
       joinsWatchTogether: true,
       builder: (_) => VideoPlayerScreen(

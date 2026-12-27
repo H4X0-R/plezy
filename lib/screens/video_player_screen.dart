@@ -73,6 +73,8 @@ import '../services/player_sync_offsets.dart';
 import '../services/preferred_audio_device.dart';
 import '../services/scoped_player_prefs.dart';
 import '../services/settings_service.dart';
+import '../services/playback_start_trace.dart';
+import '../widgets/video_controls/widgets/performance_overlay/playback_start_card.dart';
 import '../services/sleep_timer_service.dart';
 import '../services/subtitle_preference.dart';
 import '../services/track_manager.dart';
@@ -1763,6 +1765,9 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       }
 
       initPhase = 'loading settings';
+      final trace = PlaybackStartTrace.instance;
+      if (!trace.isRunning) trace.begin('Player starten');
+      trace.step('Einstellungen laden');
       final settingsService = await SettingsService.getInstance();
       // Literal `mounted` check: the kickoff block below reads `context`, and
       // the lint cannot see the mounted check inside the helper.
@@ -1813,29 +1818,32 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
           serverManager: context.read<MultiServerProvider>().serverManager,
           database: context.read<AppDatabase>(),
         );
-        _playbackDataFuture = playbackResolver.resolve(
-          PlaybackInitializationOptions(
-            metadata: _currentMetadata,
-            selectedMediaIndex: _effectiveSelectedMediaIndex,
-            selectedMediaSourceId: _requestedMediaSourceId,
-            preferredVersionSignature: widget.preferredVersionSignature,
-            qualityPreset: _selectedQualityPreset,
-            selectedAudioStreamId: _selectedAudioStreamId,
-            preferredAudioTrack: _preferredAudioTrack,
-            preferredSubtitleTrack: _preferredSubtitleTrack,
-            sessionIdentifier: _playbackSessionIdentifier,
-            transcodeSessionId: _playbackTranscodeSessionId,
-            // The same resume the open will land on (see
-            // _resolveOpenResumePosition): a stacked item opens the file
-            // holding it.
-            startPosition: resolveOpenResumePosition(
-              requested: widget.initialPosition,
-              shuffleFromBeginning: widget.initialPosition == null && _opensShuffledFromBeginning(settingsService),
-              viewOffsetMs: _currentMetadata.viewOffsetMs,
+        _playbackDataFuture = trace.measure(
+          'Wiedergabedaten vom Server',
+          () => playbackResolver.resolve(
+            PlaybackInitializationOptions(
+              metadata: _currentMetadata,
+              selectedMediaIndex: _effectiveSelectedMediaIndex,
+              selectedMediaSourceId: _requestedMediaSourceId,
+              preferredVersionSignature: widget.preferredVersionSignature,
+              qualityPreset: _selectedQualityPreset,
+              selectedAudioStreamId: _selectedAudioStreamId,
+              preferredAudioTrack: _preferredAudioTrack,
+              preferredSubtitleTrack: _preferredSubtitleTrack,
+              sessionIdentifier: _playbackSessionIdentifier,
+              transcodeSessionId: _playbackTranscodeSessionId,
+              // The same resume the open will land on (see
+              // _resolveOpenResumePosition): a stacked item opens the file
+              // holding it.
+              startPosition: resolveOpenResumePosition(
+                requested: widget.initialPosition,
+                shuffleFromBeginning: widget.initialPosition == null && _opensShuffledFromBeginning(settingsService),
+                viewOffsetMs: _currentMetadata.viewOffsetMs,
+              ),
             ),
+            offlineLibraryMode: false,
+            downloadOutranksQuality: _downloadOutranksQuality,
           ),
-          offlineLibraryMode: false,
-          downloadOutranksQuality: _downloadOutranksQuality,
         );
         // If MPV setup below throws before `_startPlayback` awaits this,
         // tell Dart we've "handled" the future so it's not reported as an
@@ -1859,6 +1867,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
       if (Platform.isWindows || Platform.isMacOS) {
         initPhase = 'syncing display mode';
+        trace.step('Anzeigemodus abgleichen');
         _displayModeService = DisplayModeService(settingsService, FullscreenStateManager());
         await _displayModeService!.syncWithNative();
         if (!_isPlayerInitializationCurrent(generation)) return;
@@ -1869,6 +1878,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       // core — stop it and wait for its dispose before constructing the
       // video core (see PlaybackCoordinator).
       initPhase = 'claiming playback session';
+      trace.step('Vorherige Wiedergabe beenden');
       if (!mounted) return;
       if (widget.launchObserver != null && context.read<MusicPlaybackService>().currentTrack != null) {
         widget.launchObserver?.mark('blocked', blocker: 'playbackActive');
@@ -1878,6 +1888,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       if (!mounted || generation != _playerInitializationGeneration) return;
 
       initPhase = 'creating player';
+      trace.step('Player erzeugen');
       final currentPlayer = Player(useExoPlayer: useExoPlayer, hardwareDecoding: enableHardwareDecoding);
       attemptPlayer = currentPlayer;
       if (!mounted || generation != _playerInitializationGeneration) return;
@@ -1888,6 +1899,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
       if (!_isPlayerInitializationCurrent(generation)) return;
       initPhase = 'configuring player';
+      trace.step('Player einrichten');
       await currentPlayer.configureSubtitleFonts();
       await currentPlayer.setProperty('sub-ass', 'yes'); // Enable libass
       if (Platform.isAndroid && useExoPlayer) {
@@ -2221,6 +2233,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       _playerBackendLabel = currentPlayer.playerType;
 
       initPhase = 'wiring player streams';
+      trace.step('Player verbinden');
       await _wirePlayerStreams(
         currentPlayer: currentPlayer,
         settingsService: settingsService,

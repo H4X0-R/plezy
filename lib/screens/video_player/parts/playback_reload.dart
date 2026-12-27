@@ -554,6 +554,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
         _episode.showPlayNextDialog = false;
         _episode.autoPlayTimer?.cancel();
         _firstFrame.resetUiForOpen();
+        final trace = PlaybackStartTrace.instance..begin('Vorherige Wiedergabe beenden');
 
         // Hold the Watch Together room off the player while it reloads: the
         // room waits for it and commands it once the file is back.
@@ -581,6 +582,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
         final playbackResolver = PlaybackSourceResolver(serverManager: serverManager, database: database);
         await stoppedProgressFuture;
         if (!isCurrentReload()) return MediaReloadOutcome.superseded;
+        trace.step('Wiedergabedaten vom Server');
         final playbackContext = await playbackResolver.resolve(
           PlaybackInitializationOptions(
             metadata: metadata,
@@ -618,6 +620,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
           );
           if (!isCurrentReload()) return MediaReloadOutcome.superseded;
         }
+        trace.step('Tonspur und Untertitel wählen');
         final subtitleSelection = await _resolveSubtitleSelectionForOpen(
           metadata: metadata,
           result: result,
@@ -806,6 +809,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
             VideoPlayerScreenState._activeRouteGuard.update(this, previousLaunchIdentity);
           }
           _firstFrame.restore(previousFirstFrame);
+          PlaybackStartTrace.instance.fail();
           _hasFatalPlaybackError = previousHasFatalPlaybackError;
           _currentOpenRequest = previousOpenRequest;
           // If the stop report already went out, un-latch the tracker so the
@@ -862,6 +866,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
             VideoPlayerScreenState._activeRouteGuard.update(this, previousLaunchIdentity);
           }
           _firstFrame.restore(previousFirstFrame);
+          PlaybackStartTrace.instance.fail();
         }
         // Only the current screen/session/open hands its file to the room: a
         // pre-open failure keeps A (the held adapter), a successful open

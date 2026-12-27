@@ -21,8 +21,8 @@ const bool playlistsAndWatchlistEnabled = false;
 const bool libraryExtraTabsEnabled = false;
 
 /// Custom fork: settings that are hidden on every platform: services
-/// (trackers, Seerr), download location, crash reports, debug logging, backup
-/// and about.
+/// (trackers, Seerr), download location, crash reports, debug logging, backup,
+/// about and video player navigation (always on instead).
 const bool extraSettingsEnabled = false;
 
 /// Custom fork: rows on the home screen (e.g. recently added) show portrait

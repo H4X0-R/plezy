@@ -248,7 +248,9 @@ bool shouldShowSkipMarkerButton({
 /// harmless only because no player route, and so no
 /// [DirectionalShortcutFocusNode], can mount before settings are loaded.
 bool videoPlayerNavigationPreference() =>
-    SettingsService.instanceOrNull?.read(SettingsService.videoPlayerNavigationEnabled) ?? false;
+    // Custom fork: always on where the switch used to be offered.
+    PlatformDetector.isDesktopOS() ||
+    (SettingsService.instanceOrNull?.read(SettingsService.videoPlayerNavigationEnabled) ?? false);
 
 /// Whether the video player treats arrow / D-pad keys as focus navigation
 /// rather than playback shortcuts. A television always navigates.
@@ -892,7 +894,6 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   Timer? _skipButtonDismissTimer;
   // Performance overlay
   bool get _showPerformanceOverlay => _settings.read(SettingsService.showPerformanceOverlay);
-  bool get _autoHidePerformanceOverlay => _settings.read(SettingsService.autoHidePerformanceOverlay);
   // Long-press 2x speed state
   bool _isLongPressing = false;
   // Subtitle visibility toggle state
@@ -902,6 +903,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   // Skip marker button focus node (for TV D-pad navigation)
   late final FocusNode _skipMarkerFocusNode;
   final ValueNotifier<bool> _fallbackHasFirstFrame = ValueNotifier<bool>(true);
+  bool _frameStepInFlight = false;
 
   /// Releases the [PlayerChromeController] binding; rebound in
   /// [didUpdateWidget] when the screen swaps controllers.
@@ -978,7 +980,6 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
       SettingsService.autoSkipDelay,
       SettingsService.videoPlayerNavigationEnabled,
       SettingsService.showPerformanceOverlay,
-      SettingsService.autoHidePerformanceOverlay,
       SettingsService.clickVideoTogglesPlayback,
       SettingsService.showChapterMarkersOnTimeline,
     ]);
@@ -1018,6 +1019,13 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     final globalKeyHandler = _handleGlobalKeyEvent;
     HardwareKeyboard.instance.addHandler(globalKeyHandler);
     ownDisposer(() => HardwareKeyboard.instance.removeHandler(globalKeyHandler));
+    // Custom fork: ahead of the focus tree, where a focused control would take
+    // the arrow keys for itself.
+    if (PlatformDetector.isDesktopOS()) {
+      final frameStepHandler = _handleFrameStepKey;
+      FocusManager.instance.addEarlyKeyEventHandler(frameStepHandler);
+      ownDisposer(() => FocusManager.instance.removeEarlyKeyEventHandler(frameStepHandler));
+    }
     // Listen for first frame to start auto-hide timer. The gate outlives this
     // state — the screen's failure view unmounts the controls and Retry flips
     // the gate again — so the binding must really come off in dispose; these
@@ -1213,7 +1221,9 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     // Auto-hide only fades the performance card out; the same flag also has to
     // stop its 500 ms native stats poll, which would otherwise keep running
     // behind a fully transparent widget.
-    final performanceOverlayVisible = !_autoHidePerformanceOverlay || _showControls;
+    // Custom fork: auto-hide is always on, and while the start is still loading
+    // its own card stands in for the overlay.
+    final performanceOverlayVisible = _showControls;
 
     // Hide ALL controls when in PiP mode (except macOS where main window stays visible)
     return ValueListenableBuilder<bool>(
@@ -1515,14 +1525,17 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                       // without it the card would stretch to fill the whole region.
                       child: Align(
                         alignment: Alignment.topLeft,
-                        child: AnimatedOpacity(
-                          opacity: performanceOverlayVisible ? 1.0 : 0.0,
-                          duration: const Duration(milliseconds: 200),
-                          child: IgnorePointer(
-                            child: PlayerPerformanceOverlay(
-                              player: widget.player,
-                              active: performanceOverlayVisible,
-                              isTranscoding: widget.isLive || widget.isOfflinePlayback ? null : widget.isTranscoding,
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: widget.hasFirstFrame ?? _fallbackHasFirstFrame,
+                          builder: (_, hasFrame, _) => AnimatedOpacity(
+                            opacity: performanceOverlayVisible && hasFrame ? 1.0 : 0.0,
+                            duration: const Duration(milliseconds: 200),
+                            child: IgnorePointer(
+                              child: PlayerPerformanceOverlay(
+                                player: widget.player,
+                                active: performanceOverlayVisible && hasFrame,
+                                isTranscoding: widget.isLive || widget.isOfflinePlayback ? null : widget.isTranscoding,
+                              ),
                             ),
                           ),
                         ),

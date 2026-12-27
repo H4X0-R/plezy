@@ -167,7 +167,36 @@ extension _PlexVideoControlsKeyEventMethods on _PlexVideoControlsState {
       onSeekRequested: widget.onSeekRequested,
       onRateRequested: widget.onRateRequested,
       onSeekBy: _keyboardSeekBy,
+      onFrameStep: ({required forward}) => unawaited(_stepFrame(forward: forward)),
     );
+  }
+
+  /// Custom fork: Ctrl+Shift+Left/Right move a paused picture frame by frame.
+  KeyEventResult _handleFrameStepKey(KeyEvent event) {
+    final shortcuts = _keyboardService;
+    if (!mounted || !event.isActionable || shortcuts == null) return KeyEventResult.ignored;
+    if (ModalRoute.of(context)?.isCurrent != true) return KeyEventResult.ignored;
+    if (OverlaySheetController.maybeOf(context)?.isOpen ?? false) return KeyEventResult.ignored;
+    if (!shortcuts.isBoundTo(event, ShortcutAction.frameForward) &&
+        !shortcuts.isBoundTo(event, ShortcutAction.frameBackward)) {
+      return KeyEventResult.ignored;
+    }
+    return _dispatchShortcut(event, onSkipMarker: _performAutoSkip);
+  }
+
+  Future<void> _stepFrame({required bool forward}) async {
+    final player = widget.player;
+    if (widget.isLive || _frameStepInFlight || player.state.playing) return;
+    _frameStepInFlight = true;
+    try {
+      // An exact seek by one frame: playback stays paused and silent, unlike
+      // a played frame, which would also report "playing" to the server.
+      await player.command(['frame-step', forward ? '1' : '-1', 'seek']);
+    } catch (e) {
+      appLogger.w('Frame step failed', error: e);
+    } finally {
+      _frameStepInFlight = false;
+    }
   }
 
   /// Global key event handler for focus-independent shortcuts (desktop only)

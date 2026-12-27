@@ -990,11 +990,11 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
             },
           ),
 
-        // Performance Overlay Toggle
+        // Performance Overlay Toggle (custom fork: "Debug", with start timings)
         _SettingsToggleItem(
           pref: SettingsService.showPerformanceOverlay,
-          icon: Symbols.analytics_rounded,
-          title: t.videoSettings.performanceOverlay,
+          icon: Symbols.bug_report_rounded,
+          title: 'Debug',
         ),
 
         // File Info for the playing item (#2229), the same breakdown as the

@@ -33,6 +33,7 @@ import 'bif_thumbnail_service.dart';
 import 'file_info_parser.dart';
 import 'download_artwork_helpers.dart';
 import 'settings_service.dart';
+import 'playback_start_trace.dart';
 import 'library_query_translator.dart';
 import 'scrub_preview_source.dart';
 import '../utils/media_server_http_client.dart';
@@ -3784,12 +3785,15 @@ class PlexClient
   @override
   Future<PlaybackInitializationResult> getPlaybackInitialization(PlaybackInitializationOptions options) async {
     try {
-      final data = await getVideoPlaybackData(
-        options.metadata.id,
-        mediaIndex: options.selectedMediaIndex,
-        selectedMediaSourceId: options.selectedMediaSourceId,
-        preferredVersionSignature: options.preferredVersionSignature,
-        position: options.startPosition,
+      final data = await PlaybackStartTrace.instance.measure(
+        'Plex: Dateiinfos',
+        () => getVideoPlaybackData(
+          options.metadata.id,
+          mediaIndex: options.selectedMediaIndex,
+          selectedMediaSourceId: options.selectedMediaSourceId,
+          preferredVersionSignature: options.preferredVersionSignature,
+          position: options.startPosition,
+        ),
       );
 
       if (!data.hasValidVideoUrl) {
@@ -3840,17 +3844,20 @@ class PlexClient
             ? _resolveAudioStreamId(options.selectedAudioStreamId, data.mediaInfo)
             : carriedAudioStreamId;
         final requestedSubtitleTrack = _resolveTranscodeSubtitleTrack(data.mediaInfo, options.preferredSubtitleTrack);
-        final result = await buildTranscodeStartPath(
-          ratingKey: options.metadata.id,
-          mediaIndex: data.selectedMediaIndex,
-          partIndex: data.selectedPartIndex,
-          preset: options.qualityPreset,
-          sessionIdentifier: options.sessionIdentifier!,
-          transcodeSessionId: options.transcodeSessionId!,
-          audioStreamId: resolvedAudioId,
-          selectedSubtitleTrack: requestedSubtitleTrack,
-          partId: data.mediaInfo?.partId,
-          withholdDirectPlay: sourceCodecRefused || options.forceTranscode,
+        final result = await PlaybackStartTrace.instance.measure(
+          'Plex: Transcoding vorbereiten',
+          () => buildTranscodeStartPath(
+            ratingKey: options.metadata.id,
+            mediaIndex: data.selectedMediaIndex,
+            partIndex: data.selectedPartIndex,
+            preset: options.qualityPreset,
+            sessionIdentifier: options.sessionIdentifier!,
+            transcodeSessionId: options.transcodeSessionId!,
+            audioStreamId: resolvedAudioId,
+            selectedSubtitleTrack: requestedSubtitleTrack,
+            partId: data.mediaInfo?.partId,
+            withholdDirectPlay: sourceCodecRefused || options.forceTranscode,
+          ),
         );
 
         // A transcode that cannot carry the requested caption is not the outcome we asked for. The

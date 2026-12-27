@@ -69,7 +69,20 @@ enum ShortcutAction {
   ),
   shaderToggle('shader_toggle', HotKey(key: PhysicalKeyboardKey.keyG)),
   skipMarker('skip_marker', HotKey(key: PhysicalKeyboardKey.enter), requiresPlayback: true),
-  screenshot('screenshot', HotKey(key: PhysicalKeyboardKey.keyS, modifiers: [HotKeyModifier.control]));
+  screenshot('screenshot', HotKey(key: PhysicalKeyboardKey.keyS, modifiers: [HotKeyModifier.control])),
+  // Custom fork: single frames while paused.
+  frameForward(
+    'frame_forward',
+    HotKey(key: PhysicalKeyboardKey.arrowRight, modifiers: [HotKeyModifier.control, HotKeyModifier.shift]),
+    repeatable: true,
+    requiresPlayback: true,
+  ),
+  frameBackward(
+    'frame_backward',
+    HotKey(key: PhysicalKeyboardKey.arrowLeft, modifiers: [HotKeyModifier.control, HotKeyModifier.shift]),
+    repeatable: true,
+    requiresPlayback: true,
+  );
 
   const ShortcutAction(
     this.id,
@@ -128,5 +141,7 @@ enum ShortcutAction {
     ShortcutAction.shaderToggle => t.hotkeys.actions.shaderToggle,
     ShortcutAction.skipMarker => t.hotkeys.actions.skipMarker,
     ShortcutAction.screenshot => t.hotkeys.actions.screenshot,
+    ShortcutAction.frameForward => 'Einzelbild vor (Pause)',
+    ShortcutAction.frameBackward => 'Einzelbild zurück (Pause)',
   };
 }

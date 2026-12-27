@@ -92,7 +92,13 @@ extension _VideoPlayerBuildMethods on VideoPlayerScreenState {
   Widget _buildLoadingSpinner() {
     return const Scaffold(
       backgroundColor: Colors.black,
-      body: Center(child: PlayerLoadingIndicator()),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          Center(child: PlayerLoadingIndicator()),
+          PlaybackStartCard(),
+        ],
+      ),
     );
   }
 
@@ -379,6 +385,13 @@ extension _VideoPlayerBuildMethods on VideoPlayerScreenState {
                 isBuffering: _isBuffering,
                 hasFirstFrame: _firstFrame.uiReady,
                 isExiting: _isExiting,
+              ),
+              // Custom fork: what the start is doing, until the picture is up.
+              Positioned.fill(
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: _firstFrame.uiReady,
+                  builder: (_, ready, _) => ready ? const SizedBox.shrink() : const PlaybackStartCard(),
+                ),
               ),
               // Watch Together overlays (isolated from video surface repaints)
               const VideoPlayerWatchTogetherOverlays(),

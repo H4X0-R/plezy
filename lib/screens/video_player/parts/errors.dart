@@ -136,6 +136,7 @@ extension _VideoPlayerErrorMethods on VideoPlayerScreenState {
   /// since the verdict that preceded it is the more specific of the two.
   void _presentPlaybackFailure(String message) {
     if (!mounted || _shuttingDown) return;
+    PlaybackStartTrace.instance.fail();
     _firstFrame.forceUiReadyOnFailure();
     // Nothing plays behind the view, so it must not hold the screen awake
     // while it waits; the playing-state handler takes the wakelock again once

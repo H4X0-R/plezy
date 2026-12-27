@@ -6,6 +6,8 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
     if (!mounted || _shuttingDown || currentPlayer == null) return;
     final attempt = _beginPlaybackAttempt(currentPlayer);
     bool isCurrentStart() => attempt.isCurrent;
+    final trace = PlaybackStartTrace.instance;
+    if (!trace.isRunning) trace.begin('Wiedergabe neu starten');
     _firstFrame.resetRenderedForAttempt();
     _hasFatalPlaybackError = false;
     _dismissPlaybackFailure();
@@ -24,6 +26,7 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
       _FrameRateStartupPlan? frameRatePlan;
       int? openedStream;
       try {
+        trace.step('Sender einschalten');
         _firstFrame.resetUiForOpen();
         await currentPlayer.requestAudioFocus();
         await _setLiveStreamOptions(currentPlayer);
@@ -101,6 +104,7 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
           targetEpoch = captureBuffer == null ? null : _live.streamStartEpoch.round();
         }
 
+        trace.step('Stream öffnen und puffern');
         frameRatePlan = _armLiveDisplayNegotiation(currentPlayer, attempt.outcome);
         final holdPlaybackStart = frameRatePlan?.holdPlaybackStart ?? false;
         final opened = await _openLiveStream(
@@ -170,6 +174,7 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
 
     try {
       PlaybackContext playbackContext;
+      trace.step(_offlineLibraryMode ? 'Download suchen' : 'Auf Server-Antwort warten');
 
       if (_offlineLibraryMode) {
         final playbackResolver = PlaybackSourceResolver(
@@ -230,6 +235,7 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
         throw PlaybackException(t.messages.playbackFailed);
       }
       final streamHeaders = playbackContext.streamHeaders;
+      trace.step('Tonspur und Untertitel wählen');
       final subtitleSelection = await _resolveSubtitleSelectionForOpen(
         metadata: _currentMetadata,
         result: result,
@@ -301,6 +307,7 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
           // This causes other media apps (Spotify, podcasts, etc.) to pause.
           // Fired in parallel with MPV setup in `_initializePlayer`; we await
           // the in-flight future here (usually already resolved).
+          trace.step('Audiofokus und Startposition');
           await ensureAudioFocus();
           if (!attempt.isCurrent) return false;
 
@@ -399,6 +406,7 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
   /// reported. A backend verdict that already raised the view keeps its
   /// more specific message.
   void _reportStartFailure(String message, {required bool primaryMediaOpened}) {
+    PlaybackStartTrace.instance.fail();
     if (primaryMediaOpened) {
       _firstFrame.forceUiReadyOnFailure();
       showErrorSnackBar(context, message);
