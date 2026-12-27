@@ -1994,6 +1994,14 @@ class PlexClient
   ///
   /// [position] (item time) picks the file of a version stacked across
   /// several files; see [MediaPartTimeline].
+  /// Custom fork: items whose cached playback data may be this old, once.
+  final Map<String, Duration> _olderPlaybackData = {};
+
+  /// Lets the next [getVideoPlaybackData] of [ratingKey] take a cached answer
+  /// up to [maxAge] old, for an episode that follows the one playing. A second
+  /// try, after a failure, asks the server again.
+  void acceptOlderPlaybackData(String ratingKey, Duration maxAge) => _olderPlaybackData[ratingKey] = maxAge;
+
   Future<PlexVideoPlaybackData> getVideoPlaybackData(
     String ratingKey, {
     int mediaIndex = 0,
@@ -2010,12 +2018,9 @@ class PlexClient
     // staleness, thin row (getPlaybackExtras' lean fetch overwrites the shared
     // row without includeStreams/checkFiles), or shape failure falls through
     // to the network-first fetch below unchanged.
+    final maxAge = _olderPlaybackData.remove(ratingKey) ?? playbackMetadataCacheFreshness;
     if (!forceRefresh) {
-      final freshRow = await cache.getIfFresh(
-        ServerId(cacheServerId),
-        '/library/metadata/$ratingKey',
-        maxAge: playbackMetadataCacheFreshness,
-      );
+      final freshRow = await cache.getIfFresh(ServerId(cacheServerId), '/library/metadata/$ratingKey', maxAge: maxAge);
       if (freshRow != null) {
         try {
           final cachedMetadataJson = _validatedPlaybackMetadataJson(freshRow);

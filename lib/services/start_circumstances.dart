@@ -20,6 +20,7 @@ String? startPageName(Widget widget) => switch (widget.runtimeType.toString()) {
   'CollectionDetailScreen' => 'Sammlung',
   'HubDetailScreen' => 'Alle anzeigen',
   'LibrariesScreen' => 'Durchsuchen',
+  'VideoPlayerScreen' => 'laufendes Video',
   final name when name.endsWith('Screen') && name != 'MainScreen' => name,
   _ => null,
 };

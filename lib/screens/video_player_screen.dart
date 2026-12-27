@@ -78,6 +78,7 @@ import '../services/settings_service.dart';
 import '../services/media_file_warmer.dart' show isHomeNetworkHost;
 import '../services/playback_start_trace.dart';
 import '../services/playback_prewarmer.dart';
+import '../services/start_circumstances.dart';
 import '../services/playback_track_preview.dart';
 import '../services/spare_player.dart';
 import '../widgets/video_controls/widgets/performance_overlay/playback_start_card.dart';
@@ -2571,6 +2572,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     _firstFrame.dispose();
     _isExiting.dispose();
     // Custom fork: ready for the next video once this one has closed.
+    PlaybackPrewarmer.instance.cancel(this);
     SparePlayer.instance.prepare();
     _chromeController.dispose();
     _toastController.dispose();

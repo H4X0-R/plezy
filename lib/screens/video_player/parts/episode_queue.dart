@@ -149,6 +149,49 @@ extension _VideoPlayerEpisodeQueueMethods on VideoPlayerScreenState {
       _episode.nextStatus = adjacentEpisodes.nextStatus;
     });
     _primeNextEpisodePlaybackMetadata(adjacentEpisodes.next);
+    _prewarmNextEpisode(adjacentEpisodes.next);
+  }
+
+  /// Custom fork: reads the start of [next] into memory while this video
+  /// plays, so Next begins without waiting for the server. The video playing
+  /// comes first: it has to have a good stretch buffered, or most of a minute
+  /// to get there.
+  void _prewarmNextEpisode(MediaItem? next) {
+    _episode.prewarmTimer?.cancel();
+    if (next == null || _offlineLibraryMode || widget.isLive) return;
+    var checks = 0;
+    _episode.prewarmTimer = Timer.periodic(const Duration(seconds: 2), (timer) {
+      final currentPlayer = player;
+      if (!mounted || _shuttingDown || currentPlayer == null || _episode.next?.globalKey != next.globalKey) {
+        timer.cancel();
+        return;
+      }
+      if (_transitionGate.transition != PlaybackTransition.idle || !_firstFrame.rendered) return;
+      final state = currentPlayer.state;
+      const plenty = Duration(seconds: 15);
+      final left = state.duration - state.position;
+      final ahead = state.buffer - state.position;
+      final buffered = ahead >= plenty || (left < plenty && ahead >= left - const Duration(seconds: 1));
+      if (!buffered && (++checks < 25 || state.buffering)) return;
+      timer.cancel();
+      unawaited(_readNextEpisode(next));
+    });
+  }
+
+  Future<void> _readNextEpisode(MediaItem next) async {
+    // A transcode of the next episode begins with the server making it.
+    if (_isTranscoding || !_selectedQualityPreset.isOriginal) return;
+    final settings = await SettingsService.getInstance();
+    if (!mounted || _shuttingDown || _episode.next?.globalKey != next.globalKey) return;
+    PlaybackPrewarmer.instance.readNext(
+      context,
+      owner: this,
+      item: next,
+      // As [_navigateToEpisode] asks for it.
+      version: (index: _effectiveSelectedMediaIndex, sourceId: null, signature: _currentVersionSignature),
+      // The server's own choice of tracks may change until then.
+      keepServerAnswer: !settings.read(SettingsService.followServerTrackSelections),
+    );
   }
 
   /// Best-effort prefetch of the next episode's full metadata row into the

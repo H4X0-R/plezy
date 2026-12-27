@@ -200,6 +200,14 @@ nur rund um Pausen ab 8 ms drin. Die Datei wird nach dem Lesen gelöscht.
   Fehlstart gibt es bis zum nächsten App-Start keinen mehr, ebenso bei eigenen
   mpv-Zeilen zu `vo`, `gpu-…`, `d3d11-…`; nach dem Ruhezustand wird er neu
   gemacht. Abschalten: `force-window=no` in die eigene mpv-Konfiguration.
+- **Nächste Folge vorladen (alle Geräte)**: Während ein Video läuft, liest
+  `_prewarmNextEpisode` (`parts/episode_queue.dart`) den Anfang des nächsten,
+  sobald 15 s gepuffert sind, spätestens nach 50 s. Gelesen wird die Version,
+  die der Wechsel nehmen wird. Nicht bei Mobilfunk, Downloads und Transcoding.
+  Was Plex zur Datei gesagt hat, gilt dafür einmalig 3 Stunden statt 5 Minuten
+  (`acceptOlderPlaybackData`), außer die App folgt der Spurwahl des Servers.
+  Beim Wechsel wartet ein Original auch nicht mehr auf die Antwort zum Stopp
+  der alten Folge; ein Transcode schon, sonst beendet Plex den neuen mit.
 - **Player auf Vorrat (Fernseher, mpv)**: Derselbe `SparePlayer` startet mpv
   dort 1,2 s nach dem ersten Vorwärmen und nach jedem Video neu, ohne Generalprobe. Die
   Ansichten bleiben unsichtbar (`visibility: hidden` bei `initialize`), damit

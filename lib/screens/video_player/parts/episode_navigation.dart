@@ -133,6 +133,11 @@ extension _VideoPlayerEpisodeNavigationMethods on VideoPlayerScreenState {
     }
   }
 
+  String? get _currentVersionSignature =>
+      _effectiveSelectedMediaIndex >= 0 && _effectiveSelectedMediaIndex < _availableVersions.length
+      ? _availableVersions[_effectiveSelectedMediaIndex].signature
+      : null;
+
   /// Navigates to a new episode by reusing the current player whenever possible.
   ///
   /// Returns the reload outcome so [_playNext] can distinguish a failed
@@ -154,10 +159,7 @@ extension _VideoPlayerEpisodeNavigationMethods on VideoPlayerScreenState {
       // Carry the playing version to the next episode by signature — its Media
       // list may order versions differently, so the bare index is a guess and
       // the source id is per-episode.
-      final currentVersionSignature =
-          _effectiveSelectedMediaIndex >= 0 && _effectiveSelectedMediaIndex < _availableVersions.length
-          ? _availableVersions[_effectiveSelectedMediaIndex].signature
-          : null;
+      final currentVersionSignature = _currentVersionSignature;
       // Users who curate per-episode selections server-side (e.g. via Plex Auto
       // Languages) opt out of carrying tracks across episodes entirely: with no
       // preferences, both audio and subtitles start at the server-selected

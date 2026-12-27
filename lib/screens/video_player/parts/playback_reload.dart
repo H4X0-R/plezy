@@ -459,6 +459,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
           : null;
       final wasPlayingBeforeReload = _playbackIntentShouldPlay;
       Completer<void>? reloadStartupHold;
+      Future<void>? stopReport;
       final reloadDone = Completer<void>();
       var didOpenReplacement = false;
 
@@ -555,6 +556,14 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
         _episode.autoPlayTimer?.cancel();
         _firstFrame.resetUiForOpen();
         final trace = PlaybackStartTrace.instance..begin('Vorherige Wiedergabe beenden');
+        if (isItemChange) {
+          // Custom fork: how far reading it ahead came; the start needs the
+          // line for itself now.
+          _episode.prewarmTimer?.cancel();
+          trace.note('Vorgewärmt', PlaybackPrewarmer.instance.describe(metadata));
+          PlaybackPrewarmer.instance.cancelAll();
+          noteStartCircumstances(context, trace);
+        }
 
         // Hold the Watch Together room off the player while it reloads: the
         // room waits for it and commands it once the file is back.
@@ -569,7 +578,13 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
         // Local resume lookup can overlap the old stop, but source resolution
         // below must not: Plex can use that stop to terminate any new
         // transcode sharing this playback session identifier.
+        //
+        // Custom fork: that only concerns transcodes. A file played as it is
+        // does not wait for the server's answer to the stop.
         final stoppedProgressFuture = _sendStoppedProgressOnce();
+        stopReport = stoppedProgressFuture;
+        var stopAnswered = false;
+        unawaited(stoppedProgressFuture.whenComplete(() => stopAnswered = true));
 
         var openResumePosition = await _resolveOpenResumePosition(
           metadata: metadata,
@@ -580,10 +595,11 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
         if (!isCurrentReload()) return MediaReloadOutcome.superseded;
 
         final playbackResolver = PlaybackSourceResolver(serverManager: serverManager, database: database);
-        await stoppedProgressFuture;
+        if (!targetQualityPreset.isOriginal || targetForceTranscode) await stoppedProgressFuture;
         if (!isCurrentReload()) return MediaReloadOutcome.superseded;
         trace.step('Wiedergabedaten vom Server');
-        final playbackContext = await playbackResolver.resolve(
+        final stopWasAnswered = stopAnswered;
+        Future<PlaybackContext> resolveSource() => playbackResolver.resolve(
           PlaybackInitializationOptions(
             metadata: metadata,
             selectedMediaIndex: targetMediaIndex,
@@ -601,6 +617,13 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
           offlineLibraryMode: _offlineLibraryMode,
           downloadOutranksQuality: downloadOutranksQuality,
         );
+        var playbackContext = await resolveSource();
+        if (playbackContext.result.isTranscoding && !stopWasAnswered) {
+          // A transcode after all, which the late stop may have ended.
+          await stoppedProgressFuture;
+          if (!isCurrentReload()) return MediaReloadOutcome.superseded;
+          playbackContext = await resolveSource();
+        }
         if (!isCurrentReload()) return MediaReloadOutcome.superseded;
         final result = playbackContext.result;
         final mediaClient = playbackContext.reportingClient;
@@ -753,6 +776,11 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
         if (!opened) return MediaReloadOutcome.superseded;
         if (!isCurrentReload()) return MediaReloadOutcome.superseded;
 
+        // Custom fork: the new item reports under the same session, so not
+        // before the old one's stop is through. By now it nearly always is.
+        await stoppedProgressFuture.timeout(const Duration(seconds: 3), onTimeout: () {});
+        if (!isCurrentReload()) return MediaReloadOutcome.superseded;
+
         // Same helper as the initial start flow, so any future change lands in
         // both paths together.
         _wirePerItemPlaybackServices(
@@ -794,6 +822,8 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
         }
         return MediaReloadOutcome.opened;
       } catch (e) {
+        // The rollback below opens the old item's reporting again.
+        await stopReport?.timeout(const Duration(seconds: 3), onTimeout: () {});
         if (!isCurrentReload()) return MediaReloadOutcome.superseded;
         // Record the classified reason so _playNext can re-present the Play
         // Next prompt when an EOF-driven advance merely hit a transient

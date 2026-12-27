@@ -30,6 +30,9 @@ class EpisodeSessionState {
   /// prefetched into the API cache.
   String? primedNextGlobalKey;
 
+  /// Custom fork: waits for the right moment to read the start of [next].
+  Timer? prewarmTimer;
+
   bool isResolvingCompletionAdjacency = false;
   bool isLoadingNext = false;
   bool isLoadingPrevious = false;
@@ -56,6 +59,7 @@ class EpisodeSessionState {
 
   void dispose() {
     autoPlayTimer?.cancel();
+    prewarmTimer?.cancel();
     autoPlayCountdown.dispose();
   }
 }

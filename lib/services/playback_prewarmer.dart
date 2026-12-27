@@ -31,8 +31,8 @@ import 'start_circumstances.dart';
 
 /// Custom fork: reads the start of the files Play is likely to open next, so
 /// the picture comes up from memory (see [MediaFileWarmer], [StartCacheWorker]): the
-/// title of a detail page and the first cards of Continue Watching, which play
-/// without a detail page.
+/// title of a detail page, the first cards of Continue Watching, which play
+/// without a detail page, and the episode after the one playing.
 ///
 /// One file at a time, only from a server in the home network, only files the
 /// player opens as they are. The page asking for it owns the reading: another
@@ -118,6 +118,26 @@ class PlaybackPrewarmer {
     running?.cancel();
     _job = null;
     if (targets.isNotEmpty) _begin(owner, targets);
+  }
+
+  /// How old what the server said about a following episode may be when it
+  /// starts: longer than most episodes last.
+  static const _followsWithin = Duration(hours: 3);
+
+  /// Reads the start of [item], which follows the video that is playing.
+  /// [version] is what the player is going to ask for. With
+  /// [keepServerAnswer] it need not ask the server again when the time comes.
+  void readNext(
+    BuildContext context, {
+    required Object owner,
+    required MediaItem item,
+    required ResolvedMediaVersionPreference version,
+    required bool keepServerAnswer,
+  }) {
+    final target = _targets(context, [item]).firstOrNull;
+    if (target == null) return;
+    _job?.cancel();
+    _begin(owner, [target.following(version, keepServerAnswer: keepServerAnswer)]);
   }
 
   /// Reads [item] now. A file being read is interrupted for it and comes again
@@ -337,10 +357,11 @@ class PlaybackPrewarmer {
       ..took = clock.elapsed;
     try {
       // Same version, and the same request, as the player will use.
-      final version = await resolveSavedMediaVersionFor(item);
+      final version = target.version ?? await resolveSavedMediaVersionFor(item);
       if (stopped()) return true;
       if (_isWarm(target, version)) {
         job.files.add(_warmed[_keyOf(target, version)]!.held);
+        if (target.keepServerAnswer) client.acceptOlderPlaybackData(item.id, _followsWithin);
         return true;
       }
       record = _PrewarmRecord(position, page: _pageOf(job.owner));
@@ -361,6 +382,7 @@ class PlaybackPrewarmer {
         finish('abgebrochen');
         return true;
       }
+      if (target.keepServerAnswer) client.acceptOlderPlaybackData(item.id, _followsWithin);
       final uri = Uri.parse(data.videoUrl!);
       if (!isHomeNetworkHost(uri.host)) {
         finish('nein, Server nicht im Heimnetz');
@@ -432,17 +454,32 @@ class PlaybackPrewarmer {
 typedef _Rehearsal = ({Uri uri, Duration start, String format, ShaderPreset preset});
 
 class _PrewarmTarget {
-  _PrewarmTarget(this.client, this.item, this.position, {this.preset = ShaderPreset.none});
+  _PrewarmTarget(
+    this.client,
+    this.item,
+    this.position, {
+    this.preset = ShaderPreset.none,
+    this.version,
+    this.keepServerAnswer = false,
+  });
 
   final PlexClient client;
   final MediaItem item;
   final Duration position;
   final ShaderPreset preset;
 
+  /// The version to read; null for the one remembered for the item.
+  final ResolvedMediaVersionPreference? version;
+  final bool keepServerAnswer;
+
   /// Stopped for another card; a copy of it waits in line.
   bool interrupted = false;
 
-  _PrewarmTarget again() => _PrewarmTarget(client, item, position, preset: preset);
+  _PrewarmTarget again() =>
+      _PrewarmTarget(client, item, position, preset: preset, version: version, keepServerAnswer: keepServerAnswer);
+
+  _PrewarmTarget following(ResolvedMediaVersionPreference version, {required bool keepServerAnswer}) =>
+      _PrewarmTarget(client, item, position, preset: preset, version: version, keepServerAnswer: keepServerAnswer);
 }
 
 /// What became of reading one item ahead.
