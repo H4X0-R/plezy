@@ -1,0 +1,29 @@
+name: Updater Test
+on:
+  push:
+    branches: [updater-test]
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@v1
+      - run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq ffmpeg mkvtoolnix > /dev/null
+          mkdir -p /tmp/p/lib/services /tmp/p/lib/utils /tmp/p/bin /tmp/v; cp lib/services/media_file_warmer.dart /tmp/p/lib/services/; cp lib/utils/mkv_cues.dart /tmp/p/lib/utils/; cp tool/warmer_test/main.dart /tmp/p/bin/
+          cd /tmp/v
+          ffmpeg -v error -f lavfi -i testsrc2=s=1280x720:r=24 -f lavfi -i sine -vf noise=alls=30:allf=t -t 120 -c:v libx264 -preset ultrafast -b:v 12M -maxrate 12M -bufsize 12M -g 48 -c:a aac a.mkv
+          ffmpeg -v error -i a.mkv -c copy -reserve_index_space 200000 front.mkv
+          ffmpeg -v error -i a.mkv -c copy -live 1 nocues.mkv
+          ffmpeg -v error -i a.mkv -c copy a.mp4
+          mkvmerge -q -o merge.mkv a.mkv
+          mkvmerge -q -o audiofirst.mkv -D a.mkv -A a.mkv
+          head -c 30000000 /dev/urandom > junk.bin; echo hi > tiny.bin; ls -la
+          cd /tmp/p; printf 'name: p\nenvironment:\n  sdk: ^3.8.0\ndependencies:\n  http: ^1.5.0\n' > pubspec.yaml; dart pub get > /dev/null
+          dart analyze lib || true
+          echo ===== ; dart run bin/main.dart /tmp/v a.mkv front.mkv merge.mkv audiofirst.mkv nocues.mkv a.mp4
