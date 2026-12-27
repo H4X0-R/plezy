@@ -171,15 +171,32 @@ extension _PlexVideoControlsKeyEventMethods on _PlexVideoControlsState {
     );
   }
 
-  /// Custom fork: Ctrl+Shift+Left/Right move a paused picture frame by frame.
-  KeyEventResult _handleFrameStepKey(KeyEvent event) {
+  /// Custom fork: on the PC, Left/Right always seek and never walk through the
+  /// controls, whatever has focus. With modifiers they keep their shortcuts,
+  /// including Ctrl+Shift for single frames of a paused picture.
+  KeyEventResult _handleDesktopArrowKey(KeyEvent event) {
     final shortcuts = _keyboardService;
-    if (!mounted || !event.isActionable || shortcuts == null) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (!mounted || shortcuts == null || PlatformDetector.isTV() || !(key.isLeftKey || key.isRightKey)) {
+      return KeyEventResult.ignored;
+    }
+    if (!event.isActionable) {
+      // Released: commit the seek and start the next hold without speed-up.
+      if (event is KeyUpEvent && _hiddenSeekForward != null) _flushHiddenDirectionalSeek();
+      return KeyEventResult.ignored;
+    }
     if (ModalRoute.of(context)?.isCurrent != true) return KeyEventResult.ignored;
     if (OverlaySheetController.maybeOf(context)?.isOpen ?? false) return KeyEventResult.ignored;
-    if (!shortcuts.isBoundTo(event, ShortcutAction.frameForward) &&
-        !shortcuts.isBoundTo(event, ShortcutAction.frameBackward)) {
-      return KeyEventResult.ignored;
+    // The opened chapter strip and prompts such as "next episode" are chosen
+    // from with the arrows.
+    if (widget.chromeController.contentStripVisible && !_focusNode.hasPrimaryFocus) return KeyEventResult.ignored;
+    if (!_focusNode.hasFocus && _focusRestsOnAnotherControl()) return KeyEventResult.ignored;
+
+    if (_showControls) _restartHideTimerForCurrentPlaybackState();
+    final forward = shortcuts.isBoundTo(event, ShortcutAction.seekForward);
+    if (forward || shortcuts.isBoundTo(event, ShortcutAction.seekBackward)) {
+      _hiddenDirectionalSeek(forward: forward, isRepeat: event is KeyRepeatEvent);
+      return KeyEventResult.handled;
     }
     return _dispatchShortcut(event, onSkipMarker: _performAutoSkip);
   }

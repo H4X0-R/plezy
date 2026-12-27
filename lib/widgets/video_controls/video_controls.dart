@@ -938,7 +938,8 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     // is traversal, so it promotes.
     _focusNode = playerSurfaceFocusNode(
       'PlayerSurface',
-      alsoOwns: (key) => !_showControls && (key.isLeftKey || key.isRightKey),
+      // Custom fork: on the PC with the chrome up as well.
+      alsoOwns: (key) => (!_showControls || PlatformDetector.isDesktopOS()) && (key.isLeftKey || key.isRightKey),
     );
     _skipMarkerFocusNode = FocusNode(debugLabel: 'SkipMarkerButton');
     _chromeScopeNode = FocusScopeNode(debugLabel: 'PlayerChrome');
@@ -1022,9 +1023,9 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     // Custom fork: ahead of the focus tree, where a focused control would take
     // the arrow keys for itself.
     if (PlatformDetector.isDesktopOS()) {
-      final frameStepHandler = _handleFrameStepKey;
-      FocusManager.instance.addEarlyKeyEventHandler(frameStepHandler);
-      ownDisposer(() => FocusManager.instance.removeEarlyKeyEventHandler(frameStepHandler));
+      final arrowKeyHandler = _handleDesktopArrowKey;
+      FocusManager.instance.addEarlyKeyEventHandler(arrowKeyHandler);
+      ownDisposer(() => FocusManager.instance.removeEarlyKeyEventHandler(arrowKeyHandler));
     }
     // Listen for first frame to start auto-hide timer. The gate outlives this
     // state — the screen's failure view unmounts the controls and Retry flips

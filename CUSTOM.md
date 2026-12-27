@@ -120,7 +120,8 @@ nach dem Einrasten durch FancyZones ein neues Bild zeichnet
   abgeschaltet.
 
 - **Leistungsoverlay automatisch ausblenden** und **Videoplayer-Navigation**
-  sind immer an und haben keinen Schalter mehr.
+  sind immer an und haben keinen Schalter mehr. Am PC spulen Pfeil links/rechts
+  trotzdem immer, statt durch die Steuerung zu wandern.
 
 ## Debug-Schalter
 
