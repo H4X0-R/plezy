@@ -68,6 +68,8 @@ class PlaybackStartTrace extends ChangeNotifier {
     facts.clear();
     _playerLog.clear();
     _playerLogDropped = 0;
+    _shaders = 0;
+    _shaderMs = 0;
     _clock = clock ?? (Stopwatch()..start());
     _total = null;
     _failed = false;
@@ -156,6 +158,11 @@ class PlaybackStartTrace extends ChangeNotifier {
       if (text.startsWith('first video frame after restart shown')) note('Bild sichtbar nach', format(_clock.elapsed));
       if (text.startsWith('audio ready')) note('Ton bereit nach', format(_clock.elapsed));
     }
+    if (_shaderTime.firstMatch(text) case final match?) {
+      _shaders++;
+      _shaderMs += double.parse(match.group(1)!);
+      note('Shader neu gebaut', '$_shaders Schritte, ${_shaderMs.round()} ms (nächstes Mal aus dem Cache)');
+    }
     if (_playerLog.length >= _maxPlayerLogLines) {
       _playerLogDropped++;
       return;
@@ -166,12 +173,19 @@ class PlaybackStartTrace extends ChangeNotifier {
     _playerLog.add((_clock.elapsed, '$prefix: $line'));
   }
 
+  /// Only what takes over 10 ms is logged; a cached shader is far below.
+  static final RegExp _shaderTime = RegExp(r'^Spent ([\d.]+) ms (?:compiling shader|translating |generating shader)');
+  int _shaders = 0;
+  double _shaderMs = 0;
+
   static final RegExp _url = RegExp(r'[a-z][a-z0-9+.-]*://\S+', caseSensitive: false);
 
   /// "https://…/library/parts": enough to tell the video from a subtitle.
   static String _shortUrl(String url) {
     final uri = Uri.tryParse(url);
     if (uri == null) return '<url>';
+    // The player's address for what was read ahead (StartCache).
+    if (uri.host == '127.0.0.1') return '<Speicher>';
     return '${uri.scheme}://…/${uri.pathSegments.take(2).join('/')}';
   }
 

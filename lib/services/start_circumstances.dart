@@ -38,8 +38,15 @@ void noteStartCircumstances(BuildContext context, PlaybackStartTrace trace) {
       return page == null;
     });
   }
-  final upright = MediaQuery.maybeOrientationOf(context) == Orientation.portrait;
-  trace.note('Gestartet', [?page, upright ? 'Hochformat' : 'Querformat', '$run. Start seit App-Öffnung'].join(', '));
+  final String shape;
+  if (PlatformDetector.isDesktopOS()) {
+    // How much the picture is scaled decides which shaders it needs.
+    final size = MediaQuery.sizeOf(context) * MediaQuery.devicePixelRatioOf(context);
+    shape = 'Fenster ${size.width.round()}x${size.height.round()}';
+  } else {
+    shape = MediaQuery.maybeOrientationOf(context) == Orientation.portrait ? 'Hochformat' : 'Querformat';
+  }
+  trace.note('Gestartet', [?page, shape, '$run. Start seit App-Öffnung'].join(', '));
 
   final links = context.read<OfflineModeProvider?>()?.connectivityResults ?? const [];
   trace.note(
