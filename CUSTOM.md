@@ -132,6 +132,12 @@ Karte live jeden Schritt und seine Dauer, danach stehen die Werte als Abschnitt
 am Fernseher). Messpunkte: `PlaybackStartTrace`
 (`lib/services/playback_start_trace.dart`).
 
+Dazu stehen dort: Vorwärm-Stand beim Drücken auf Play (fertig, lief noch,
+wartete, abgebrochen, mit MB, Dauer und erster Server-Antwort), Beginn, Datei,
+Verbindung, externe Untertitel, Decoder und mpv-Version. Der kopierte Text
+enthält zusätzlich das mpv-Protokoll bis zum ersten Bild (Stufe `v`, nur bei
+eingeschaltetem Debug), ohne Adressen und Token.
+
 ## Schneller Videostart
 
 - **Shader-Cache (Windows)**: `gpu-shader-cache-dir` zeigt auf
@@ -144,6 +150,12 @@ am Fernseher). Messpunkte: `PlaybackStartTrace`
   dem ersten Bild steht `hr-seek` wieder auf `default`. Nicht bei Tonspur-,
   Untertitel- oder Qualitätswechsel, Watch Together, ausdrücklich verlangter
   Position, ExoPlayer oder eigener `hr-seek`-Zeile.
+- **mpv-build-Stand** (`mpv-build.lock.json`, a788e58 vom 21.12.2026): weiter
+  mpv 0.41.0 und FFmpeg 8.0.1, aber mit den Start-Patches von edde746. Eine MKV
+  braucht beim Öffnen eine Verbindung statt drei, und Sprünge behalten sie.
+  Ändern oder zurücksetzen mit `scripts/set_native_revision.sh <Commit>`; das
+  Original steht auf 6dbda06021b128b7adc30161bf7870977e575135. Ab 23.12.2026
+  baut mpv-build auf mpv 0.42-dev und FFmpeg 8.0.4.
 - **Vorwärmen (alle Geräte)**: `lib/services/playback_prewarmer.dart` lässt den
   Server die Teile der Datei lesen, die der Start braucht: Anfang (8 MB, beim
   Fortsetzen 2 MB), MKV-Index und die Fortsetzen-Stelle daraus (bis 2 s weiter,
