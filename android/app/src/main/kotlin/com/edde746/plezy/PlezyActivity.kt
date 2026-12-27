@@ -496,26 +496,68 @@ class PlezyActivity : FlutterActivity() {
   /** User-assigned device name (Settings > About > Device name), or null. */
   /**
    * Custom fork: does ahead of time what the first video would wait for.
-   * Answers with the milliseconds it took.
+   * Answers with the milliseconds each part took. [dolby] is for a device that
+   * passes such sound on undecoded.
    */
-  private fun warmUpPlayer(result: MethodChannel.Result) {
+  private fun warmUpPlayer(dolby: Boolean, result: MethodChannel.Result) {
     Thread({
-      val started = SystemClock.elapsedRealtime()
-      try {
-        // Runs the class's static setup: codec list, libmpv, FFmpeg.
-        Class.forName(MpvPlayer::class.java.name, true, MpvPlayer::class.java.classLoader)
-        // The first question to the audio service is the slow one.
-        AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC)
-        val audioBytes =
-          AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
-        warmUpAudioOutput(audioBytes)
-        warmUpDecoder()
-      } catch (e: Throwable) {
-        Log.w("PlayerWarmUp", "Player not loaded ahead of time", e)
+      val times = mutableMapOf<String, Int>()
+      fun timed(name: String, work: () -> Unit) {
+        val started = SystemClock.elapsedRealtime()
+        try {
+          work()
+        } catch (e: Throwable) {
+          Log.w("PlayerWarmUp", "$name not done ahead of time", e)
+        }
+        times[name] = (SystemClock.elapsedRealtime() - started).toInt()
       }
-      val took = (SystemClock.elapsedRealtime() - started).toInt()
-      runOnUiThread { result.success(took) }
+      timed("total") {
+        timed("library") {
+          // Runs the class's static setup: codec list, libmpv, FFmpeg.
+          Class.forName(MpvPlayer::class.java.name, true, MpvPlayer::class.java.classLoader)
+        }
+        timed("sound") {
+          // The first question to the audio service is the slow one.
+          AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC)
+          val audioBytes =
+            AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
+          warmUpAudioOutput(audioBytes)
+        }
+        timed("decoder") { warmUpDecoder() }
+        if (dolby) {
+          var opened = false
+          timed("dolbyFirst") { opened = warmUpDolbyOutput() }
+          // Tells whether the first time is what makes it slow.
+          if (opened) timed("dolbySecond") { warmUpDolbyOutput() } else times.remove("dolbyFirst")
+        }
+      }
+      runOnUiThread { result.success(times) }
     }, "player-warm-up").start()
+  }
+
+  /**
+   * Opens the output for undecoded Dolby Digital the way mpv does, without
+   * playing on it. On a Fire TV mpv waited 460 ms for its first one, and shows
+   * no picture meanwhile. False when the device has no such output now.
+   */
+  @Suppress("DEPRECATION")
+  private fun warmUpDolbyOutput(): Boolean {
+    val attributes = AudioAttributes.Builder()
+      .setUsage(AudioAttributes.USAGE_MEDIA)
+      .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+      .build()
+    val format = AudioFormat.Builder()
+      .setSampleRate(48000)
+      .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+      .setEncoding(AudioFormat.ENCODING_AC3)
+      .build()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !AudioTrack.isDirectPlaybackSupported(format, attributes)) {
+      return false
+    }
+    val bytes = AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_AC3)
+    if (bytes <= 0) return false
+    AudioTrack(attributes, format, bytes * 2, AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE).release()
+    return true
   }
 
   /** Opens an output once without playing on it; the first one in a process takes several times as long. */
@@ -976,7 +1018,7 @@ class PlezyActivity : FlutterActivity() {
           val target = BackgroundSettingsTarget.fromId(call.arguments as? String)
           result.success(target != null && BackgroundWorkDiagnostics.openSettings(this, target))
         }
-        "warmUpPlayer" -> warmUpPlayer(result)
+        "warmUpPlayer" -> warmUpPlayer(call.argument<Boolean>("dolby") == true, result)
         "getPreviousExit" -> handlePreviousExit(result)
         "setStartupPhase" -> queueStartupPhase(call.arguments as? String, result)
         "setRuntimeUiState" -> {

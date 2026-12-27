@@ -10,11 +10,11 @@ import '../../../../i18n/strings.g.dart';
 import '../../../../mpv/mpv.dart';
 import '../../../../services/custom_updater.dart' show customBuildNumber, customFlavor;
 import '../../../../services/playback_start_trace.dart';
-import '../../../../utils/platform_detector.dart';
 import '../../../../widgets/app_icon.dart';
 import 'performance_stats.dart';
 import 'performance_stats_service.dart';
 import 'phone_debug_card.dart';
+import 'tv_debug_card.dart';
 
 /// A toggleable overlay displaying real-time video player performance statistics.
 ///
@@ -86,19 +86,12 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
     return [
       // Custom fork: how long the start took, step by step.
       if (trace.steps.isNotEmpty)
-        _buildSection(
-          Symbols.timer_rounded,
-          // A photo of the TV tells the build no other way.
-          PlatformDetector.isTV() ? 'Start (Build $customBuildNumber)' : 'Start',
-          [
-            _metric('Gesamt', PlaybackStartTrace.format(trace.total)),
-            for (final (label, time) in trace.lines) _metric(label, time),
-            // In full: from a TV they can only be photographed.
-            for (final (label, value) in trace.facts) _Metric(label, value, maxLines: 4),
-          ],
-          // The remote cannot reach it, and a TV has nowhere to paste.
-          action: PlatformDetector.isTV() ? null : _buildCopyButton(),
-        ),
+        _buildSection(Symbols.timer_rounded, 'Start', [
+          _metric('Gesamt', PlaybackStartTrace.format(trace.total)),
+          for (final (label, time) in trace.lines) _metric(label, time),
+          // In full: from a TV they can only be photographed.
+          for (final (label, value) in trace.facts) _Metric(label, value, maxLines: 4),
+        ], action: _buildCopyButton()),
       _buildSection(Symbols.videocam_rounded, t.fileInfo.video, [
         _metric(t.fileInfo.codec, _stats.videoCodec ?? t.common.notAvailable),
         _metric(t.fileInfo.resolution, _stats.resolution),
@@ -170,6 +163,13 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
   @override
   Widget build(BuildContext context) {
     if (PhoneDebugCard.isUsed) return _buildPhoneCard();
+    if (TvDebugCard.isUsed) {
+      return TvDebugCard(
+        video: '${_stats.videoCodec ?? t.common.notAvailable} ${_stats.resolution}',
+        audio: '${_stats.audioCodec ?? t.common.notAvailable}${_stats.audioPassthrough ? ' (Durchleitung)' : ''}',
+        dropped: _stats.droppedFramesFormatted,
+      );
+    }
     final sections = _sections();
 
     return LayoutBuilder(

@@ -106,7 +106,7 @@ class PlaybackStartTrace extends ChangeNotifier {
     final at = _clock.elapsed;
     final stall = at - _lastStallTick;
     if (stall.inMilliseconds >= _stallMs) {
-      _stalls.add('bei ${_lastStallTick.inMilliseconds} ms: ${stall.inMilliseconds} ms');
+      _stalls.add('${_lastStallTick.inMilliseconds}: ${stall.inMilliseconds} ms');
     }
     _lastStallTick = at;
   }
@@ -254,9 +254,9 @@ class PlaybackStartTrace extends ChangeNotifier {
         final before = lines[i - 1];
         final after = lines[i];
         note(
-          'Player-Pause ${index + 1}',
+          '$pauseLabel ${index + 1}',
           '${at(before.micros).inMilliseconds}–${at(after.micros).inMilliseconds} ms: '
-              '${before.prefix}: ${_clean(before.text, 60)} → ${after.prefix}: ${_clean(after.text, 60)}',
+              '${before.prefix}: ${_clean(before.text, 38)} → ${after.prefix}: ${_clean(after.text, 38)}',
         );
       }
     }
@@ -269,7 +269,10 @@ class PlaybackStartTrace extends ChangeNotifier {
   static final RegExp _logLine = RegExp(r'^\[ *([\d.]+)\]\[(\w)\]\[([^\]]+)\] ?(.*)$');
   static const int _pauseMicros = 8000;
   static const int _longPauseMicros = 20000;
-  static const int _maxPauses = 6;
+  static const int _maxPauses = 3;
+
+  /// The facts about pauses begin with this.
+  static const String pauseLabel = 'Player-Pause';
 
   static final RegExp _shaderTime = RegExp(r'^Spent ([\d.]+) ms (?:compiling shader|translating |generating shader)');
 
@@ -391,6 +394,12 @@ class PlaybackStartTrace extends ChangeNotifier {
       if (step.end == null || (step.end! - step.start).inMilliseconds > 0)
         (step.label, format((step.end ?? now) - step.start)),
     for (final step in background) ('↳ ${step.label} (parallel)', format((step.end ?? total) - step.start)),
+  ];
+
+  /// The finished steps that took at least [shortest].
+  List<(String, String)> stepsFrom(Duration shortest) => [
+    for (final step in steps)
+      if (step.end case final end? when end - step.start >= shortest) (step.label, format(end - step.start)),
   ];
 
   /// Label and duration of the step that took longest, once the start is over.

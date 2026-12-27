@@ -370,7 +370,10 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
           return attempt.isCurrent;
         },
         wtStartupHold: () => wtStartupHold,
-        onMediaAvailabilityChanged: (available) => primaryMediaOpened = available,
+        onMediaAvailabilityChanged: (available) {
+          primaryMediaOpened = available;
+          if (available) _showPlayerOnTv();
+        },
       );
     } on PlaybackException catch (e, st) {
       if (attempt.isCurrent && widget.launchObserver?.failure == null) {

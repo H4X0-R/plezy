@@ -211,17 +211,32 @@ class PlaybackPrewarmer {
     }
     if (_playerWarmed || kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     _playerWarmed = true;
-    unawaited(() async {
+    _playerWarming = () async {
       try {
-        playerWarmUpTook = Duration(milliseconds: await deviceChannel.invokeMethod<int>('warmUpPlayer') ?? 0);
+        // A TV opens another output for sound it passes on undecoded.
+        final dolby = _onTv && (SettingsService.instanceOrNull?.read(SettingsService.audioPassthrough) ?? false);
+        final times = await deviceChannel.invokeMapMethod<String, int>('warmUpPlayer', {'dolby': dolby}) ?? const {};
+        final details = [
+          if (times['dolbyFirst'] case final first?) 'Dolby $first/${times['dolbySecond']} ms',
+          if (_onTv) 'Decoder ${times['decoder']} ms',
+        ];
+        playerWarmUp = '${times['total']} ms${details.isEmpty ? '' : ' (${details.join(', ')})'}';
       } catch (e) {
         appLogger.d('Player warm-up not available', error: e);
       }
-    }());
+    }();
   }
 
+  Future<void>? _playerWarming;
+
+  /// Completes once the player is no longer being loaded ahead. Meanwhile a
+  /// TV's only output for undecoded sound may be taken, and a video would have
+  /// to do without it.
+  Future<void> untilPlayerLoaded() async =>
+      await _playerWarming?.timeout(const Duration(milliseconds: 1500), onTimeout: () {});
+
   /// How long loading the player ahead took; null while it has not happened.
-  Duration? playerWarmUpTook;
+  String? playerWarmUp;
 
   /// Stops the reading [owner] started, e.g. when its page is left.
   void cancel(Object owner) {

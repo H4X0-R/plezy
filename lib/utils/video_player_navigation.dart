@@ -501,8 +501,8 @@ Future<bool?> navigateToVideoPlayer(
       ..step('Player-Seite öffnen')
       ..note('Vorgewärmt', prewarmed);
     if (context.mounted) noteStartCircumstances(context, PlaybackStartTrace.instance);
-    if (PlaybackPrewarmer.instance.playerWarmUpTook case final took?) {
-      PlaybackStartTrace.instance.note('Player vorgeladen', 'ja, in ${took.inMilliseconds} ms');
+    if (PlaybackPrewarmer.instance.playerWarmUp case final took?) {
+      PlaybackStartTrace.instance.note('Player vorgeladen', 'ja, in $took');
     }
     final route = VideoPlayerRoute(
       joinsWatchTogether: true,

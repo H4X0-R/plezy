@@ -1923,6 +1923,8 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       initPhase = 'configuring player';
       trace.step('Player einrichten');
       final tvPlayer = onTv && currentPlayer is PlayerNative ? currentPlayer : null;
+      if (tvPlayer != null) await PlaybackPrewarmer.instance.untilPlayerLoaded();
+      if (!_isPlayerInitializationCurrent(generation)) return;
       Future<void>? passthroughOnTv;
       if (tvPlayer != null) {
         if (PlaybackStartTrace.wantsPlayerLog && !widget.isLive) _startLog = _openStartLog(tvPlayer);
@@ -2298,7 +2300,11 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       );
       if (!_ownsPlayerInitializationAttempt(generation, currentPlayer)) return;
 
-      if (mounted) {
+      // Custom fork: building the controls stops everything else in the app for
+      // up to 80 ms on a TV. There the file is opened first; see
+      // [_showPlayerOnTv].
+      final opensFirst = tvPlayer != null && !widget.isLive;
+      if (mounted && !opensFirst) {
         setState(() => _isPlayerInitialized = true);
 
         // Restart sleep timer if we're starting a new playback session
@@ -2313,6 +2319,16 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       await _startPlayback();
       tvPlayer?.relaysWrites = false;
       if (!_ownsPlayerInitializationAttempt(generation, currentPlayer)) return;
+      if (opensFirst) {
+        _showPlayerOnTv();
+        // What follows has Android lay the window out again and set up a media
+        // session. Each holds up the app, and so the picture it has to show.
+        await _untilFirstFrameUi().timeout(const Duration(seconds: 3), onTimeout: () {});
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        if (!mounted || !_ownsPlayerInitializationAttempt(generation, currentPlayer)) return;
+        SleepTimerService().restartIfNeeded();
+        unawaited(_wakelockController.setEnabled(true));
+      }
 
       // Set fullscreen mode and orientation based on rotation lock setting
       initPhase = 'applying orientation';
@@ -2377,6 +2393,12 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       });
       _focusFailureActionAfterBuild();
     }
+  }
+
+  /// Custom fork: puts the player in place of the spinner, on a TV once its
+  /// file is being opened. Elsewhere it is there already.
+  void _showPlayerOnTv() {
+    if (mounted && !_isPlayerInitialized) setState(() => _isPlayerInitialized = true);
   }
 
   /// Custom fork ("Debug" switch): the player's own log of this start, opened

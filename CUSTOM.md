@@ -132,10 +132,11 @@ Karte live jeden Schritt und seine Dauer, danach stehen die Werte als Abschnitt
 am Fernseher). Messpunkte: `PlaybackStartTrace`
 (`lib/services/playback_start_trace.dart`).
 
-Am Fernseher lässt sich nichts kopieren. Dafür stehen dort die Build-Nummer, die
-längsten Pausen aus dem mpv-Protokoll („Player-Pause 1“ bis 6, ab 20 ms) und
-Momente, in denen die App stand („App stand still“, ab 30 ms), zum
-Abfotografieren.
+Am Fernseher lässt sich nichts kopieren. Dort nimmt die Anzeige die ganze Breite
+ein und zeigt weniger in größerer Schrift (`tv_debug_card.dart`), zum
+Abfotografieren: links die Schritte ab 5 ms, rechts Build-Nummer, Vorwärm-Stand,
+Datei, die drei längsten Pausen aus dem mpv-Protokoll (ab 20 ms) und Momente, in
+denen die App stand (ab 30 ms).
 
 Auf Android-Handys und -Tablets zeigen beide Anzeigen nur das Wichtigste
 (`phone_debug_card.dart`): Startzeit (so groß wie die Dauer im Player), Ton,
@@ -219,6 +220,15 @@ nur rund um Pausen ab 8 ms drin. Die Datei wird nach dem Lesen gelöscht.
   Antwort zu warten; eine abgelehnte steht im Protokoll. Die Bildfläche entsteht
   schon währenddessen und mit `video-size-hint` gleich in der Größe des Bildes.
   Sonst ändert Android sie unter dem ersten Bild und hält dabei die App auf.
+- **Erst öffnen, dann aufbauen (Fernseher, mpv)**: Die Bedienelemente entstehen
+  erst, wenn die Datei geöffnet wird (`_showPlayerOnTv`); Mediensteuerung,
+  Vollbild und Wachhalten kommen nach dem ersten Bild. Beides hält sonst die App
+  auf, die das Bild zeigen muss.
+- **Dolby-Ausgang vorwärmen (Fernseher)**: Den Ausgang für durchgeleitetes AC3
+  zu öffnen dauerte auf einem Fire TV beim ersten Mal 460 ms, und mpv zeigt
+  solange kein Bild. `warmUpPlayer` öffnet ihn beim App-Start zweimal kurz und
+  misst dabei („Dolby 1. Mal/2. Mal“). Ein Video wartet, bis das vorbei ist, weil
+  es nur einen solchen Ausgang gibt.
 - **Bild vor Ton**: Das Bild erscheint, sobald mpv die Bildgröße meldet
   (`dwidth`, kommt genau mit dem ersten Bild), nicht erst mit
   `playback-restart`, wenn auch der Ton gefüllt ist (`_revealPicture`). Als
