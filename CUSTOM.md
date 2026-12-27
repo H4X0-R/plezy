@@ -203,10 +203,19 @@ nur rund um Pausen ab 8 ms drin. Die Datei wird nach dem Lesen gelöscht.
   Teile der Datei, die der Start braucht: den Kopf (512 KB, bei H.264 4 MB,
   weil mpv dort zuerst ein Bild sucht), Index, Kapitel und Tags am Ende (bis
   8 MB) und 2,5 s Film nach der mittleren Bitrate (4 bis 20 MB, Fernseher 3 bis
-  10 MB), von vorn oder ab dem Keyframe der Fortsetzen-Stelle. Ohne MKV-Index
-  stattdessen das Ende (4 MB) und den Anfang, die Stelle entfällt. Bricht es
-  ab, zählt, was schon da ist. Index: `lib/utils/mkv_cues.dart`, Lesen:
+  10 MB), von vorn oder ab dem Keyframe der Fortsetzen-Stelle. Bricht es ab,
+  zählt, was schon da ist. Index: `lib/utils/mkv_cues.dart`, Lesen:
   `lib/services/media_file_warmer.dart`.
+  - MP4/MOV (`lib/utils/mp4_index.dart`): der ganze Index (`moov`, bis 16 MB,
+    vor oder hinter dem Video), was hinter dem Video steht, Kapiteltitel und
+    Untertitelzeilen aus dem Videoteil und 2,5 s Film ab dem Keyframe, aus dem
+    Index genau berechnet, mindestens so viel wie bei MKV. FFmpeg überspringt
+    in MP4 Lücken bis 8 MB nicht, sondern liest sie mit; vor der Stelle werden
+    sie deshalb gefüllt.
+  - Andere Dateien und MP4 aus Fragmenten (`moof`): nur das Ende (4 MB) und der
+    Anfang, die Fortsetzen-Stelle entfällt.
+  - Tests: `test/utils/mp4_index_test.dart`,
+    `test/services/media_file_warmer_test.dart`.
   - Detailseite: der Titel, den „Abspielen“ starten würde. Hängt an der Suche
     hinter der Ton-/Untertitelzeile neben den Knöpfen; wo die Zeile keinen Platz
     hat (Handy), stößt `_lookUpPlaybackTarget` sie an.

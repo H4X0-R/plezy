@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../utils/mkv_cues.dart';
+import '../utils/mp4_index.dart';
 import 'start_cache.dart';
 
 /// Custom fork: reads the parts of a video file that playback needs first into
@@ -32,7 +33,22 @@ class MediaFileWarmer {
   static const int _maxCuesBytes = 8 * _mb;
   static const int _cuesProbeBytes = 256 * 1024;
 
-  /// The end of a file that is not Matroska, where others keep their index.
+  /// The index of an MP4 file: 1 to 10 MB for a film.
+  static const int _maxMoovBytes = 16 * _mb;
+
+  /// Read at each box of an MP4 file, the small ones with their content, and
+  /// how many of them are looked at.
+  static const int _boxProbeBytes = 64 * 1024;
+  static const int _maxBoxes = 32;
+
+  /// Chapter titles and the like, a few hundred bytes as a rule.
+  static const int _maxOpeningBytes = 8 * _mb;
+
+  /// FFmpeg reads on to a place further back in an MP4 file, instead of
+  /// asking for it, when it is no further than this.
+  static const int _shortWay = 8 * _mb;
+
+  /// The end of any other file, where most keep their index.
   static const int _otherTailBytes = 4 * _mb;
 
   /// How much playing time from the resume position on is worth having: enough
@@ -46,13 +62,15 @@ class MediaFileWarmer {
   /// For devices short of memory.
   final bool small;
 
+  int get _maxPlayBytes => small ? 10 * _mb : 20 * _mb;
+
   /// Bytes for [_ahead] at the mean bit rate of the file.
   int _playBytes = 8 * _mb;
 
   int _playBytesFor(int size, Duration? length) {
     if (length == null || length.inSeconds < 60) return small ? 4 * _mb : 8 * _mb;
     final bytes = size * _ahead.inMilliseconds ~/ length.inMilliseconds;
-    return small ? bytes.clamp(3 * _mb, 10 * _mb) : bytes.clamp(4 * _mb, 20 * _mb);
+    return bytes.clamp((small ? 3 : 4) * _mb, _maxPlayBytes);
   }
 
   final Completer<void> _abort = Completer<void>();
@@ -79,9 +97,9 @@ class MediaFileWarmer {
   }
 
   /// Reads the header of the file, what lies behind the video and the first
-  /// seconds from [position]. A file without a Matroska index has its end read
-  /// instead, and no place to resume from: guessing one from the file size
-  /// would mostly read the wrong one. [length] is the playing time of the
+  /// seconds from [position]. A file without a Matroska or MP4 index has its
+  /// end read instead, and no place to resume from: guessing one from the file
+  /// size would mostly read the wrong one. [length] is the playing time of the
   /// file. Throws when the server does not play along.
   Future<void> run({Duration position = Duration.zero, Duration? length}) async {
     await _ensure(0, _probeBytes);
@@ -92,6 +110,8 @@ class MediaFileWarmer {
 
     var mkv = MkvHead.parse(_bytes(0, _probeBytes));
     if (mkv == null) {
+      final index = await _readMp4Index(size);
+      if (isCancelled || (index != null && await _readMp4(index, position))) return;
       await _ensure(math.max(0, size - _otherTailBytes), size);
       if (!isCancelled) await _ensure(0, resuming ? _avcHeadBytes : _playBytes);
       return;
@@ -136,6 +156,67 @@ class MediaFileWarmer {
     await _ensure(start, start + length);
     final cues = _bytes(start, start + length);
     return cues.length < length ? null : cues;
+  }
+
+  /// Goes through an MP4 file from box to box like the player, which wants to
+  /// see what follows the video even when it has the index already.
+  Future<Mp4Index?> _readMp4Index(int size) async {
+    if (!Mp4Box.startsFile(_bytes(0, Mp4Box.headerBytes))) return null;
+    Mp4Index? index;
+    var at = 0;
+    var behindVideo = false;
+    for (var i = 0; i < _maxBoxes && at < size; i++) {
+      // Behind the video follows the index, or little: one request for all.
+      await _ensure(at, behindVideo && size - at <= _maxMoovBytes ? size : math.min(at + _boxProbeBytes, size));
+      if (isCancelled) return null;
+      final box = Mp4Box.read(_bytes(at, at + Mp4Box.headerBytes), offset: at, fileSize: size);
+      if (box == null) break;
+      if (box.type == Mp4Box.moof) return null;
+      if (box.type == Mp4Box.moov) {
+        if (box.length > _maxMoovBytes) return null;
+        // With what the player reads next, for a request less.
+        await _ensure(at, math.min(box.end + _boxProbeBytes, size));
+        if (isCancelled) return null;
+        index = Mp4Index.parse(_bytes(at, box.end));
+        if (index == null) return null;
+      }
+      behindVideo = box.type == Mp4Box.mdat;
+      at = box.end;
+    }
+    return index;
+  }
+
+  /// Reads what playing from [position] takes. False when the index does not
+  /// tell.
+  Future<bool> _readMp4(Mp4Index index, Duration position) async {
+    final parts = index.locate(position, ahead: _ahead);
+    if (parts == null) return false;
+    var left = _maxOpeningBytes;
+    for (final part in index.readOnOpening) {
+      left -= part.end - part.start;
+      if (left < 0) break;
+      await _ensure(part.start, part.end);
+    }
+    if (isCancelled) return true;
+    final resuming = position > Duration.zero;
+    final picture = parts.first;
+    final head = entry.availableFrom(0);
+    final start = picture.start > head && picture.start - head <= _shortWay ? head : picture.start;
+    // More where the film is denser than on average.
+    final end = picture.end.clamp(picture.start + _playBytes, picture.start + _maxPlayBytes);
+    if (resuming) {
+      entry.forgetResumeOutside(
+        parts.fold(start, (first, part) => math.min(first, part.start)),
+        parts.fold(end, (last, part) => math.max(last, part.end)),
+      );
+      resumeRange = (start: start, end: end);
+    }
+    await _ensure(start, end, resume: resuming);
+    for (final part in parts.skip(1)) {
+      final near = part.end < start && start - part.end <= _shortWay;
+      await _ensure(part.start, near ? start : math.min(part.end, part.start + _maxPlayBytes), resume: resuming);
+    }
+    return true;
   }
 
   Uint8List _bytes(int start, int end) {
