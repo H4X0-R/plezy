@@ -137,15 +137,23 @@ Karte live jeden Schritt und seine Dauer, danach stehen die Werte als Abschnitt
   `mpv_shader_cache` im App-Cache-Ordner. libmpv läuft ohne eigenen
   Konfigurationsordner und hätte sonst keinen Cache. Eine Zeile in der eigenen
   mpv-Konfiguration hat Vorrang.
+- **Fortsetzen ab Keyframe (mpv)**: Der erste Start mit gespeicherter Position
+  bekommt `hr-seek=no` als Datei-Option (`startAtKeyframe`) und beginnt damit
+  ein paar Sekunden früher, statt bis zur Stelle unsichtbar zu dekodieren. Nach
+  dem ersten Bild steht `hr-seek` wieder auf `default`. Nicht bei Tonspur-,
+  Untertitel- oder Qualitätswechsel, Watch Together, ausdrücklich verlangter
+  Position, ExoPlayer oder eigener `hr-seek`-Zeile.
 - **Vorwärmen (alle Geräte)**: `lib/services/playback_prewarmer.dart` lässt den
   Server die Teile der Datei lesen, die der Start braucht: Anfang (8 MB, beim
-  Fortsetzen 2 MB), Ende (4 MB) und die Fortsetzen-Stelle (bis 10 s weiter,
-  höchstens 24 MB). Die Stelle kommt aus dem MKV-Index (`lib/utils/mkv_cues.dart`);
-  ohne Index entfällt sie. Lesen: `lib/services/media_file_warmer.dart`.
+  Fortsetzen 2 MB), MKV-Index und die Fortsetzen-Stelle daraus (bis 2 s weiter,
+  höchstens 6 MB). Ohne MKV-Index stattdessen das Ende (4 MB), die Stelle
+  entfällt. Index: `lib/utils/mkv_cues.dart`, Lesen:
+  `lib/services/media_file_warmer.dart`.
   - Detailseite: der Titel, den „Abspielen“ starten würde.
   - Startseite, sobald sie geladen ist: nacheinander die ersten 5 Titel in
     „Weiterschauen“. Fernseher und PC: Die Karte, die 500 ms Fokus hat (am PC
-    auch unter der Maus), kommt als Nächstes dran.
+    auch unter der Maus), kommt sofort dran; der dafür unterbrochene Titel
+    gleich danach.
   - Nur Plex im Heimnetz und Originalqualität, nicht über Mobilfunk, nicht bei
     Downloads. Dieselbe Datei frühestens nach 30 Minuten wieder, außer Datei
     oder Fortsetzen-Stelle haben sich geändert.

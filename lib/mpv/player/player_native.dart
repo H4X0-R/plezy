@@ -378,6 +378,10 @@ class PlayerNative extends PlayerBase {
   /// [startLivePlaylistFromBeginning] makes mpv start server-positioned live
   /// HLS at its first available segment instead of FFmpeg's default live position.
   /// It applies only to this live open, preserving later opens' defaults.
+  ///
+  /// [startAtKeyframe] begins at the keyframe before the start position
+  /// instead of decoding up to it unseen. It stays with this file, seeks
+  /// included, until `hr-seek` is written.
   @override
   Future<int?> open(
     Media media, {
@@ -387,6 +391,7 @@ class PlayerNative extends PlayerBase {
     Duration? timelineDuration,
     Duration timelineOffset = Duration.zero,
     bool startLivePlaylistFromBeginning = false,
+    bool startAtKeyframe = false,
   }) async {
     if (_nativeCoreUnavailable) return null;
     await _ensureInitialized();
@@ -423,6 +428,7 @@ class PlayerNative extends PlayerBase {
         isLive: isLive,
         externalSubtitles: externalSubtitles,
         startLivePlaylistFromBeginning: startLivePlaylistFromBeginning,
+        startAtKeyframe: startAtKeyframe,
       );
     } catch (_) {
       // Nothing loaded: no `start-file` will release the track-list gate, and
@@ -462,6 +468,7 @@ class PlayerNative extends PlayerBase {
     required bool isLive,
     required List<SubtitleTrack>? externalSubtitles,
     required bool startLivePlaylistFromBeginning,
+    required bool startAtKeyframe,
   }) async {
     if (!audioOnly) await setVisible(true);
 
@@ -536,6 +543,8 @@ class PlayerNative extends PlayerBase {
       // offset. FFmpeg's default (-3) can skip much of it before decoding.
       // Keep this file-local and append so other demuxer options survive.
       if (isLive && startLivePlaylistFromBeginning) 'demuxer-lavf-o-append=live_start_index=0',
+      // Custom fork: file-local like the rest, so no later file inherits it.
+      if (startAtKeyframe && startPosition.inSeconds > 0) 'hr-seek=no',
       // A live stream arrives at 1x, so mpv's defaults — start at the first
       // decodable frame, leave a stall once 1 s is buffered — ride the live
       // edge with one segment of headroom and stall on every segment that

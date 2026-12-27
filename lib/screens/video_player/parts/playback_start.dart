@@ -301,6 +301,8 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
         primarySubtitleTranscoding: () => _isTranscoding,
         ensureAudioFocus: ensureAudioFocus,
         clearFirstFrameForOpen: true,
+        // An explicitly requested position is meant exactly.
+        startAtKeyframe: widget.initialPosition == null,
         deferAutomotiveStart: true,
         beforeColorHint: () async {
           // Request audio focus before starting playback (Android)

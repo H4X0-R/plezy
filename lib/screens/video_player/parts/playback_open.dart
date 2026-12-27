@@ -881,6 +881,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     Map<String, String>? headers,
     required bool play,
     List<SubtitleTrack>? externalSubtitlesAtOpen,
+    bool startAtKeyframe = false,
     required bool Function() shouldContinue,
     void Function()? onOpening,
     void Function()? onOpened,
@@ -920,18 +921,35 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       _transportFaultSeen = false;
       onOpening?.call();
       trace.step('Stream öffnen und Datei lesen');
+      // The last word on the vehicle and the resume profile picker, taken here because this is
+      // the only place media actually starts: callers decide `play` before awaiting resolve,
+      // tuning and track work, and a car that starts driving in between has already spent its
+      // restriction pausing the outgoing item. `DD-3` allows video no exemption, and the gated
+      // resume paths start it once parked.
+      final playNow = shouldPlay && automotivePlaybackAllowedNow() && !_playbackHeldForProfileSelection;
+      if (startAtKeyframe && player is PlayerNative) {
+        return player.open(
+          media,
+          play: playNow,
+          externalSubtitles: externalSubtitles,
+          timelineDuration: timing.timelineDuration,
+          timelineOffset: timing.timelineOffset,
+          startAtKeyframe: true,
+        );
+      }
       return player.open(
         media,
-        // The last word on the vehicle and the resume profile picker, taken here because this is
-        // the only place media actually starts: callers decide `play` before awaiting resolve,
-        // tuning and track work, and a car that starts driving in between has already spent its
-        // restriction pausing the outgoing item. `DD-3` allows video no exemption, and the gated
-        // resume paths start it once parked.
-        play: shouldPlay && automotivePlaybackAllowedNow() && !_playbackHeldForProfileSelection,
+        play: playNow,
         externalSubtitles: externalSubtitles,
         timelineDuration: timing.timelineDuration,
         timelineOffset: timing.timelineOffset,
       );
+    }
+
+    // Custom fork: the coarse seek is for the start only. Registered before the
+    // open, so it runs ahead of everything else waiting for the first frame.
+    if (startAtKeyframe && player is PlayerNative) {
+      unawaited(outcome.firstFrame.then((_) => _restoreExactSeeking(player)));
     }
 
     try {
@@ -971,6 +989,14 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     }
     await _applyNativeSubtitleStyle(player, settingsService);
     return _MediaOpenResult(didOpen: true, sidecarFallbackUsed: sidecarFallbackUsed);
+  }
+
+  Future<void> _restoreExactSeeking(Player player) async {
+    try {
+      await player.setProperty('hr-seek', 'default');
+    } catch (e) {
+      appLogger.w('Exact seeking not restored after the start', error: e);
+    }
   }
 
   /// Shared orchestration for opening a resolved source on the live player:
@@ -1056,6 +1082,9 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     // reload-only extra staleness re-checks (right after the frame-rate plan
     // and right after track application); the start flow has none there.
     bool Function()? staleGuard,
+    // start-only, custom fork: resume from the keyframe before the saved
+    // position, which spares decoding up to it before the first picture.
+    bool startAtKeyframe = false,
     // start-only: audio focus + resume-position resolution between the
     // frame-rate reset and the GL color-transfer hint. Return false to abort.
     Future<bool> Function()? beforeColorHint,
@@ -1154,6 +1183,13 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
         headers: headers,
         play: deferAutomotiveStart ? shouldAutoPlay && !PlatformDetector.isAutomotive() : shouldAutoPlay,
         externalSubtitlesAtOpen: openSubtitleSelection.sidecarsAtOpen,
+        // A room needs everyone at the same position, and a line of the
+        // viewer's own mpv config wins.
+        startAtKeyframe:
+            startAtKeyframe &&
+            !wtOwnsStart &&
+            (resumePosition() ?? Duration.zero) > Duration.zero &&
+            !_appliedCustomMpvConfig.containsKey('hr-seek'),
         shouldContinue: isCurrent,
         onOpening: onOpening,
         onOpened: onOpened,

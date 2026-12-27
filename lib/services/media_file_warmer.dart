@@ -21,10 +21,10 @@ class MediaFileWarmer {
   static const int headBytes = 8 * _mb;
   static const int headBytesWhenResuming = 2 * _mb;
   static const int tailBytes = 4 * _mb;
-  static const int maxResumeBytes = 24 * _mb;
+  static const int maxResumeBytes = 6 * _mb;
 
   /// How much playing time past the resume position is worth having.
-  static const Duration _resumeAhead = Duration(seconds: 10);
+  static const Duration _resumeAhead = Duration(seconds: 2);
 
   /// Kept from the start of the file to find the index.
   static const int _keptHeadBytes = 1 * _mb;
@@ -50,29 +50,36 @@ class MediaFileWarmer {
     if (!_abort.isCompleted) _abort.complete();
   }
 
-  /// Reads start and end of the file and, for a [position] past the start, the
-  /// place playback resumes from. Throws when the server does not play along.
+  /// Reads the start of the file, its index and, for a [position] past the
+  /// start, the place playback resumes from. A file without a Matroska index
+  /// has its end read instead, where other formats often keep theirs. Throws
+  /// when the server does not play along.
   Future<void> run({Duration position = Duration.zero}) async {
     final resuming = position > Duration.zero;
     final headLength = resuming ? headBytesWhenResuming : headBytes;
-    final head = await _read(0, headLength, keep: resuming ? _keptHeadBytes : 0);
+    final head = await _read(0, headLength, keep: _keptHeadBytes);
     final size = _fileSize;
     if (size == null || isCancelled) return;
 
-    final tailStart = math.max(headLength, size - tailBytes);
-    if (tailStart < size) await _read(tailStart, size - tailStart);
-    if (!resuming || isCancelled) return;
+    final index = await _readIndex(head, size);
+    if (isCancelled) return;
+    if (index == null) {
+      final tailStart = math.max(headLength, size - tailBytes);
+      if (tailStart < size) await _read(tailStart, size - tailStart);
+      return;
+    }
+    if (!resuming) return;
 
-    final range = await _locate(head, position, size);
-    if (range == null || isCancelled) return;
-    resumeRange = range;
-    await _read(range.start, range.end - range.start);
+    // Without an index the place would be a guess, mostly a wrong one.
+    final found = index.mkv.locate(index.cues, position, ahead: _resumeAhead);
+    if (found == null || found.start >= size) return;
+    final end = math.min(math.min(found.end ?? size, size), found.start + maxResumeBytes);
+    resumeRange = (start: found.start, end: end);
+    await _read(found.start, end - found.start);
   }
 
-  /// Where [position] lies according to the file's own index. Null for
-  /// anything but a Matroska file with Cues: guessing from the file size would
-  /// mostly read the wrong place.
-  Future<({int start, int end})?> _locate(Uint8List head, Duration position, int size) async {
+  /// The Cues of a Matroska file; null for anything else.
+  Future<({MkvHead mkv, Uint8List cues})?> _readIndex(Uint8List head, int size) async {
     final mkv = MkvHead.parse(head);
     final cuesOffset = mkv?.cuesOffset;
     if (mkv == null || cuesOffset == null || cuesOffset >= size) return null;
@@ -84,12 +91,9 @@ class MediaFileWarmer {
     if (length > cues.length) {
       final rest = await _read(cuesOffset + cues.length, length - cues.length, keep: length - cues.length);
       cues = (BytesBuilder(copy: false)..add(cues)..add(rest)).takeBytes();
+      if (cues.length < length) return null;
     }
-
-    final found = mkv.locate(cues, position, ahead: _resumeAhead);
-    if (found == null || found.start >= size) return null;
-    final end = math.min(math.min(found.end ?? size, size), found.start + maxResumeBytes);
-    return (start: found.start, end: end);
+    return (mkv: mkv, cues: cues);
   }
 
   /// Reads [length] bytes from [start] block by block and returns the first

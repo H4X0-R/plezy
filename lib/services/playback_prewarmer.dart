@@ -45,6 +45,9 @@ class PlaybackPrewarmer {
   final Map<String, ({DateTime at, String file, Duration position})> _warmed = {};
   _PrewarmJob? _job;
 
+  /// Counts every [cancel], for work that was under way when it was called.
+  int _stops = 0;
+
   /// Reads the files of [items] in the background, in that order. While a pass
   /// of the same [owner] runs, only what is still waiting is replaced.
   void start(BuildContext context, {required Object owner, required List<MediaItem> items}) {
@@ -59,7 +62,8 @@ class PlaybackPrewarmer {
         ..addAll(
           targets.where(
             (target) =>
-                target.item.globalKey != running.current && !first.any((f) => f.item.globalKey == target.item.globalKey),
+                target.item.globalKey != running.current?.item.globalKey &&
+                !first.any((f) => f.item.globalKey == target.item.globalKey),
           ),
         );
       return;
@@ -69,29 +73,43 @@ class PlaybackPrewarmer {
     if (targets.isNotEmpty) _begin(owner, targets);
   }
 
-  /// Puts [item] next in line, right after the file being read.
+  /// Reads [item] now. A file being read is interrupted for it and comes again
+  /// right after; an [item] that is already warm interrupts nothing.
   void prioritize(BuildContext context, {required Object owner, required MediaItem item}) {
-    final targets = _targets(context, [item]);
-    if (targets.isEmpty) return;
+    final target = _targets(context, [item]).firstOrNull;
+    if (target != null) unawaited(_prioritize(owner, target));
+  }
+
+  Future<void> _prioritize(Object owner, _PrewarmTarget target) async {
+    final stops = _stops;
+    final version = await resolveSavedMediaVersionFor(target.item);
+    // The page was left or a video started in the meantime.
+    if (stops != _stops || _isWarm(target, version)) return;
     final running = _job;
     if (running == null) {
-      _begin(owner, targets);
+      _begin(owner, [target]);
       return;
     }
-    if (!identical(running.owner, owner) || running.current == item.globalKey) return;
-    running.prioritized = item.globalKey;
-    running.waiting
-      ..removeWhere((target) => target.item.globalKey == item.globalKey)
-      ..insertAll(0, targets);
+    final itemKey = target.item.globalKey;
+    final current = running.current;
+    if (!identical(running.owner, owner) || current?.item.globalKey == itemKey) return;
+    running
+      ..prioritized = itemKey
+      ..waiting.removeWhere((waiting) => waiting.item.globalKey == itemKey)
+      ..waiting.insertAll(0, [target, ?current?.again()]);
+    current?.interrupted = true;
+    running.warmer?.cancel();
   }
 
   /// Stops the reading [owner] started, e.g. when its page is left.
   void cancel(Object owner) {
+    _stops++;
     if (identical(_job?.owner, owner)) cancelAll();
   }
 
   /// Stops everything at once: a starting video needs the line for itself.
   void cancelAll() {
+    _stops++;
     final job = _job;
     _job = null;
     job?.cancel();
@@ -131,19 +149,23 @@ class PlaybackPrewarmer {
     var failures = 0;
     while (!job.isCancelled && failures < _maxFailures && job.waiting.isNotEmpty) {
       final target = job.waiting.removeAt(0);
-      job.current = target.item.globalKey;
+      job.current = target;
       failures = await _read(job, target) ? 0 : failures + 1;
       job.current = null;
     }
     if (identical(_job, job)) _job = null;
   }
 
-  bool _isWarm(String key, String file, Duration position) {
-    final last = _warmed[key];
+  static String _keyOf(_PrewarmTarget target, ResolvedMediaVersionPreference? version) =>
+      '${target.item.globalKey}:${version?.index ?? 0}:${version?.sourceId}';
+
+  bool _isWarm(_PrewarmTarget target, ResolvedMediaVersionPreference? version) {
+    final last = _warmed[_keyOf(target, version)];
     if (last == null || DateTime.now().difference(last.at) >= _again) return false;
+    final file = _fileOf(target.item, version?.index ?? 0);
     // Rows from some lists do not name the file.
     final sameFile = last.file.isEmpty || file.isEmpty || last.file == file;
-    return sameFile && (last.position - position).abs() < _samePosition;
+    return sameFile && (last.position - target.position).abs() < _samePosition;
   }
 
   /// Names the file behind a version; Plex puts its time of change in there.
@@ -157,14 +179,12 @@ class PlaybackPrewarmer {
   Future<bool> _read(_PrewarmJob job, _PrewarmTarget target) async {
     final _PrewarmTarget(:client, :item, :position) = target;
     final clock = Stopwatch()..start();
+    bool stopped() => job.isCancelled || target.interrupted;
     try {
       // Same version, and the same request, as the player will use.
       final version = await resolveSavedMediaVersionFor(item);
-      if (job.isCancelled) return true;
+      if (stopped() || _isWarm(target, version)) return true;
       final versionIndex = version?.index ?? 0;
-      final key = '${item.globalKey}:$versionIndex:${version?.sourceId}';
-      final file = _fileOf(item, versionIndex);
-      if (_isWarm(key, file, position)) return true;
 
       final data = await client.getVideoPlaybackData(
         item.id,
@@ -173,7 +193,7 @@ class PlaybackPrewarmer {
         preferredVersionSignature: version?.signature,
         position: position > Duration.zero ? position : null,
       );
-      if (job.isCancelled || !data.hasValidVideoUrl) return true;
+      if (stopped() || !data.hasValidVideoUrl) return true;
       final uri = Uri.parse(data.videoUrl!);
       if (!isHomeNetworkHost(uri.host)) return true;
 
@@ -185,8 +205,12 @@ class PlaybackPrewarmer {
         final warmer = MediaFileWarmer(client: httpClient, uri: uri, headers: client.streamHeaders);
         job.warmer = warmer;
         await warmer.run(position: inFile > Duration.zero ? inFile : Duration.zero);
-        if (job.isCancelled) return true;
-        _warmed[key] = (at: DateTime.now(), file: file, position: position);
+        if (stopped()) return true;
+        _warmed[_keyOf(target, version)] = (
+          at: DateTime.now(),
+          file: _fileOf(item, versionIndex),
+          position: position,
+        );
         appLogger.d(
           'Prewarmed item ${item.id}: ${warmer.bytesRead ~/ (1024 * 1024)} MB in ${clock.elapsedMilliseconds} ms '
           '(resume position: ${warmer.resumeRange != null})',
@@ -197,7 +221,7 @@ class PlaybackPrewarmer {
       }
       return true;
     } catch (e, stackTrace) {
-      if (job.isCancelled) return true;
+      if (stopped()) return true;
       appLogger.d('Prewarming item ${item.id} failed', error: e, stackTrace: stackTrace);
       return false;
     }
@@ -205,11 +229,16 @@ class PlaybackPrewarmer {
 }
 
 class _PrewarmTarget {
-  const _PrewarmTarget(this.client, this.item, this.position);
+  _PrewarmTarget(this.client, this.item, this.position);
 
   final PlexClient client;
   final MediaItem item;
   final Duration position;
+
+  /// Stopped for another card; a copy of it waits in line.
+  bool interrupted = false;
+
+  _PrewarmTarget again() => _PrewarmTarget(client, item, position);
 }
 
 class _PrewarmJob {
@@ -218,8 +247,8 @@ class _PrewarmJob {
   final Object owner;
   final List<_PrewarmTarget> waiting = [];
 
-  /// The item being read.
-  String? current;
+  /// The one being read.
+  _PrewarmTarget? current;
 
   /// The item [PlaybackPrewarmer.prioritize] last moved to the front.
   String? prioritized;
