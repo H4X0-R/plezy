@@ -185,18 +185,21 @@ nur rund um Pausen ab 8 ms drin. Die Datei wird nach dem Lesen gelöscht.
   Player bereit, dessen Bildausgabe (Direct3D, Fenster) schon steht
   (`force-window=yes` im unsichtbaren Videofenster). Nach dem Vorwärmen spielt
   er den Filmanfang einmal unsichtbar und ohne Ton aus dem Speicher an
-  („Generalprobe“, einmal je Bildart und Fenstergröße), damit Shader,
-  Grafiktreiber und Decoder warm sind. Die Player-Seite holt ihn mit `take()`.
-  Nach einem Fehlstart wird er bis zum nächsten App-Start nicht mehr benutzt,
-  ebenso bei eigenen mpv-Zeilen zu `vo`, `gpu-…`, `d3d11-…`.
+  („Generalprobe“, je Player einmal pro Bildart), damit Shader, Grafiktreiber
+  und Decoder warm sind. Die Player-Seite holt ihn mit `take()`. Nach einem
+  Fehlstart gibt es bis zum nächsten App-Start keinen mehr, ebenso bei eigenen
+  mpv-Zeilen zu `vo`, `gpu-…`, `d3d11-…`; nach dem Ruhezustand wird er neu
+  gemacht. Abschalten: `force-window=no` in die eigene mpv-Konfiguration.
 - **Bild vor Ton**: Das Bild erscheint, sobald mpv die Bildgröße meldet
   (`dwidth`, kommt genau mit dem ersten Bild), nicht erst mit
-  `playback-restart`, wenn auch der Ton gefüllt ist (`pictureShown`). Ambiente-
-  Licht und Shader-Prüfung kommen einen Moment später dazu.
+  `playback-restart`, wenn auch der Ton gefüllt ist (`_revealPicture`). Als
+  gestartet gilt das Video erst dann; fällt der Ton aus, kommt also weiter die
+  Fehlermeldung. Ambiente-Licht kommt einen Moment nach dem Bild dazu.
 - **Tonspur beim Öffnen**: `expectedAudioTrackNumber`
   (`lib/services/playback_track_preview.dart`) sagt voraus, welche Spur die
   Auswahl nehmen wird, und gibt sie `loadfile` als `aid` mit. Sonst startet mpv
-  mit der Standardspur und richtet den Ton zweimal ein.
+  mit der Standardspur und richtet den Ton zweimal ein. Fehlt die Spur in der
+  Datei, wählt mpv nach dem ersten Bild selbst.
 - **mpv-Skripte aus (Windows, Linux)**: Konsole, Statistik und Menüs von mpv
   werden nicht mehr geladen (`shared/mpv/mpv_player_common.h`), wie auf Android.
 - **Vorwärmen (alle Geräte)**: `lib/services/playback_prewarmer.dart` liest die

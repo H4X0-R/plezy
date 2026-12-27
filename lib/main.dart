@@ -107,6 +107,7 @@ import 'utils/storage_failure.dart';
 import 'services/base_shared_preferences_service.dart';
 import 'services/prefs_recovery.dart';
 import 'services/sensitive_prefs.dart';
+import 'services/spare_player.dart';
 import 'services/startup_diagnostics.dart';
 import 'utils/dialogs.dart';
 import 'widgets/dialog_action_button.dart';
@@ -1492,6 +1493,8 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
     } catch (e, st) {
       appLogger.w('Video shutdown did not complete before exit', error: e, stackTrace: st);
     }
+    // Custom fork: the one in reserve has a window and a decoder open too.
+    await SparePlayer.instance.close().timeout(const Duration(seconds: 2), onTimeout: () {});
 
     _syncDebounce?.cancel();
     await _watchStateSubscription?.cancel();

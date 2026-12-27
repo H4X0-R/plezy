@@ -29,6 +29,12 @@ class FirstFrameGate {
     uiReady.value = true;
   }
 
+  /// Custom fork: the picture is on screen, but the open is not proven yet;
+  /// [markReady] follows once it plays.
+  void showPicture() {
+    uiReady.value = true;
+  }
+
   /// A new open is about to produce its own first frame; show the spinner.
   void resetUiForOpen() {
     uiReady.value = false;

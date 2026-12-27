@@ -110,6 +110,10 @@ class PlaybackOpenOutcome {
   /// The backend that will play the file has loaded it.
   Future<bool> get fileLoaded => _fileLoaded.future;
 
+  /// Custom fork: whether [fileLoaded] has completed, for this attempt's file
+  /// or because the open is over.
+  bool get isFileLoaded => _fileLoaded.isCompleted;
+
   /// The backend rendered the file's first frame.
   Future<bool> get firstFrame => _firstFrame.future;
 

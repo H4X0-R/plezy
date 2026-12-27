@@ -23,8 +23,8 @@ import 'shader_service.dart';
 /// first behind it, and [rehearse] the second: it shows the start of a film
 /// once, unseen and without sound, from what was read ahead.
 ///
-/// The player page asks [take] for it and otherwise makes its own. A spare
-/// that failed once is not tried again until the app restarts.
+/// The player page asks [take] for it and otherwise makes its own. Once a
+/// spare has failed there are no more until the app restarts.
 class SparePlayer {
   SparePlayer._();
 
@@ -34,6 +34,7 @@ class SparePlayer {
   static const _settle = Duration(milliseconds: 1200);
   static const _maxPostponed = 10;
   static const _rehearsalLimit = Duration(seconds: 6);
+  static const _patience = Duration(seconds: 3);
 
   /// How long the picture runs on: some shaders are only built for the frames
   /// after the first, and an effect needs one to be drawn into.
@@ -41,7 +42,13 @@ class SparePlayer {
 
   /// Lines of the viewer's own mpv config that choose or shape the output.
   /// They are applied by the page, which would set the output up anew.
-  static const _outputOptions = ['vo', 'gpu-', 'd3d11-', 'opengl-', 'vulkan-', 'angle-', 'wid', 'force-window'];
+  static const _outputOptions = {'vo', 'wid', 'force-window'};
+  static const _outputOptionGroups = ['gpu-', 'd3d11-', 'opengl-', 'vulkan-', 'angle-'];
+
+  /// A longer pause between two ticks means the computer slept, and that the
+  /// output of the spare may be gone.
+  static const _tick = Duration(seconds: 20);
+  static const _slept = Duration(seconds: 60);
 
   Player? _player;
 
@@ -52,7 +59,15 @@ class SparePlayer {
   bool _givenUp = false;
   bool _rehearsing = false;
 
-  /// What [rehearse] has shown already.
+  /// The change to the player a rehearsal is waiting for.
+  Future<void>? _step;
+
+  /// The last player [take] handed over.
+  Player? _handedOver;
+  Timer? _ticker;
+  DateTime _lastTick = DateTime.now();
+
+  /// What [rehearse] has shown on this spare already.
   final Set<String> _rehearsed = {};
   Size _size = Size.zero;
   double _devicePixelRatio = 1;
@@ -78,7 +93,7 @@ class SparePlayer {
       if (PlaybackCoordinator.instance.hasVideoSession && _postponed++ < _maxPostponed) return _schedule(ready);
       final made = !PlaybackCoordinator.instance.hasVideoSession && await _create();
       if (!made && identical(_ready, ready)) _ready = null;
-      ready.complete(made);
+      if (!ready.isCompleted) ready.complete(made);
     });
   }
 
@@ -86,9 +101,13 @@ class SparePlayer {
     final settings = SettingsService.instanceOrNull;
     if (settings == null) return false;
     final ownConfig = SettingsService.parseMpvConfigText(settings.read(SettingsService.mpvConfigText));
-    if (ownConfig.keys.any((key) => _outputOptions.any(key.startsWith))) return false;
+    if (ownConfig.keys.any((key) => _outputOptions.contains(key) || _outputOptionGroups.any(key.startsWith))) {
+      return false;
+    }
 
     final player = _player = Player();
+    _rehearsed.clear();
+    _watch();
     try {
       final cache = Directory(
         '${(await getApplicationCacheDirectory()).path}${Platform.pathSeparator}mpv_shader_cache',
@@ -123,6 +142,20 @@ class SparePlayer {
     );
   }
 
+  /// Makes a new spare when the computer has slept.
+  void _watch() {
+    _ticker?.cancel();
+    _lastTick = DateTime.now();
+    _ticker = Timer.periodic(_tick, (_) {
+      final slept = _hasSlept;
+      _lastTick = DateTime.now();
+      if (!slept || _player == null || !(_ready?.isCompleted ?? false)) return;
+      unawaited(_discard().then((_) => prepare()));
+    });
+  }
+
+  bool get _hasSlept => DateTime.now().difference(_lastTick) > _slept;
+
   bool _isGone(Player player) => !identical(_player, player);
 
   /// Hands the spare over, or null when there is none in working order. The
@@ -133,37 +166,55 @@ class SparePlayer {
     final ready = _ready;
     _player = null;
     _ready = null;
+    _ticker?.cancel();
     if (player == null) {
       waiting?.cancel();
       if (ready != null && !ready.isCompleted) ready.complete(false);
       return null;
     }
-    final clean = _rehearsing ? await _clear(player) : true;
-    if (clean && ready != null && await ready.future && !player.disposed) return player;
-    try {
-      await player.dispose();
-    } catch (e) {
-      appLogger.d('Spare player not disposed', error: e);
+    // A spare that hangs must not hold the video up for good.
+    final usable =
+        ready != null &&
+        !_hasSlept &&
+        await ready.future.timeout(_patience, onTimeout: () => false) &&
+        (!_rehearsing || await _clear(player)) &&
+        !player.disposed;
+    if (usable) {
+      _handedOver = player;
+      return player;
     }
+    await _dispose(player);
     return null;
   }
 
-  /// No more spares: a video did not start with one.
-  void giveUp() {
+  /// A video did not start on [player]. If that was a spare, there are no more
+  /// of them.
+  void reportFailure(Player player) {
+    if (identical(player, _handedOver)) unawaited(close());
+  }
+
+  /// Ends this for good.
+  Future<void> close() {
     _givenUp = true;
     _timer?.cancel();
-    unawaited(_discard());
+    final ready = _ready;
+    if (_player == null && ready != null && !ready.isCompleted) ready.complete(false);
+    return _discard();
   }
 
   Future<void> _discard() async {
     final player = _player;
     _player = null;
     _ready = null;
-    if (player == null) return;
+    _ticker?.cancel();
+    if (player != null) await _dispose(player);
+  }
+
+  Future<void> _dispose(Player player) async {
     try {
-      await player.dispose();
+      await player.dispose().timeout(_patience);
     } catch (e) {
-      appLogger.d('Spare player not disposed', error: e);
+      appLogger.w('Spare player not disposed', error: e);
     }
   }
 
@@ -185,8 +236,9 @@ class SparePlayer {
     _rehearsing = true;
     try {
       await _fillWindow(player);
+      if (_isGone(player)) return;
       final shaders = ShaderService(player);
-      if (preset.isEnabled) await shaders.applyPreset(preset);
+      if (preset.isEnabled) await _doStep(shaders.applyPreset(preset));
       if (_isGone(player)) return;
       final shown = Future.any([
         player.streams.playbackRestart.first.then((_) => true),
@@ -212,12 +264,12 @@ class SparePlayer {
       _rehearsed.add(kind);
       await Future<void>.delayed(_runOn);
       if (_isGone(player)) return;
-      if (preset.isEnabled) await shaders.reapplyForContent();
+      if (preset.isEnabled) await _doStep(shaders.reapplyForContent());
       if (ambientLighting) {
         final width = double.tryParse(await player.getProperty('dwidth') ?? '');
         final height = double.tryParse(await player.getProperty('dheight') ?? '');
         if (width != null && height != null && height > 0 && !_isGone(player)) {
-          await AmbientLightingService(player).enable(width / height);
+          await _doStep(AmbientLightingService(player).enable(width / height));
         }
       }
       if (preset.isEnabled || ambientLighting) await Future<void>.delayed(_runOn);
@@ -230,10 +282,16 @@ class SparePlayer {
     }
   }
 
+  Future<void> _doStep(Future<void> step) =>
+      _step = step.then<void>((_) {}, onError: (Object e) => appLogger.d('Rehearsal without an effect', error: e));
+
   /// Ends a rehearsal and undoes its effects. False when the player does not
   /// come to rest.
   Future<bool> _clear(Player player) async {
     try {
+      // Several commands of its own; the last ones must not follow these.
+      await _step?.timeout(_patience);
+      _step = null;
       await player.command(['stop']);
       await player.command(['change-list', 'glsl-shaders', 'clr', '']);
       await player.setProperty('keepaspect', 'yes');

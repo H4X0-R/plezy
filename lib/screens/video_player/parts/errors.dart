@@ -268,6 +268,7 @@ extension _VideoPlayerErrorMethods on VideoPlayerScreenState {
     if (!_isCurrentPlaybackGeneration(generation, currentPlayer) || _firstFrame.rendered || _hasFatalPlaybackError) {
       return;
     }
+    SparePlayer.instance.reportFailure(currentPlayer);
     appLogger.w(
       'No load progress for ${VideoPlayerScreenState._openDeadline.inSeconds}s before the first frame — giving up on this open',
     );

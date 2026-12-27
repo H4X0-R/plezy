@@ -981,7 +981,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       unawaited(
         outcome.firstFrame
             .then((shown) async {
-              if (outcome.failed) SparePlayer.instance.giveUp();
+              if (outcome.failed) SparePlayer.instance.reportFailure(player);
               if (shown && !player.disposed) await player.setProperty('force-window', 'no');
             })
             .catchError((Object e) => appLogger.d('Output still kept without a file', error: e)),
@@ -992,6 +992,20 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     // open, so it runs ahead of everything else waiting for the first frame.
     if (startAtKeyframe && player is PlayerNative) {
       unawaited(outcome.firstFrame.then((_) => _restoreExactSeeking(player)));
+    }
+
+    // Custom fork: mpv plays without sound when the file lacks the track it was
+    // told to use, because the server's list is out of date.
+    if (audioTrack != null && player is PlayerNative) {
+      unawaited(
+        outcome.firstFrame
+            .then((shown) async {
+              if (!shown || player.disposed || await player.getProperty('aid') != 'no') return;
+              appLogger.w('Audio track $audioTrack is not in the file');
+              await player.setProperty('aid', 'auto');
+            })
+            .catchError((Object e) => appLogger.d('Audio track not checked', error: e)),
+      );
     }
 
     try {
@@ -1114,7 +1128,8 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     final cache = PlaybackPrewarmer.instance.cache;
     final source = Uri.tryParse(videoUrl);
     if (source == null || Platform.isIOS) return videoUrl;
-    final address = await cache.addressFor(source);
+    // The film must not wait for this, whatever happens to it.
+    final address = await cache.addressFor(source).timeout(const Duration(milliseconds: 500), onTimeout: () => null);
     if (address == null) {
       trace.noteOf(run, 'Aus dem Speicher', 'nein, alles von Plex');
       return videoUrl;
