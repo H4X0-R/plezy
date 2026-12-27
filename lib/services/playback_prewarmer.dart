@@ -21,55 +21,80 @@ import 'settings_service.dart';
 
 /// Custom fork: warms the files Play is likely to open next, so the picture
 /// comes up faster (see [MediaFileWarmer]): the title of a detail page and the
-/// Continue Watching row, whose cards play without a detail page.
+/// first cards of Continue Watching, which play without a detail page.
 ///
 /// One file at a time, only from a server in the home network, only files the
 /// player opens as they are. The page asking for it owns the reading: another
-/// page's request or [cancel] ends it.
+/// page's request, [cancel] or a starting video ends it.
 class PlaybackPrewarmer {
   PlaybackPrewarmer._();
 
   static final PlaybackPrewarmer instance = PlaybackPrewarmer._();
 
-  /// The server keeps the data in memory for a while; do not read it again.
-  static const _again = Duration(minutes: 10);
+  /// An unchanged file with an unchanged resume position is not read again
+  /// before this has passed.
+  static const _again = Duration(minutes: 30);
+
+  /// Resume positions this close share the data that was read.
+  static const _samePosition = Duration(seconds: 5);
 
   /// A server that fails this often in a row is left alone.
   static const _maxFailures = 2;
 
-  /// Item and version → when its file was last read completely.
-  final Map<String, DateTime> _warmedAt = {};
+  /// Item and version → what was last read completely.
+  final Map<String, ({DateTime at, String file, Duration position})> _warmed = {};
   _PrewarmJob? _job;
 
-  /// Reads the files of [items] in the background, in that order, after
-  /// [delay]. Asking again for the same items lets a running pass go on.
-  void start(
-    BuildContext context, {
-    required Object owner,
-    required List<MediaItem> items,
-    Duration delay = Duration.zero,
-  }) {
+  /// Reads the files of [items] in the background, in that order. While a pass
+  /// of the same [owner] runs, only what is still waiting is replaced.
+  void start(BuildContext context, {required Object owner, required List<MediaItem> items}) {
     final targets = _targets(context, items);
-    final key = targets.map((target) => '${target.item.globalKey}@${target.position.inSeconds}').join('|');
     final running = _job;
-    if (running != null && identical(running.owner, owner) && running.key == key) return;
+    if (running != null && identical(running.owner, owner)) {
+      // The card with focus keeps its place in front.
+      final first = running.waiting.where((target) => target.item.globalKey == running.prioritized).toList();
+      running.waiting
+        ..clear()
+        ..addAll(first)
+        ..addAll(
+          targets.where(
+            (target) =>
+                target.item.globalKey != running.current && !first.any((f) => f.item.globalKey == target.item.globalKey),
+          ),
+        );
+      return;
+    }
     running?.cancel();
     _job = null;
+    if (targets.isNotEmpty) _begin(owner, targets);
+  }
+
+  /// Puts [item] next in line, right after the file being read.
+  void prioritize(BuildContext context, {required Object owner, required MediaItem item}) {
+    final targets = _targets(context, [item]);
     if (targets.isEmpty) return;
-    final job = _job = _PrewarmJob(owner, key);
-    unawaited(
-      _runAll(job, targets, delay).whenComplete(() {
-        if (identical(_job, job)) _job = null;
-      }),
-    );
+    final running = _job;
+    if (running == null) {
+      _begin(owner, targets);
+      return;
+    }
+    if (!identical(running.owner, owner) || running.current == item.globalKey) return;
+    running.prioritized = item.globalKey;
+    running.waiting
+      ..removeWhere((target) => target.item.globalKey == item.globalKey)
+      ..insertAll(0, targets);
   }
 
   /// Stops the reading [owner] started, e.g. when its page is left.
   void cancel(Object owner) {
+    if (identical(_job?.owner, owner)) cancelAll();
+  }
+
+  /// Stops everything at once: a starting video needs the line for itself.
+  void cancelAll() {
     final job = _job;
-    if (job == null || !identical(job.owner, owner)) return;
     _job = null;
-    job.cancel();
+    job?.cancel();
   }
 
   /// The [items] the player would stream unchanged. Downloads, transcodes and
@@ -97,30 +122,53 @@ class PlaybackPrewarmer {
     return targets;
   }
 
-  Future<void> _runAll(_PrewarmJob job, List<_PrewarmTarget> targets, Duration delay) async {
-    if (delay > Duration.zero) await Future<void>.delayed(delay);
+  void _begin(Object owner, List<_PrewarmTarget> targets) {
+    final job = _job = _PrewarmJob(owner)..waiting.addAll(targets);
+    unawaited(_work(job));
+  }
+
+  Future<void> _work(_PrewarmJob job) async {
     var failures = 0;
-    for (final target in targets) {
-      if (job.isCancelled || failures >= _maxFailures) return;
-      failures = await _run(job, target) ? 0 : failures + 1;
+    while (!job.isCancelled && failures < _maxFailures && job.waiting.isNotEmpty) {
+      final target = job.waiting.removeAt(0);
+      job.current = target.item.globalKey;
+      failures = await _read(job, target) ? 0 : failures + 1;
+      job.current = null;
     }
+    if (identical(_job, job)) _job = null;
+  }
+
+  bool _isWarm(String key, String file, Duration position) {
+    final last = _warmed[key];
+    if (last == null || DateTime.now().difference(last.at) >= _again) return false;
+    // Rows from some lists do not name the file.
+    final sameFile = last.file.isEmpty || file.isEmpty || last.file == file;
+    return sameFile && (last.position - position).abs() < _samePosition;
+  }
+
+  /// Names the file behind a version; Plex puts its time of change in there.
+  static String _fileOf(MediaItem item, int versionIndex) {
+    final versions = item.mediaVersions;
+    if (versions == null || versionIndex < 0 || versionIndex >= versions.length) return '';
+    return versions[versionIndex].parts.map((part) => part.streamPath ?? '').join('|');
   }
 
   /// Returns false when the server did not answer as expected.
-  Future<bool> _run(_PrewarmJob job, _PrewarmTarget target) async {
+  Future<bool> _read(_PrewarmJob job, _PrewarmTarget target) async {
     final _PrewarmTarget(:client, :item, :position) = target;
     final clock = Stopwatch()..start();
     try {
       // Same version, and the same request, as the player will use.
       final version = await resolveSavedMediaVersionFor(item);
       if (job.isCancelled) return true;
-      final file = '${item.globalKey}:${version?.index ?? 0}:${version?.sourceId}';
-      final now = DateTime.now();
-      _warmedAt.removeWhere((_, at) => now.difference(at) >= _again);
-      if (_warmedAt.containsKey(file)) return true;
+      final versionIndex = version?.index ?? 0;
+      final key = '${item.globalKey}:$versionIndex:${version?.sourceId}';
+      final file = _fileOf(item, versionIndex);
+      if (_isWarm(key, file, position)) return true;
+
       final data = await client.getVideoPlaybackData(
         item.id,
-        mediaIndex: version?.index ?? 0,
+        mediaIndex: versionIndex,
         selectedMediaSourceId: version?.sourceId,
         preferredVersionSignature: version?.signature,
         position: position > Duration.zero ? position : null,
@@ -138,7 +186,7 @@ class PlaybackPrewarmer {
         job.warmer = warmer;
         await warmer.run(position: inFile > Duration.zero ? inFile : Duration.zero);
         if (job.isCancelled) return true;
-        _warmedAt[file] = now;
+        _warmed[key] = (at: DateTime.now(), file: file, position: position);
         appLogger.d(
           'Prewarmed item ${item.id}: ${warmer.bytesRead ~/ (1024 * 1024)} MB in ${clock.elapsedMilliseconds} ms '
           '(resume position: ${warmer.resumeRange != null})',
@@ -165,10 +213,16 @@ class _PrewarmTarget {
 }
 
 class _PrewarmJob {
-  _PrewarmJob(this.owner, this.key);
+  _PrewarmJob(this.owner);
 
   final Object owner;
-  final String key;
+  final List<_PrewarmTarget> waiting = [];
+
+  /// The item being read.
+  String? current;
+
+  /// The item [PlaybackPrewarmer.prioritize] last moved to the front.
+  String? prioritized;
   MediaFileWarmer? warmer;
   bool _cancelled = false;
 
@@ -176,6 +230,7 @@ class _PrewarmJob {
 
   void cancel() {
     _cancelled = true;
+    waiting.clear();
     warmer?.cancel();
   }
 }

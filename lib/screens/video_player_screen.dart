@@ -75,6 +75,7 @@ import '../services/preferred_audio_device.dart';
 import '../services/scoped_player_prefs.dart';
 import '../services/settings_service.dart';
 import '../services/playback_start_trace.dart';
+import '../services/playback_prewarmer.dart';
 import '../widgets/video_controls/widgets/performance_overlay/playback_start_card.dart';
 import '../services/sleep_timer_service.dart';
 import '../services/subtitle_preference.dart';
@@ -1396,6 +1397,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
   @override
   void initState() {
     super.initState();
+    PlaybackPrewarmer.instance.cancelAll();
     PlaybackCoordinator.instance.registerVideoSession(
       shutdown: _shutdownVideo,
       stopAndExit: _stopVideoAndExit,

@@ -143,10 +143,13 @@ Karte live jeden Schritt und seine Dauer, danach stehen die Werte als Abschnitt
   höchstens 24 MB). Die Stelle kommt aus dem MKV-Index (`lib/utils/mkv_cues.dart`);
   ohne Index entfällt sie. Lesen: `lib/services/media_file_warmer.dart`.
   - Detailseite: der Titel, den „Abspielen“ starten würde.
-  - Startseite: nacheinander alle Titel in „Weiterschauen“.
+  - Startseite, sobald sie geladen ist: nacheinander die ersten 5 Titel in
+    „Weiterschauen“. Fernseher und PC: Die Karte, die 500 ms Fokus hat (am PC
+    auch unter der Maus), kommt als Nächstes dran.
   - Nur Plex im Heimnetz und Originalqualität, nicht über Mobilfunk, nicht bei
-    Downloads, pro Datei höchstens alle 10 Minuten. Beim Verlassen der Seite
-    oder beim Abspielen bricht es ab.
+    Downloads. Dieselbe Datei frühestens nach 30 Minuten wieder, außer Datei
+    oder Fortsetzen-Stelle haben sich geändert.
+  - Beim Verlassen der Seite und beim Start eines Videos bricht es sofort ab.
 
 ## Einzelbilder (PC)
 

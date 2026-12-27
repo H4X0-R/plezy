@@ -423,7 +423,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
       (_onDeck, _hubs, _hasMoreContinueWatching, _isLoading, _areHubsLoading, _discover.errorMessage);
 
   (List<MediaItem>, List<MediaHub>, bool, bool, bool, String?)? _seenRenderSignature;
-  List<MediaItem>? _seenOnDeck;
+  List<MediaItem>? _seenSettledOnDeck;
 
   void _onDiscoverChanged() {
     if (!mounted) return;
@@ -435,9 +435,11 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     final renderChanged = isNewLoad || heroOutOfBounds || signature != _seenRenderSignature;
     _seenRenderSignature = signature;
 
-    final onDeckChanged = !identical(_seenOnDeck, _onDeck);
-    _seenOnDeck = _onDeck;
-    if (onDeckChanged) _prewarmContinueWatching();
+    final settledOnDeck = _discover.isLoading || _discover.areHubsLoading ? null : _onDeck;
+    if (settledOnDeck != null && !identical(_seenSettledOnDeck, settledOnDeck)) {
+      _seenSettledOnDeck = settledOnDeck;
+      _prewarmContinueWatching();
+    }
 
     if (renderChanged) {
       setState(() {
@@ -528,6 +530,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   void dispose() {
     _discover.removeListener(_onDiscoverChanged);
     ContentChanges.instance.removeListener(_onContentChanged);
+    _prewarmFocusTimer?.cancel();
     PlaybackPrewarmer.instance.cancel(this);
     WidgetsBinding.instance.removeObserver(this);
     _autoScrollTimer?.cancel();
@@ -636,6 +639,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   @override
   void onTabHidden() {
     _isTabVisible = false;
+    _prewarmFocusTimer?.cancel();
     PlaybackPrewarmer.instance.cancel(this);
     _pendingTvBrowseRailFocus = false;
     _autoScrollTimer?.cancel();
@@ -725,10 +729,27 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   }
 
   /// Custom fork: cards in Continue Watching play without a detail page, so
-  /// their files are warmed from here, once the page itself has loaded.
+  /// the first files are warmed from here, once the page has loaded.
+  static const int _prewarmCount = 5;
+  static const Duration _prewarmFocusDelay = Duration(milliseconds: 500);
+  Timer? _prewarmFocusTimer;
+
   void _prewarmContinueWatching() {
-    if (!mounted || !_isTabVisible || _onDeck.isEmpty) return;
-    PlaybackPrewarmer.instance.start(context, owner: this, items: _onDeck, delay: const Duration(seconds: 1));
+    if (!mounted || !_isTabVisible || _onDeck.isEmpty || _discover.isLoading || _discover.areHubsLoading) return;
+    PlaybackPrewarmer.instance.start(context, owner: this, items: _onDeck.take(_prewarmCount).toList());
+  }
+
+  /// The Continue Watching card under the remote, the keyboard or the mouse
+  /// goes next, wherever it is in the row; null when focus is elsewhere.
+  void _onPlayableCardFocused(MediaItem? item) {
+    _prewarmFocusTimer?.cancel();
+    if (item == null) return;
+    _prewarmFocusTimer = Timer(_prewarmFocusDelay, () {
+      if (!mounted || !_isTabVisible) return;
+      // Still loading: look again shortly.
+      if (_discover.isLoading || _discover.areHubsLoading) return _onPlayableCardFocused(item);
+      PlaybackPrewarmer.instance.prioritize(context, owner: this, item: item);
+    });
   }
 
   DateTime? _lastVisitReload;
@@ -1088,6 +1109,8 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                         onRemoveFromContinueWatching: _discover.refreshContinueWatching,
                         isInContinueWatching: true,
                         loadMoreItems: _discover.loadAllContinueWatching,
+                        onFocusedItemChanged: PlatformDetector.isDesktopOS() ? _onPlayableCardFocused : null,
+                        onItemHovered: PlatformDetector.isDesktopOS() ? _onPlayableCardFocused : null,
                         onVerticalNavigation: (isUp) => _handleVerticalNavigation(0, isUp),
                         onNavigateUp: _focusTopBoundary,
                         onNavigateToSidebar: _navigateToSidebar,
@@ -1211,6 +1234,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
       showServerName: showServerName,
       iconForHub: (hub, _) => hubIconFor(hub),
       onFocusedItemChanged: _setSpotlightItem,
+      onFocusedHubItemChanged: (hub, item) => _onPlayableCardFocused(hub.isContinueWatchingHub ? item : null),
       onRefresh: _discover.updateItem,
       onRemoveFromContinueWatching: _discover.refreshContinueWatching,
       isContinueWatchingHub: (hub) => hub.isContinueWatchingHub,

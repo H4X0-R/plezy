@@ -22,6 +22,7 @@ import '../services/local_playback_history.dart';
 import '../services/offline_watch_sync_service.dart';
 import '../services/settings_service.dart';
 import '../services/playback_start_trace.dart';
+import '../services/playback_prewarmer.dart';
 import '../services/playback_launch_observer.dart';
 import '../services/playback_coordinator.dart';
 import '../services/music/music_playback_service.dart';
@@ -324,6 +325,7 @@ Future<bool?> navigateToVideoPlayer(
   PlaybackLaunchObserver? launchObserver,
 }) async {
   final launchClock = Stopwatch()..start();
+  PlaybackPrewarmer.instance.cancelAll();
   final watchTogether = isOffline || watchTogetherCopy == null ? null : context.read<WatchTogetherProvider?>();
   // A launch for the Watch Together room is stale once the room moved on.
   bool launchCurrent() =>

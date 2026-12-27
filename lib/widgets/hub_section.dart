@@ -65,6 +65,9 @@ class HubSection extends StatefulWidget {
   /// Reports the current focused media item. Used by TV spotlight layouts.
   final ValueChanged<MediaItem>? onFocusedItemChanged;
 
+  /// Reports the card the mouse is over; null once it has left.
+  final ValueChanged<MediaItem?>? onItemHovered;
+
   /// Overrides the default media navigation for an item.
   final ValueChanged<MediaItem>? onItemTap;
 
@@ -112,6 +115,7 @@ class HubSection extends StatefulWidget {
     this.loadMoreItems,
     this.totalResults,
     this.onFocusedItemChanged,
+    this.onItemHovered,
     this.onItemTap,
     this.onItemLongPress,
     this.onVerticalNavigation,
@@ -409,6 +413,16 @@ class HubSectionState extends State<HubSection> with MountedSetStateMixin, Skele
 
   GlobalKey<MediaCardState> _getMediaCardKey(int index) {
     return _mediaCardKeys.putIfAbsent(index, () => GlobalKey<MediaCardState>());
+  }
+
+  Widget _reportHover(MediaItem item, Widget card) {
+    if (widget.onItemHovered == null) return card;
+    return MouseRegion(
+      opaque: false,
+      onEnter: (_) => widget.onItemHovered?.call(item),
+      onExit: (_) => widget.onItemHovered?.call(null),
+      child: card,
+    );
   }
 
   void _notifyFocusedItemChanged() {
@@ -767,30 +781,33 @@ class HubSectionState extends State<HubSection> with MountedSetStateMixin, Skele
                                         }
                                       : null,
                                   delegateFocusBorder: true,
-                                  child: MediaCard(
-                                    key: _getMediaCardKey(index),
-                                    item: item,
-                                    width: cardWidth,
-                                    height: posterHeight,
-                                    onRefresh: widget.onRefresh,
-                                    onRemoveFromContinueWatching: widget.onRemoveFromContinueWatching,
-                                    onTap: widget.onItemTap == null
-                                        ? null
-                                        : () {
-                                            _onItemTapped(index);
-                                            widget.onItemTap!(item);
-                                          },
-                                    onLongPress: widget.onItemLongPress == null
-                                        ? null
-                                        : () {
-                                            _onItemTapped(index);
-                                            widget.onItemLongPress!(item);
-                                          },
-                                    viewModeOverride: ViewMode.grid,
-                                    isInContinueWatching: widget.isInContinueWatching,
-                                    usesContinueWatchingAction: widget.usesContinueWatchingAction,
-                                    mixedHubContext: isMixedHub,
-                                    episodePosterModeOverride: episodePosterMode,
+                                  child: _reportHover(
+                                    item,
+                                    MediaCard(
+                                      key: _getMediaCardKey(index),
+                                      item: item,
+                                      width: cardWidth,
+                                      height: posterHeight,
+                                      onRefresh: widget.onRefresh,
+                                      onRemoveFromContinueWatching: widget.onRemoveFromContinueWatching,
+                                      onTap: widget.onItemTap == null
+                                          ? null
+                                          : () {
+                                              _onItemTapped(index);
+                                              widget.onItemTap!(item);
+                                            },
+                                      onLongPress: widget.onItemLongPress == null
+                                          ? null
+                                          : () {
+                                              _onItemTapped(index);
+                                              widget.onItemLongPress!(item);
+                                            },
+                                      viewModeOverride: ViewMode.grid,
+                                      isInContinueWatching: widget.isInContinueWatching,
+                                      usesContinueWatchingAction: widget.usesContinueWatchingAction,
+                                      mixedHubContext: isMixedHub,
+                                      episodePosterModeOverride: episodePosterMode,
+                                    ),
                                   ),
                                 ),
                               ),
