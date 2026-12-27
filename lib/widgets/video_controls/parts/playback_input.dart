@@ -633,12 +633,9 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
     if (PlatformDetector.isMobile(context)) {
       if (_isTouchTapSuppressed) return;
       // Mobile taps get the single-tap action only; the skip zones own touch
-      // double taps.
-      if (widget.canControl && _clickVideoTogglesPlayback) {
-        _playOrPause();
-      } else {
-        _toggleControls();
-      }
+      // double taps. Custom fork: always the controls. Click-to-pause is on by
+      // default for the PC, and its switch is not shown on a phone.
+      _toggleControls();
       return;
     }
 
