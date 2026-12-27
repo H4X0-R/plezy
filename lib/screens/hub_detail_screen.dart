@@ -584,7 +584,7 @@ class _HubDetailScreenState extends State<HubDetailScreen>
                     builder: (context) {
                       final svc = SettingsService.instance;
                       final viewMode = svc.read(SettingsService.viewMode);
-                      final episodePosterMode =
+                      final EpisodePosterMode episodePosterMode =
                           widget.episodePosterModeOverride ?? svc.read(SettingsService.episodePosterMode);
                       final libraryDensity = svc.read(SettingsService.libraryDensity);
                       final fullCardLayout = PlatformDetector.isTV() && svc.read(SettingsService.tvFullCardLayout);
