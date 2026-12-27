@@ -39,6 +39,10 @@ class MediaFileWarmer {
   int? _fileSize;
   int _bytesRead = 0;
 
+  /// How long the server took to answer the first request: a disk that has to
+  /// find the file first shows up here.
+  Duration? firstAnswer;
+
   bool get isCancelled => _abort.isCompleted;
   int get bytesRead => _bytesRead;
 
@@ -109,7 +113,9 @@ class MediaFileWarmer {
       final request = http.AbortableRequest('GET', uri, abortTrigger: _abort.future)
         ..headers.addAll(headers)
         ..headers['Range'] = 'bytes=$offset-${blockEnd - 1}';
+      final clock = Stopwatch()..start();
       final response = await client.send(request);
+      firstAnswer ??= clock.elapsed;
       final range = _contentRange(response.headers['content-range']);
       if (response.statusCode != 206 || range == null || range.start != offset) {
         // Anything else would send the whole file.
@@ -122,10 +128,10 @@ class MediaFileWarmer {
       await for (final chunk in response.stream) {
         if (isCancelled) break;
         received += chunk.length;
+        _bytesRead += chunk.length;
         final missing = keep - kept.length;
         if (missing > 0) kept.add(chunk.length <= missing ? chunk : chunk.sublist(0, missing));
       }
-      _bytesRead += received;
       if (received == 0) break;
       offset += received;
     }

@@ -325,6 +325,7 @@ Future<bool?> navigateToVideoPlayer(
   PlaybackLaunchObserver? launchObserver,
 }) async {
   final launchClock = Stopwatch()..start();
+  final prewarmed = PlaybackPrewarmer.instance.describe(metadata);
   PlaybackPrewarmer.instance.cancelAll();
   final watchTogether = isOffline || watchTogetherCopy == null ? null : context.read<WatchTogetherProvider?>();
   // A launch for the Watch Together room is stale once the room moved on.
@@ -496,7 +497,8 @@ Future<bool?> navigateToVideoPlayer(
 
     PlaybackStartTrace.instance
       ..begin('Version und Download prüfen', clock: launchClock)
-      ..step('Player-Seite öffnen');
+      ..step('Player-Seite öffnen')
+      ..note('Vorgewärmt', prewarmed);
     final route = VideoPlayerRoute(
       joinsWatchTogether: true,
       builder: (_) => VideoPlayerScreen(

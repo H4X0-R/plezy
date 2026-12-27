@@ -92,6 +92,7 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
           [
             _metric('Gesamt', PlaybackStartTrace.format(trace.total)),
             for (final (label, time) in trace.lines) _metric(label, time),
+            for (final (label, value) in trace.facts) _metric(label, value),
           ],
           // The remote cannot reach it, and a TV has nowhere to paste.
           action: PlatformDetector.isTV() ? null : _buildCopyButton(),
@@ -236,11 +237,7 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
         ),
         const SizedBox(height: 4),
         IgnorePointer(
-          child: Column(
-            crossAxisAlignment: .start,
-            mainAxisSize: .min,
-            children: [...metrics.map(_buildMetricRow)],
-          ),
+          child: Column(crossAxisAlignment: .start, mainAxisSize: .min, children: [...metrics.map(_buildMetricRow)]),
         ),
       ],
     );

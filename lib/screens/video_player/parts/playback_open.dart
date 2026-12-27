@@ -896,9 +896,23 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
         if (ok) trace.stepOf(run, next);
       }),
     );
-    stepWhen(outcome.primaryMediaReady, 'Untertitel-Dateien laden');
+    stepWhen(outcome.primaryMediaReady, 'Untertitel und Decoder vorbereiten');
     stepWhen(outcome.fileLoaded, 'Puffern bis zum ersten Bild');
     stepWhen(outcome.firstFrame, 'Bild anzeigen');
+    _noteStartFacts(
+      videoUrl: videoUrl,
+      isLocalMedia: isLocalMedia,
+      selectedVersion: selectedVersion,
+      start: timing.mediaStart ?? Duration.zero,
+      startAtKeyframe: startAtKeyframe,
+      externalSubtitles: externalSubtitlesAtOpen?.length ?? 0,
+    );
+    if (PlaybackStartTrace.wantsPlayerLog) await _captureStartLog(player, settingsService, outcome);
+    unawaited(
+      outcome.firstFrame.then((shown) async {
+        if (shown) await _noteFirstFrameFacts(player, run);
+      }),
+    );
     await _applyNetworkStreamTuning(
       player: player,
       videoUrl: videoUrl,
@@ -989,6 +1003,89 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     }
     await _applyNativeSubtitleStyle(player, settingsService);
     return _MediaOpenResult(didOpen: true, sidecarFallbackUsed: sidecarFallbackUsed);
+  }
+
+  /// Custom fork ("Debug" switch): what is being opened, next to its times.
+  void _noteStartFacts({
+    required String videoUrl,
+    required bool isLocalMedia,
+    required MediaVersion? selectedVersion,
+    required Duration start,
+    required bool startAtKeyframe,
+    required int externalSubtitles,
+  }) {
+    final trace = PlaybackStartTrace.instance;
+    final position = formatDurationTimestamp(start);
+    trace.note('Beginn', switch ((start > Duration.zero, startAtKeyframe)) {
+      (false, _) => 'von vorn',
+      (true, true) => 'ab $position, am Keyframe davor',
+      (true, false) => 'ab $position, genau',
+    });
+    if (selectedVersion != null) {
+      final bytes = selectedVersion.parts.fold<int>(0, (sum, part) => sum + (part.sizeBytes ?? 0));
+      String decimal(double value) => value.toStringAsFixed(1).replaceFirst('.', ',');
+      trace.note(
+        'Datei',
+        [
+          ?selectedVersion.container,
+          ?selectedVersion.videoCodec,
+          if (selectedVersion.width != null) '${selectedVersion.width}x${selectedVersion.height}',
+          if (selectedVersion.bitrate != null) '${decimal(selectedVersion.bitrate! / 1000)} Mbit/s',
+          if (bytes > 0) '${decimal(bytes / (1024 * 1024 * 1024))} GB',
+        ].join(', '),
+      );
+    }
+    final uri = Uri.tryParse(videoUrl);
+    trace.note(
+      'Verbindung',
+      isLocalMedia || uri == null
+          ? 'Datei auf dem Gerät'
+          : '${uri.scheme}, ${isHomeNetworkHost(uri.host) ? 'Heimnetz' : 'von außen'}',
+    );
+    trace.note('Externe Untertitel', '$externalSubtitles');
+  }
+
+  /// Custom fork ("Debug" switch): has the player log in detail until the
+  /// first picture, for the copied start times.
+  Future<void> _captureStartLog(Player player, SettingsService settingsService, PlaybackOpenOutcome outcome) async {
+    try {
+      await player.setLogLevel('v');
+    } catch (e) {
+      appLogger.d('Start log not available', error: e);
+      return;
+    }
+    unawaited(
+      outcome.firstFrame.then((_) async {
+        try {
+          await player.setLogLevel(settingsService.read(SettingsService.enableDebugLogging) ? 'v' : 'warn');
+        } catch (e) {
+          appLogger.d('Start log not switched off', error: e);
+        }
+      }),
+    );
+  }
+
+  /// Custom fork ("Debug" switch): how the first picture was made.
+  Future<void> _noteFirstFrameFacts(Player player, int run) async {
+    if (player is! PlayerNative) return;
+    final trace = PlaybackStartTrace.instance;
+    try {
+      final position = double.tryParse(await player.getProperty('time-pos') ?? '');
+      final decoder = await player.getProperty('hwdec-current');
+      final output = await player.getProperty('current-vo');
+      final version = await player.getProperty('mpv-version');
+      if (position != null) {
+        trace.noteOf(
+          run,
+          'Erstes Bild bei',
+          formatDurationTimestamp(Duration(milliseconds: (position * 1000).round())),
+        );
+      }
+      trace.noteOf(run, 'Decoder', '${decoder ?? '?'}, Ausgabe ${output ?? '?'}');
+      if (version != null) trace.noteOf(run, 'Player', version);
+    } catch (e) {
+      appLogger.d('Start facts not available', error: e);
+    }
   }
 
   Future<void> _restoreExactSeeking(Player player) async {

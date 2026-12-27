@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../utils/log_redaction_manager.dart';
 import 'settings_service.dart';
 
 /// One measured step of a playback start.
@@ -29,6 +30,13 @@ class PlaybackStartTrace extends ChangeNotifier {
 
   final List<PlaybackTraceStep> steps = [];
   final List<PlaybackTraceStep> background = [];
+
+  /// What the times alone do not tell: the file, whether it was warm, the
+  /// decoder in use. Labels are unique.
+  final List<(String, String)> facts = [];
+  final List<(Duration, String)> _playerLog = [];
+  int _playerLogDropped = 0;
+  static const int _maxPlayerLogLines = 140;
   Stopwatch _clock = Stopwatch();
   bool _running = false;
   bool _failed = false;
@@ -54,6 +62,9 @@ class PlaybackStartTrace extends ChangeNotifier {
       ..clear()
       ..add(PlaybackTraceStep(label, Duration.zero));
     background.clear();
+    facts.clear();
+    _playerLog.clear();
+    _playerLogDropped = 0;
     _clock = clock ?? (Stopwatch()..start());
     _total = null;
     _failed = false;
@@ -74,6 +85,68 @@ class PlaybackStartTrace extends ChangeNotifier {
   void stepOf(int run, String label) {
     if (run == _run) step(label);
   }
+
+  /// Adds a fact, or replaces the one with the same [label].
+  void note(String label, String value) {
+    final index = facts.indexWhere((fact) => fact.$1 == label);
+    if (index < 0) {
+      facts.add((label, value));
+    } else {
+      facts[index] = (label, value);
+    }
+    _notify();
+  }
+
+  /// [note], unless a newer start took over since [run] was read.
+  void noteOf(int run, String label, String value) {
+    if (run == _run) note(label, value);
+  }
+
+  /// Whether the player should be asked for its detailed log during a start.
+  static bool get wantsPlayerLog => SettingsService.instanceOrNull?.read(pref) ?? false;
+
+  /// Keeps a line the player logged during the start, for [report].
+  void playerLog(String prefix, String text) {
+    if (!_running || !wantsPlayerLog || _isNoise(prefix, text)) return;
+    if (_playerLog.length >= _maxPlayerLogLines) {
+      _playerLogDropped++;
+      return;
+    }
+    // The text is made to be shared: no addresses, no tokens.
+    var line = LogRedactionManager.redact(text.trim().replaceAllMapped(_url, (match) => _shortUrl(match.group(0)!)));
+    if (line.length > 160) line = '${line.substring(0, 160)}…';
+    _playerLog.add((_clock.elapsed, '$prefix: $line'));
+  }
+
+  static final RegExp _url = RegExp(r'[a-z][a-z0-9+.-]*://\S+', caseSensitive: false);
+
+  /// "https://…/library/parts": enough to tell the video from a subtitle.
+  static String _shortUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return '<url>';
+    return '${uri.scheme}://…/${uri.pathSegments.take(2).join('/')}';
+  }
+
+  static const _quietPrefixes = {'af', 'vf', 'osd', 'input', 'clipboard', 'auto_profiles'};
+  static const _quietStarts = [
+    'Set property',
+    'Setting option',
+    'Run command',
+    'Running hook',
+    'Failed sending hook',
+    'Codec list',
+    'User filter list',
+    'Configuration',
+    'List of enabled features',
+    'Channel layouts',
+  ];
+
+  /// Lines that say nothing about where the time went. Lists are indented.
+  static bool _isNoise(String prefix, String text) =>
+      text.trim().isEmpty ||
+      text.startsWith('  ') ||
+      _quietPrefixes.contains(prefix) ||
+      _quietStarts.any(text.trimLeft().startsWith);
 
   /// Times a request that runs alongside the steps.
   Future<T> measure<T>(String label, Future<T> Function() action) async {
@@ -135,5 +208,13 @@ class PlaybackStartTrace extends ChangeNotifier {
     heading,
     '${_failed ? 'Start fehlgeschlagen' : 'Start gesamt'}: ${format(total)}',
     for (final (label, time) in lines) '$label: $time',
+    if (facts.isNotEmpty) '',
+    for (final (label, value) in facts) '$label: $value',
+    if (_playerLog.isNotEmpty) ...[
+      '',
+      'Player-Protokoll (ms seit Start):',
+      for (final (at, line) in _playerLog) '${at.inMilliseconds} $line',
+      if (_playerLogDropped > 0) '… $_playerLogDropped weitere Zeilen',
+    ],
   ].join('\n');
 }

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show listEquals, protected, visibleForT
 import 'package:flutter/services.dart';
 
 import '../../models/audio_channel_limit.dart';
+import '../../services/playback_start_trace.dart';
 import '../../utils/app_logger.dart';
 import '../../utils/track_label_builder.dart';
 import '../font_loader.dart';
@@ -265,6 +266,7 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
   }
 
   void _forwardToAppLogger(PlayerLog log) {
+    PlaybackStartTrace.instance.playerLog(log.prefix, log.text);
     final message = '[$logPrefix:${log.prefix}] ${log.text}'.trimRight();
     switch (log.level) {
       case PlayerLogLevel.fatal:

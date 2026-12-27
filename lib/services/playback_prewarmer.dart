@@ -11,8 +11,8 @@ import '../providers/download_provider.dart';
 import '../providers/offline_mode_provider.dart';
 import '../providers/watch_state_store.dart';
 import '../utils/app_logger.dart';
-import '../utils/platform_http_client_stub.dart'
-    if (dart.library.io) '../utils/platform_http_client_io.dart';
+import '../utils/formatters.dart' show formatDurationTimestamp;
+import '../utils/platform_http_client_stub.dart' if (dart.library.io) '../utils/platform_http_client_io.dart';
 import '../utils/provider_extensions.dart';
 import '../utils/video_player_navigation.dart';
 import 'media_file_warmer.dart';
@@ -44,6 +44,10 @@ class PlaybackPrewarmer {
   /// Item and version → what was last read completely.
   final Map<String, ({DateTime at, String file, Duration position})> _warmed = {};
   _PrewarmJob? _job;
+
+  /// The latest attempt per item, for [describe]. Newest last.
+  final Map<String, _PrewarmRecord> _records = {};
+  static const _maxRecords = 40;
 
   /// Counts every [cancel], for work that was under way when it was called.
   int _stops = 0;
@@ -99,6 +103,35 @@ class PlaybackPrewarmer {
       ..waiting.insertAll(0, [target, ?current?.again()]);
     current?.interrupted = true;
     running.warmer?.cancel();
+  }
+
+  /// How far reading [item] ahead has come, for the start times. Has to be
+  /// asked before [cancelAll], which ends what is still running.
+  String describe(MediaItem item) {
+    final key = item.globalKey;
+    final waiting = _job?.waiting.indexWhere((target) => target.item.globalKey == key) ?? -1;
+    if (waiting >= 0) return 'nein, wartete noch (Platz ${waiting + 1})';
+    final record = _records[key];
+    if (record == null) return 'nein';
+
+    String decimal(double value) => value.toStringAsFixed(1).replaceFirst('.', ',');
+    String seconds(Duration value) =>
+        value.inMinutes >= 2 ? '${value.inMinutes} min' : '${decimal(value.inMilliseconds / 1000)} s';
+    final warmer = record.warmer;
+    final details = [
+      if (warmer != null) '${decimal(warmer.bytesRead / (1024 * 1024))} MB',
+      'in ${seconds(record.took ?? DateTime.now().difference(record.startedAt))}',
+      if (warmer?.firstAnswer case final answer?) 'erste Antwort ${answer.inMilliseconds} ms',
+      if (record.position > Duration.zero)
+        warmer?.resumeRange != null
+            ? 'Stelle ${formatDurationTimestamp(record.position)} gelesen'
+            : 'Stelle ${formatDurationTimestamp(record.position)} fehlt',
+    ].join(', ');
+    return switch (record.result) {
+      null => 'lief noch ($details)',
+      'fertig' => 'fertig vor ${seconds(DateTime.now().difference(record.startedAt.add(record.took!)))} ($details)',
+      final result => '$result ($details)',
+    };
   }
 
   /// Stops the reading [owner] started, e.g. when its page is left.
@@ -180,10 +213,19 @@ class PlaybackPrewarmer {
     final _PrewarmTarget(:client, :item, :position) = target;
     final clock = Stopwatch()..start();
     bool stopped() => job.isCancelled || target.interrupted;
+    _PrewarmRecord? record;
+    void finish(String result) => record
+      ?..result = result
+      ..took = clock.elapsed;
     try {
       // Same version, and the same request, as the player will use.
       final version = await resolveSavedMediaVersionFor(item);
       if (stopped() || _isWarm(target, version)) return true;
+      record = _PrewarmRecord(position);
+      _records
+        ..remove(item.globalKey)
+        ..[item.globalKey] = record;
+      if (_records.length > _maxRecords) _records.remove(_records.keys.first);
       final versionIndex = version?.index ?? 0;
 
       final data = await client.getVideoPlaybackData(
@@ -193,9 +235,15 @@ class PlaybackPrewarmer {
         preferredVersionSignature: version?.signature,
         position: position > Duration.zero ? position : null,
       );
-      if (stopped() || !data.hasValidVideoUrl) return true;
+      if (stopped() || !data.hasValidVideoUrl) {
+        finish('abgebrochen');
+        return true;
+      }
       final uri = Uri.parse(data.videoUrl!);
-      if (!isHomeNetworkHost(uri.host)) return true;
+      if (!isHomeNetworkHost(uri.host)) {
+        finish('nein, Server nicht im Heimnetz');
+        return true;
+      }
 
       // A version stacked across several files resumes inside one of them.
       final partStart = data.mediaInfo?.partTimeline?.current.start ?? Duration.zero;
@@ -204,13 +252,14 @@ class PlaybackPrewarmer {
       try {
         final warmer = MediaFileWarmer(client: httpClient, uri: uri, headers: client.streamHeaders);
         job.warmer = warmer;
+        record.warmer = warmer;
         await warmer.run(position: inFile > Duration.zero ? inFile : Duration.zero);
-        if (stopped()) return true;
-        _warmed[_keyOf(target, version)] = (
-          at: DateTime.now(),
-          file: _fileOf(item, versionIndex),
-          position: position,
-        );
+        if (stopped()) {
+          finish('abgebrochen');
+          return true;
+        }
+        finish('fertig');
+        _warmed[_keyOf(target, version)] = (at: DateTime.now(), file: _fileOf(item, versionIndex), position: position);
         appLogger.d(
           'Prewarmed item ${item.id}: ${warmer.bytesRead ~/ (1024 * 1024)} MB in ${clock.elapsedMilliseconds} ms '
           '(resume position: ${warmer.resumeRange != null})',
@@ -221,6 +270,7 @@ class PlaybackPrewarmer {
       }
       return true;
     } catch (e, stackTrace) {
+      finish(stopped() ? 'abgebrochen' : 'fehlgeschlagen');
       if (stopped()) return true;
       appLogger.d('Prewarming item ${item.id} failed', error: e, stackTrace: stackTrace);
       return false;
@@ -239,6 +289,19 @@ class _PrewarmTarget {
   bool interrupted = false;
 
   _PrewarmTarget again() => _PrewarmTarget(client, item, position);
+}
+
+/// What became of reading one item ahead.
+class _PrewarmRecord {
+  _PrewarmRecord(this.position);
+
+  final DateTime startedAt = DateTime.now();
+  final Duration position;
+  MediaFileWarmer? warmer;
+  Duration? took;
+
+  /// Null while it runs.
+  String? result;
 }
 
 class _PrewarmJob {
