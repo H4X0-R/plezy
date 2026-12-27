@@ -526,16 +526,18 @@ void main() {
     });
   });
 
-  group('MediaContextMenu add to (MediaBrowser, #2356)', () {
-    Future<http.Response> playlistServer(http.Request request, List<http.Request> posts) async {
+  // Custom fork: without playlists (playlistsAndWatchlistEnabled) a collection
+  // is the only destination, so the menu names it and opens its picker.
+  group('MediaContextMenu add to collection (MediaBrowser, #2356)', () {
+    Future<http.Response> collectionServer(http.Request request, List<http.Request> posts) async {
       if (request.method == 'POST') {
         posts.add(request);
         return http.Response('', 204);
       }
-      if (request.url.queryParameters['IncludeItemTypes'] == 'Playlist') {
+      if (request.url.queryParameters['IncludeItemTypes'] == 'BoxSet') {
         return jsonResponse({
           'Items': [
-            {'Id': 'pl-1', 'Name': 'Road trip', 'Type': 'Playlist', 'MediaType': 'Video'},
+            {'Id': 'box-1', 'Name': 'Road trip', 'Type': 'BoxSet'},
           ],
           'TotalRecordCount': 1,
         });
@@ -543,46 +545,52 @@ void main() {
       return _canDeleteResponse('movie-1', false);
     }
 
-    testWidgets('a non-admin goes straight to the playlist picker and adds the item', (tester) async {
-      final posts = <http.Request>[];
-      final menuKey = await _pumpJellyfinMovieMenu(
-        tester,
-        isAdministrator: false,
-        handler: (request) => playlistServer(request, posts),
-      );
+    Future<GlobalKey<MediaContextMenuState>> pumpMenu(
+      WidgetTester tester, {
+      required bool isAdministrator,
+      required List<http.Request> posts,
+    }) => _pumpJellyfinItemMenu(
+      tester,
+      isAdministrator: isAdministrator,
+      handler: (request) => collectionServer(request, posts),
+      item: testMediaItem(
+        id: 'movie-1',
+        backend: MediaBackend.jellyfin,
+        kind: MediaKind.movie,
+        title: 'Movie',
+        libraryId: 'movies',
+        serverId: 'srv-1',
+      ),
+    );
+
+    testWidgets('a non-admin is offered no destination', (tester) async {
+      final menuKey = await pumpMenu(tester, isAdministrator: false, posts: []);
 
       await _openMenu(tester, menuKey);
-      await tester.tap(find.text(t.common.addTo));
+
+      expect(find.text(t.mediaMenu.markAsWatched), findsOneWidget);
+      expect(_addToCollectionEntry, findsNothing, reason: 'the server refuses non-admin collection edits');
+      expect(find.text(t.common.addTo), findsNothing);
+    });
+
+    testWidgets('an admin goes straight to the collection picker and adds the item', (tester) async {
+      final posts = <http.Request>[];
+      final menuKey = await pumpMenu(tester, isAdministrator: true, posts: posts);
+
+      await _openMenu(tester, menuKey);
+      expect(find.text(t.common.addTo), findsNothing, reason: 'no playlist to choose instead');
+      await tester.tap(_addToCollectionEntry);
       await tester.pumpAndSettle();
 
-      expect(
-        find.text(t.collections.collection),
-        findsNothing,
-        reason: 'the server refuses non-admin collection edits',
-      );
-      expect(find.text(t.playlists.selectPlaylist), findsOneWidget);
+      expect(find.text(t.collections.selectCollection), findsOneWidget);
 
       await tester.tap(find.text('Road trip'));
       await tester.pumpAndSettle();
 
       expect(posts, hasLength(1));
-      expect(posts.single.url.path, '/Playlists/pl-1/Items');
+      expect(posts.single.url.path, '/Collections/box-1/Items');
       expect(posts.single.url.queryParameters['Ids'], 'movie-1');
-    });
-
-    testWidgets('an admin chooses between playlist and collection', (tester) async {
-      final menuKey = await _pumpJellyfinMovieMenu(
-        tester,
-        isAdministrator: true,
-        handler: (request) => playlistServer(request, []),
-      );
-
-      await _openMenu(tester, menuKey);
-      await tester.tap(find.text(t.common.addTo));
-      await tester.pumpAndSettle();
-
-      expect(find.text(t.playlists.playlist), findsOneWidget);
-      expect(find.text(t.collections.collection), findsOneWidget);
+      expect(find.text(t.collections.addedToCollection), findsOneWidget);
     });
   });
 
@@ -1488,14 +1496,14 @@ void main() {
       expect(find.byType(SnackBar), findsOneWidget);
     });
 
-    testWidgets('playlist picker filters playlists by title', (tester) async {
-      final playlists = [
+    testWidgets('collection picker filters collections by title', (tester) async {
+      final collections = [
         for (var i = 0; i < 10; i++) (id: '$i', title: 'Alpha $i'),
         (id: 'gamma', title: 'Gamma Nights'),
       ];
-      final menuKey = await _pumpPlexMovieMenu(tester, playlists);
+      final menuKey = await _pumpPlexMovieMenu(tester, collections);
 
-      await _openPlaylistPicker(tester, menuKey);
+      await _openCollectionPicker(tester, menuKey);
       final textField = tester.widget<TextField>(find.byType(TextField));
       textField.controller!.text = 'gamma';
       textField.onChanged!('gamma');
@@ -1506,11 +1514,11 @@ void main() {
       expect(find.text(t.common.createNew), findsOneWidget);
     });
 
-    testWidgets('playlist picker wires TV focus, D-pad down, and back', (tester) async {
-      final playlists = [for (var i = 0; i < 10; i++) (id: '$i', title: 'Playlist $i')];
-      final menuKey = await _pumpPlexMovieMenu(tester, playlists);
+    testWidgets('collection picker wires TV focus, D-pad down, and back', (tester) async {
+      final collections = [for (var i = 0; i < 10; i++) (id: '$i', title: 'Collection $i')];
+      final menuKey = await _pumpPlexMovieMenu(tester, collections);
 
-      await _openPlaylistPicker(tester, menuKey);
+      await _openCollectionPicker(tester, menuKey);
 
       final textField = tester.widget<TextField>(find.byType(TextField));
       expect(textField.focusNode!.hasFocus, isTrue);
@@ -1523,7 +1531,7 @@ void main() {
       await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
 
-      expect(find.text(t.playlists.selectPlaylist), findsNothing);
+      expect(find.text(t.collections.selectCollection), findsNothing);
       expect(find.text('picker target'), findsOneWidget);
     });
 
@@ -1767,45 +1775,23 @@ void main() {
   });
 
   group('watchlist entry', () {
-    testWidgets('cold open offers Add and adds to the single capable source', (tester) async {
-      final source = _MenuWatchlistSource(CatalogSourceId.trakt, 'Trakt', resolveTo: const CatalogItemIds(imdb: 'tt1'));
-      final harness = await _pumpWatchlistMenu(tester, sources: [source], guids: ['imdb://tt1']);
-
-      harness.menuKey.currentState!.showContextMenu(tester.element(find.text('watchlist target')));
-      await tester.pumpAndSettle();
-
-      expect(find.text(t.explore.addToWatchlist), findsOneWidget);
-      expect(find.text(t.explore.removeFromWatchlist), findsNothing);
-
-      await tester.tap(find.text(t.explore.addToWatchlist));
-      await tester.pumpAndSettle();
-
-      expect(source.mutations.map((m) => m.add), [true]);
-      expect(source.mutations.single.ids.imdb, 'tt1');
-      expect(find.text(t.explore.addedToWatchlist), findsOneWidget);
-      // Opening also kicked the membership snapshot load for the next open.
-      expect(source.ensureLoadedCalls, greaterThan(0));
-    });
-
-    testWidgets('offers Remove once cached membership is known, and removes', (tester) async {
+    // Custom fork: no watchlist anywhere (playlistsAndWatchlistEnabled).
+    testWidgets('is not offered even when a connected source lists the title', (tester) async {
       final source = _MenuWatchlistSource(CatalogSourceId.trakt, 'Trakt', resolveTo: const CatalogItemIds(imdb: 'tt1'))
         ..membership = true;
       final harness = await _pumpWatchlistMenu(tester, sources: [source]);
-      await harness.catalogSources.watchlistCandidatesFor(
+      final candidates = await harness.catalogSources.watchlistCandidatesFor(
         harness.item,
         client: _SeedIdsClient(const ExternalIds(imdb: 'tt1')),
       );
+      expect(candidates.map((candidate) => candidate.source), [source], reason: 'only the fork keeps the entry out');
 
       harness.menuKey.currentState!.showContextMenu(tester.element(find.text('watchlist target')));
       await tester.pumpAndSettle();
 
-      expect(find.text(t.explore.removeFromWatchlist), findsOneWidget);
-
-      await tester.tap(find.text(t.explore.removeFromWatchlist));
-      await tester.pumpAndSettle();
-
-      expect(source.mutations.map((m) => m.add), [false]);
-      expect(find.text(t.explore.removedFromWatchlist), findsOneWidget);
+      expect(find.text(t.mediaMenu.markAsWatched), findsOneWidget);
+      expect(find.text(t.explore.addToWatchlist), findsNothing);
+      expect(find.text(t.explore.removeFromWatchlist), findsNothing);
     });
 
     testWidgets('hides the entry when the item resolved in no capable source', (tester) async {
@@ -1823,58 +1809,12 @@ void main() {
       expect(find.text(t.explore.addToWatchlist), findsNothing);
       expect(find.text(t.explore.removeFromWatchlist), findsNothing);
     });
-
-    testWidgets('reports when the tapped item matches no watchlist', (tester) async {
-      final source = _MenuWatchlistSource(CatalogSourceId.trakt, 'Trakt', resolveTo: const CatalogItemIds(imdb: 'tt1'));
-      // The metadata answer carries no Guid entries: no external ids.
-      final harness = await _pumpWatchlistMenu(tester, sources: [source]);
-
-      harness.menuKey.currentState!.showContextMenu(tester.element(find.text('watchlist target')));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text(t.explore.addToWatchlist));
-      await tester.pumpAndSettle();
-
-      expect(source.mutations, isEmpty);
-      expect(find.text(t.explore.watchlistNoMatch), findsOneWidget);
-    });
-
-    testWidgets('several capable sources open a per-source chooser', (tester) async {
-      final trakt = _MenuWatchlistSource(CatalogSourceId.trakt, 'Trakt', resolveTo: const CatalogItemIds(imdb: 'tt1'));
-      final simkl = _MenuWatchlistSource(CatalogSourceId.simkl, 'Simkl', resolveTo: const CatalogItemIds(imdb: 'tt1'))
-        ..membership = true;
-      final harness = await _pumpWatchlistMenu(tester, sources: [trakt, simkl]);
-      await harness.catalogSources.watchlistCandidatesFor(
-        harness.item,
-        client: _SeedIdsClient(const ExternalIds(imdb: 'tt1')),
-      );
-
-      harness.menuKey.currentState!.showContextMenu(tester.element(find.text('watchlist target')));
-      await tester.pumpAndSettle();
-
-      // Membership known-true on one source labels the entry Remove.
-      await tester.tap(find.text(t.explore.removeFromWatchlist));
-      await tester.pumpAndSettle();
-
-      // The chooser names each source with its own pending action.
-      expect(find.text('Trakt'), findsOneWidget);
-      expect(find.text('Simkl'), findsOneWidget);
-      expect(find.text(t.explore.addToWatchlist), findsOneWidget);
-      expect(find.text(t.explore.removeFromWatchlist), findsOneWidget);
-
-      await tester.tap(find.text('Simkl'));
-      await tester.pumpAndSettle();
-
-      expect(simkl.mutations.map((m) => m.add), [false]);
-      expect(trakt.mutations, isEmpty);
-      expect(find.text(t.explore.removedFromWatchlist), findsOneWidget);
-    });
   });
 }
 
 Future<GlobalKey<MediaContextMenuState>> _pumpPlexMovieMenu(
   WidgetTester tester,
-  List<({String id, String title})> playlists, {
+  List<({String id, String title})> collections, {
   Widget Function(Widget menu)? wrapMenu,
   MediaItem? item,
 }) async {
@@ -1894,21 +1834,19 @@ Future<GlobalKey<MediaContextMenuState>> _pumpPlexMovieMenu(
     ),
     serverId: ServerId('plex-1'),
     httpClient: MockClient((request) async {
-      if (request.url.path != '/playlists') return http.Response('not found', 404);
+      if (request.url.path != '/library/sections/movies/collections') return http.Response('not found', 404);
       return http.Response(
         jsonEncode({
           'MediaContainer': {
-            'size': playlists.length,
-            'totalSize': playlists.length,
+            'size': collections.length,
+            'totalSize': collections.length,
             'Metadata': [
-              for (final playlist in playlists)
+              for (final collection in collections)
                 {
-                  'ratingKey': playlist.id,
-                  'key': '/playlists/${playlist.id}/items',
-                  'type': 'playlist',
-                  'playlistType': 'video',
-                  'title': playlist.title,
-                  'smart': false,
+                  'ratingKey': collection.id,
+                  'key': '/library/collections/${collection.id}/children',
+                  'type': 'collection',
+                  'title': collection.title,
                 },
             ],
           },
@@ -1938,6 +1876,7 @@ Future<GlobalKey<MediaContextMenuState>> _pumpPlexMovieMenu(
           backend: MediaBackend.plex,
           kind: MediaKind.movie,
           title: 'Movie',
+          libraryId: 'movies',
           serverId: 'plex-1',
         ),
     child: const SizedBox(width: 120, height: 80, child: Text('picker target')),
@@ -2253,14 +2192,15 @@ Future<void> _openMenu(WidgetTester tester, GlobalKey<MediaContextMenuState> men
   await tester.pumpAndSettle();
 }
 
-Future<void> _openPlaylistPicker(WidgetTester tester, GlobalKey<MediaContextMenuState> menuKey) async {
+/// The fork's direct "Add to … Collection" row.
+Finder get _addToCollectionEntry => find.textContaining(t.collections.collection);
+
+Future<void> _openCollectionPicker(WidgetTester tester, GlobalKey<MediaContextMenuState> menuKey) async {
   menuKey.currentState!.showContextMenu(tester.element(find.text('picker target')));
   await tester.pumpAndSettle();
-  await tester.tap(find.text(t.common.addTo));
+  await tester.tap(_addToCollectionEntry);
   await tester.pumpAndSettle();
-  await tester.tap(find.text(t.playlists.playlist));
-  await tester.pumpAndSettle();
-  expect(find.text(t.playlists.selectPlaylist), findsOneWidget);
+  expect(find.text(t.collections.selectCollection), findsOneWidget);
 }
 
 class _AudioPlaylistClient implements MediaServerClient {
@@ -2552,30 +2492,18 @@ class _MenuWatchlistSource implements CatalogSource {
 
   final CatalogItemIds? resolveTo;
   bool? membership;
-  int ensureLoadedCalls = 0;
-  final List<({MediaKind kind, CatalogItemIds ids, bool add})> mutations = [];
 
   @override
   bool get supportsWatchlist => true;
 
   @override
-  Future<void> ensureWatchlistLoaded() async {
-    ensureLoadedCalls++;
-  }
+  Future<void> ensureWatchlistLoaded() async {}
 
   @override
   bool? isOnWatchlist(MediaKind kind, CatalogItemIds ids) => membership;
 
   @override
   Future<CatalogItemIds?> resolveItemIds(MediaKind kind, ExternalIds external) async => resolveTo;
-
-  @override
-  Future<void> addToWatchlist(MediaKind kind, CatalogItemIds ids) async =>
-      mutations.add((kind: kind, ids: ids, add: true));
-
-  @override
-  Future<void> removeFromWatchlist(MediaKind kind, CatalogItemIds ids) async =>
-      mutations.add((kind: kind, ids: ids, add: false));
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -2603,10 +2531,10 @@ class _SeedIdsClient implements MediaServerClient {
 }
 
 /// Pumps a Plex movie's context menu with [sources] connected as catalog
-/// sources. The Plex MockClient answers the external-id metadata fetch with
-/// [guids] (empty: the item carries no external ids).
+/// sources. The Plex MockClient answers the external-id metadata fetch without
+/// any external ids.
 Future<({GlobalKey<MediaContextMenuState> menuKey, MediaItem item, CatalogSourcesProvider catalogSources})>
-_pumpWatchlistMenu(WidgetTester tester, {required List<CatalogSource> sources, List<String> guids = const []}) async {
+_pumpWatchlistMenu(WidgetTester tester, {required List<CatalogSource> sources}) async {
   LocaleSettings.setLocaleSync(AppLocale.en);
   TvDetectionService.debugSetAppleTVOverride(true);
   addTearDown(() => TvDetectionService.debugSetAppleTVOverride(null));
@@ -2620,15 +2548,7 @@ _pumpWatchlistMenu(WidgetTester tester, {required List<CatalogSource> sources, L
         return jsonResponse({
           'MediaContainer': {
             'Metadata': [
-              {
-                'ratingKey': 'movie-1',
-                'type': 'movie',
-                'title': 'Movie',
-                if (guids.isNotEmpty)
-                  'Guid': [
-                    for (final guid in guids) {'id': guid},
-                  ],
-              },
+              {'ratingKey': 'movie-1', 'type': 'movie', 'title': 'Movie'},
             ],
           },
         });

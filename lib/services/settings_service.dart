@@ -247,6 +247,7 @@ const String _legacyAutoSkipCreditsKey = 'auto_skip_credits';
 const String _legacyAudioDownmixKey = 'audio_downmix';
 const String _legacyDeinterlaceKey = 'deinterlace';
 const String _playerScopeGlobalsResetKey = 'player_scope_globals_reset';
+const String _measuringSplitFromDebugKey = 'measure_start_times_split';
 
 /// Migrates from the legacy enum-string format and clamps to 1..5.
 class _LibraryDensityPref extends Pref<int> {
@@ -738,6 +739,10 @@ class SettingsService extends BaseSharedPreferencesService {
   static const downloadIncludeSpecials = BoolPref('download_include_specials', defaultValue: true);
   static const autoCheckUpdatesOnStartup = BoolPref('auto_check_updates_on_startup', defaultValue: true);
   static const showPerformanceOverlay = BoolPref('show_performance_overlay');
+
+  /// Custom fork: measure every start, show it beside the clock and send it to
+  /// the home server, whether or not [showPerformanceOverlay] is on.
+  static const measureStartTimes = BoolPref('measure_start_times');
   static const autoHidePerformanceOverlay = BoolPref('auto_hide_performance_overlay', defaultValue: true);
   static const enableDiscordRPC = BoolPref('enable_discord_rpc');
   static const enableTraktWatchedSync = BoolPref('enable_trakt_watched_sync', defaultValue: true);
@@ -1170,6 +1175,7 @@ class SettingsService extends BaseSharedPreferencesService {
     // dropped rather than carried over, and nothing reads the old key.
     await prefs.remove(_legacyUseExoPlayerKey);
     await _resetGlobalsOfKeyedPlayerScopes();
+    await _splitMeasuringFromDebug();
 
     // The custom relay of Plezy's former Watch Together protocol: no Open
     // Watch Party relay answers there.
@@ -1194,6 +1200,15 @@ class SettingsService extends BaseSharedPreferencesService {
       if (read(scope).keysEntries) await scope.resetGlobals(this);
     }
     await prefs.setBool(_playerScopeGlobalsResetKey, true);
+  }
+
+  /// Custom fork: measuring came with the "Debug" switch before it had its own,
+  /// so whoever had that on keeps it. Only once, and only then a stored value:
+  /// a default written here would end up in every settings export.
+  Future<void> _splitMeasuringFromDebug() async {
+    if (prefs.containsKey(_measuringSplitFromDebugKey)) return;
+    if (read(showPerformanceOverlay) && !prefs.containsKey(measureStartTimes.key)) await write(measureStartTimes, true);
+    await prefs.setBool(_measuringSplitFromDebugKey, true);
   }
 
   /// Raises [UnreadableSensitivePreferenceException] if any stored credential
@@ -1512,6 +1527,7 @@ class SettingsService extends BaseSharedPreferencesService {
     downloadIncludeSpecials,
     autoCheckUpdatesOnStartup,
     showPerformanceOverlay,
+    measureStartTimes,
     autoHidePerformanceOverlay,
     enableDiscordRPC,
     enableTraktWatchedSync,

@@ -12,7 +12,8 @@ import 'package:provider/provider.dart';
 /// overlap absorber handle the tabs look up. Sizes the view to [size] logical
 /// pixels at [devicePixelRatio] (raise it to emulate a phone, whose form
 /// factor is derived from the physical diagonal) and restores it when the
-/// test ends. Settling is left to the caller.
+/// test ends. [appBuilder] adds ancestors above the navigator, for tests that
+/// open a route needing them. Settling is left to the caller.
 Future<void> pumpLibraryTab(
   WidgetTester tester, {
   required MultiServerProvider provider,
@@ -21,6 +22,7 @@ Future<void> pumpLibraryTab(
   Size size = const Size(1280, 720),
   double devicePixelRatio = 1,
   VoidCallback? focusSidebar,
+  TransitionBuilder? appBuilder,
 }) async {
   tester.view.devicePixelRatio = devicePixelRatio;
   tester.view.physicalSize = size * devicePixelRatio;
@@ -38,6 +40,7 @@ Future<void> pumpLibraryTab(
       child: InputModeTracker(
         child: MaterialApp(
           theme: monoTheme(MonoPalette.dark),
+          builder: appBuilder,
           home: MainScreenFocusScope(
             focusSidebar: focusSidebar ?? () {},
             sideNavigationWidth: 0,

@@ -23,6 +23,32 @@ void main() {
     TvDetectionService.debugSetAutomotiveOverride(null);
   });
 
+  group('measuring starts', () {
+    test('stays on after an update for whoever had the debug view on', () async {
+      resetSharedPreferencesForTest(initialAsync: {SettingsService.showPerformanceOverlay.key: true});
+      final settings = await SettingsService.getInstance();
+      expect(settings.read(SettingsService.measureStartTimes), isTrue);
+
+      await settings.write(SettingsService.showPerformanceOverlay, false);
+      expect(settings.read(SettingsService.measureStartTimes), isTrue);
+    });
+
+    test('is off for everyone else and stays off once switched off', () async {
+      final settings = await SettingsService.getInstance();
+      expect(settings.read(SettingsService.measureStartTimes), isFalse);
+      // Switching the debug view on later is no update.
+      await settings.write(SettingsService.showPerformanceOverlay, true);
+      SettingsService.resetForTesting();
+      expect((await SettingsService.getInstance()).read(SettingsService.measureStartTimes), isFalse);
+
+      resetSharedPreferencesForTest(
+        initialAsync: {SettingsService.showPerformanceOverlay.key: true, SettingsService.measureStartTimes.key: false},
+      );
+      SettingsService.resetForTesting();
+      expect((await SettingsService.getInstance()).read(SettingsService.measureStartTimes), isFalse);
+    });
+  });
+
   group('SettingsService.parseMpvConfigText', () {
     test('parses plain key=value lines', () {
       final out = SettingsService.parseMpvConfigText('hwdec=auto\nvolume=100');

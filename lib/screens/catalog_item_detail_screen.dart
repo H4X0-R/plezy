@@ -158,7 +158,13 @@ class _CatalogItemDetailScreenState extends State<CatalogItemDetailScreen> {
       }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _actionBarKey.currentState?.requestFocusOnFirst();
+      if (!mounted) return;
+      // Custom fork: without a watchlist button a page can have no actions.
+      if (_hasActions) {
+        _actionBarKey.currentState?.requestFocusOnFirst();
+      } else if (_hasOverview) {
+        _overviewFocusNode.requestFocus();
+      }
     });
   }
 

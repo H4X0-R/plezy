@@ -937,11 +937,18 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       ),
     );
     unawaited(
-      outcome.firstFrame.then((shown) async {
-        if (!shown) return;
+      outcome.firstFrame.then((shown) {
+        if (!shown || !mounted) return;
         // Asking the player must not hold up showing the picture.
-        await Future<void>.delayed(const Duration(milliseconds: 150));
-        if (mounted && this.player == player) await _noteFirstFrameFacts(player, run);
+        _firstFrameFactsTimer?.cancel();
+        _firstFrameFactsTimer = Timer(const Duration(milliseconds: 150), () {
+          if (!mounted || this.player != player) return;
+          unawaited(_noteFirstFrameFacts(player, run));
+          // By then mpv has caught up with the sound output.
+          _firstFrameFactsTimer = Timer(const Duration(seconds: 3), () {
+            if (mounted && this.player == player) unawaited(_noteSyncFacts(player, run));
+          });
+        });
       }),
     );
     await _applyNetworkStreamTuning(
@@ -1257,6 +1264,31 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       if (version != null) trace.noteOf(run, 'Player', version);
     } catch (e) {
       appLogger.d('Start facts not available', error: e);
+    }
+  }
+
+  /// How far mpv itself takes sound and picture to be apart, and the offset set
+  /// by hand. Close to zero although one had to be set: the delay arises behind
+  /// mpv, in the television or the receiver.
+  Future<void> _noteSyncFacts(Player player, int run) async {
+    if (player is! PlayerNative || !PlaybackStartTrace.wantsPlayerLog) return;
+    try {
+      String ms(String? seconds) {
+        final value = double.tryParse(seconds ?? '');
+        return value == null ? '?' : '${(value * 1000).round()} ms';
+      }
+
+      final difference = await player.getProperty('avsync');
+      final offset = await player.getProperty('audio-delay');
+      final format = await player.getProperty('audio-out-params/format');
+      final output = await player.getProperty('current-ao');
+      PlaybackStartTrace.instance.noteOf(
+        run,
+        'Ton zu Bild',
+        '${ms(difference)} laut mpv, eingestellt ${ms(offset)}, Ausgabe ${format ?? '?'} über ${output ?? '?'}',
+      );
+    } catch (e) {
+      appLogger.d('Sync facts not available', error: e);
     }
   }
 

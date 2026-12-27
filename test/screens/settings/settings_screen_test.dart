@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:background_downloader/background_downloader.dart' show RequireWiFi;
@@ -30,17 +29,15 @@ import 'package:plezy/services/background_work_diagnostics_service.dart';
 import 'package:plezy/services/donation_service.dart';
 import 'package:plezy/services/download_storage_service.dart';
 import 'package:plezy/services/download_manager_service.dart';
-import 'package:plezy/services/file_picker_service.dart';
-import 'package:plezy/services/settings_export_service.dart';
 import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/services/storage_service.dart';
 import 'package:plezy/services/supporter/supporter_mode.dart';
 import 'package:plezy/services/supporter/supporter_service.dart';
 import 'package:plezy/services/update_service.dart';
 import 'package:plezy/theme/mono_theme.dart';
+import 'package:plezy/utils/custom_fork.dart';
 import 'package:plezy/utils/platform_detector.dart';
 import 'package:plezy/widgets/app_icon.dart';
-import 'package:plezy/widgets/dialog_action_button.dart';
 import 'package:plezy/widgets/focusable_list_tile.dart';
 import 'package:plezy/widgets/loading_indicator_box.dart';
 import 'package:plezy/widgets/setting_tile.dart';
@@ -53,7 +50,6 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late PathProviderPlatform originalPathProvider;
-  late _FakeDirectoryPicker directoryPicker;
   late Directory temporaryDirectory;
 
   setUpAll(() {
@@ -69,8 +65,6 @@ void main() {
     PathProviderPlatform.instance = FakePathProvider(temporaryDirectory);
     TvDetectionService.debugSetAppleTVOverride(false);
     PlatformDetector.debugSetIsDesktopOSOverride(false);
-    directoryPicker = _FakeDirectoryPicker();
-    FilePickerService.setDelegateForTesting(directoryPicker);
     await SettingsService.getInstance();
   });
 
@@ -78,7 +72,6 @@ void main() {
     TvDetectionService.debugSetAppleTVOverride(null);
     PlatformDetector.debugSetIsDesktopOSOverride(null);
     DownloadStorageService.resetForTesting();
-    FilePickerService.setDelegateForTesting(null);
     SettingsService.resetForTesting();
     PathProviderPlatform.instance = originalPathProvider;
     if (temporaryDirectory.existsSync()) {
@@ -115,7 +108,7 @@ void main() {
     await _pumpUi(tester);
 
     expect(find.text('Maestro Movies'), findsNothing, reason: 'system back dismisses the sheet');
-    expect(find.text(t.settings.services), findsOneWidget, reason: 'the settings route remains current');
+    expect(find.text(t.settings.general), findsOneWidget, reason: 'the settings route remains current');
     expect(find.text('Settings launcher'), findsNothing, reason: 'system back must not pop the settings route');
   });
 
@@ -134,8 +127,16 @@ void main() {
       _MigratedRow(title: t.settings.resetSettings, focusLabel: 'settings_reset_settings'),
       const _MigratedRow(title: 'Test Sentry', isVisible: kDebugMode),
       const _MigratedRow(title: 'Test ANR', isVisible: kDebugMode),
-      _MigratedRow(title: t.settings.exportSettings, focusLabel: 'settings_export_settings'),
-      _MigratedRow(title: t.settings.importSettings, focusLabel: 'settings_import_settings'),
+      _MigratedRow(
+        title: t.settings.exportSettings,
+        focusLabel: 'settings_export_settings',
+        isVisible: extraSettingsEnabled,
+      ),
+      _MigratedRow(
+        title: t.settings.importSettings,
+        focusLabel: 'settings_import_settings',
+        isVisible: extraSettingsEnabled,
+      ),
       _MigratedRow(
         title: t.settings.checkForUpdates,
         focusLabel: 'settings_check_for_updates',
@@ -208,38 +209,16 @@ void main() {
     expect(find.text(t.settings.clearImageCache), findsWidgets);
   });
 
-  testWidgets('special download and generic update rows keep rich content on the shared compact row', (tester) async {
+  testWidgets('download location is hidden and the generic update row keeps rich content on the shared compact row', (
+    tester,
+  ) async {
     final harness = await _pumpSettingsScreen(tester);
     addTearDown(() => harness.dispose(tester));
 
-    if (Platform.isIOS) {
-      expect(find.text(t.settings.downloadLocationDefault), findsNothing);
-    } else {
-      final downloadTileFinder = _focusableTileFor(t.settings.downloadLocationDefault);
-      final materialDownloadTile = tester.widget<ListTile>(
-        find.descendant(of: downloadTileFinder, matching: find.byType(ListTile)),
-      );
-      final downloadTile = tester.widget<FocusableListTile>(downloadTileFinder);
-      final subtitle = downloadTile.subtitle! as Text;
-
-      expect(_navigationTileFor(t.settings.downloadLocationDefault), findsNothing);
-      expect(materialDownloadTile.dense, isTrue);
-      expect(materialDownloadTile.visualDensity, const VisualDensity(vertical: -3));
-      expect(downloadTile.dense, isTrue);
-      expect(downloadTile.visualDensity, const VisualDensity(vertical: -3));
-      expect(downloadTile.leading, isA<AppIcon>());
-      expect(downloadTile.trailing, isA<AppIcon>());
-      expect(subtitle.maxLines, 2);
-      expect(subtitle.overflow, TextOverflow.ellipsis);
-      expect(downloadTile.onTap, isNotNull);
-
-      await tester.tap(find.text(t.settings.downloadLocationDefault));
-      await _pumpUi(tester);
-      expect(find.byType(AlertDialog), findsOneWidget);
-      expect(find.text(t.settings.downloadLocationDescription), findsOneWidget);
-      Navigator.of(tester.element(find.byType(AlertDialog))).pop();
-      await _pumpUi(tester);
-    }
+    // Custom fork: the download section stays, its location row does not.
+    expect(find.text(t.settings.downloadOnWifiOnly), findsOneWidget);
+    expect(find.text(t.settings.downloadLocationDefault), findsNothing);
+    expect(find.text(t.settings.downloadLocationCustom), findsNothing);
 
     if (!UpdateService.isUpdateCheckAvailable) {
       expect(find.text(t.settings.checkForUpdates), findsNothing);
@@ -358,20 +337,6 @@ void main() {
     expect(find.widgetWithText(TextField, 'http://relay.example.test:8080/prefix'), findsOneWidget);
   });
 
-  testWidgets('selected download folder becomes the persisted location', (tester) async {
-    final selectedDirectory = Directory('${temporaryDirectory.path}/selected-downloads');
-    directoryPicker.directoryPath = selectedDirectory.path;
-    final harness = await _pumpSettingsScreen(tester);
-    addTearDown(() => harness.dispose(tester));
-
-    await tester.tap(find.text(t.settings.downloadLocationDefault));
-    await _pumpUi(tester);
-    await tester.tap(find.text(t.settings.selectFolder));
-    await _pumpUi(tester);
-
-    expect(SettingsService.instance.read(SettingsService.customDownloadPath), selectedDirectory.path);
-  });
-
   testWidgets('toggling Wi-Fi only re-evaluates downloads that are already queued', (tester) async {
     final requirements = <RequireWiFi>[];
     final harness = await _pumpSettingsScreen(
@@ -393,48 +358,6 @@ void main() {
     expect(requirements, [RequireWiFi.forAllTasks, RequireWiFi.forNoTasks]);
   });
 
-  testWidgets('importing Wi-Fi only applies it to downloads that are already queued', (tester) async {
-    final requirements = <RequireWiFi>[];
-    final harness = await _pumpSettingsScreen(
-      tester,
-      requireWiFiOverride: (requirement) async {
-        requirements.add(requirement);
-        return true;
-      },
-      settingsImporter: () async {
-        await SettingsService.instance.write(SettingsService.downloadOnWifiOnly, true);
-        return const ImportResult(keysImported: 1, keysSkipped: 0);
-      },
-    );
-    addTearDown(() => harness.dispose(tester));
-
-    await tester.tap(find.text(t.settings.importSettings));
-    await _pumpUi(tester);
-    await tester.tap(find.widgetWithText(DialogActionButton, t.settings.importSettings));
-    await _pumpUi(tester);
-
-    expect(SettingsService.instance.read(SettingsService.downloadOnWifiOnly), isTrue);
-    expect(requirements, [RequireWiFi.forAllTasks]);
-  });
-
-  testWidgets('download location reset uses the provider coordinator', (tester) async {
-    await SettingsService.instance.write(
-      SettingsService.customDownloadPath,
-      '${temporaryDirectory.path}/old-downloads',
-    );
-    await SettingsService.instance.write(SettingsService.customDownloadPathType, 'file');
-    final harness = await _pumpSettingsScreen(tester);
-    addTearDown(() => harness.dispose(tester));
-
-    await tester.tap(find.text(t.settings.downloadLocationCustom));
-    await _pumpUi(tester);
-    await tester.tap(find.text(t.settings.resetToDefault));
-    await _pumpUi(tester);
-
-    expect(harness.locationEvents, ['path:null', 'type:null', 'refresh']);
-    expect(SettingsService.instance.read(SettingsService.customDownloadPath), isNull);
-  });
-
   testWidgets('Reset All resets download location through the provider first', (tester) async {
     await SettingsService.instance.write(
       SettingsService.customDownloadPath,
@@ -452,148 +375,6 @@ void main() {
     expect(harness.locationEvents.take(3), ['path:null', 'type:null', 'refresh']);
     expect(SettingsService.instance.read(SettingsService.customDownloadPath), isNull);
     expect(find.text(t.settings.resetSettingsSuccess), findsOneWidget);
-  });
-
-  testWidgets('cancelled directory picker remains silent and leaves the dialog retryable', (tester) async {
-    final harness = await _pumpSettingsScreen(tester);
-    addTearDown(() => harness.dispose(tester));
-
-    await tester.tap(find.text(t.settings.downloadLocationDefault));
-    await _pumpUi(tester);
-    await tester.tap(find.text(t.settings.selectFolder));
-    await _pumpUi(tester);
-
-    expect(find.byType(AlertDialog), findsOneWidget);
-    expect(find.text(t.settings.saveFailed), findsNothing);
-    expect(find.text(t.settings.downloadLocationChanged), findsNothing);
-    expect(harness.locationEvents, isEmpty);
-  });
-
-  testWidgets('directory picker platform failure uses shared settings feedback', (tester) async {
-    directoryPicker.directoryError = PlatformException(code: 'picker_failed');
-    final harness = await _pumpSettingsScreen(tester);
-    addTearDown(() => harness.dispose(tester));
-
-    await tester.tap(find.text(t.settings.downloadLocationDefault));
-    await _pumpUi(tester);
-    await tester.tap(find.text(t.settings.selectFolder));
-    await _pumpUi(tester);
-
-    expect(find.byType(AlertDialog), findsOneWidget);
-    expect(find.text(t.settings.saveFailed), findsOneWidget);
-    expect(harness.locationEvents, isEmpty);
-  });
-
-  testWidgets('directory filesystem failure uses shared settings feedback', (tester) async {
-    directoryPicker.directoryPath = '${temporaryDirectory.path}/selected-downloads';
-    final harness = await _pumpSettingsScreen(
-      tester,
-      writableChecker: (_) async => throw const FileSystemException('writable check failed'),
-    );
-    addTearDown(() => harness.dispose(tester));
-
-    await tester.tap(find.text(t.settings.downloadLocationDefault));
-    await _pumpUi(tester);
-    await tester.tap(find.text(t.settings.selectFolder));
-    await _pumpUi(tester);
-
-    expect(find.byType(AlertDialog), findsOneWidget);
-    expect(find.text(t.settings.saveFailed), findsOneWidget);
-    expect(harness.locationEvents, isEmpty);
-  });
-
-  testWidgets('late directory picker completion does not use a disposed context', (tester) async {
-    directoryPicker.directoryGate = Completer<String?>();
-    final harness = await _pumpSettingsScreen(tester);
-
-    await tester.tap(find.text(t.settings.downloadLocationDefault));
-    await _pumpUi(tester);
-    await tester.tap(find.text(t.settings.selectFolder));
-    await tester.pump();
-    await harness.dispose(tester);
-
-    directoryPicker.directoryGate!.complete('${temporaryDirectory.path}/late-downloads');
-    await tester.pump();
-
-    expect(tester.takeException(), isNull);
-    expect(harness.locationEvents, isEmpty);
-  });
-
-  testWidgets('late directory picker failure does not use a disposed context', (tester) async {
-    directoryPicker.directoryGate = Completer<String?>();
-    final harness = await _pumpSettingsScreen(tester);
-
-    await tester.tap(find.text(t.settings.downloadLocationDefault));
-    await _pumpUi(tester);
-    await tester.tap(find.text(t.settings.selectFolder));
-    await tester.pump();
-    await harness.dispose(tester);
-
-    directoryPicker.directoryGate!.completeError(PlatformException(code: 'late_picker_failure'));
-    await tester.pump();
-
-    expect(tester.takeException(), isNull);
-    expect(harness.locationEvents, isEmpty);
-  });
-
-  testWidgets('late settings export failure does not use a disposed context', (tester) async {
-    final exportGate = Completer<String?>();
-    final harness = await _pumpSettingsScreen(tester, settingsExporter: () => exportGate.future);
-
-    await tester.tap(find.text(t.settings.exportSettings));
-    await tester.pump();
-    await harness.dispose(tester);
-
-    exportGate.completeError(PlatformException(code: 'late_export_failure'));
-    await tester.pump();
-
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('late settings import failure does not use a disposed context', (tester) async {
-    final importGate = Completer<ImportResult?>();
-    final harness = await _pumpSettingsScreen(tester, settingsImporter: () => importGate.future);
-
-    await tester.tap(find.text(t.settings.importSettings));
-    await _pumpUi(tester);
-    await tester.tap(find.widgetWithText(DialogActionButton, t.settings.importSettings));
-    await tester.pump();
-    await harness.dispose(tester);
-
-    importGate.completeError(PlatformException(code: 'late_import_failure'));
-    await tester.pump();
-
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('settings export platform failure uses shared settings feedback', (tester) async {
-    final harness = await _pumpSettingsScreen(
-      tester,
-      settingsExporter: () async => throw PlatformException(code: 'save_failed'),
-    );
-    addTearDown(() => harness.dispose(tester));
-
-    await tester.tap(find.text(t.settings.exportSettings));
-    await _pumpUi(tester);
-
-    expect(find.text(t.settings.saveFailed), findsOneWidget);
-    expect(find.text(t.settings.exportSettingsSuccess), findsNothing);
-  });
-
-  testWidgets('settings import platform failure uses shared settings feedback', (tester) async {
-    final harness = await _pumpSettingsScreen(
-      tester,
-      settingsImporter: () async => throw PlatformException(code: 'pick_failed'),
-    );
-    addTearDown(() => harness.dispose(tester));
-
-    await tester.tap(find.text(t.settings.importSettings));
-    await _pumpUi(tester);
-    await tester.tap(find.widgetWithText(DialogActionButton, t.settings.importSettings));
-    await _pumpUi(tester);
-
-    expect(find.text(t.settings.saveFailed), findsOneWidget);
-    expect(find.text(t.settings.importSettingsSuccess), findsNothing);
   });
 }
 
@@ -673,9 +454,6 @@ class _SettingsHarness {
 
 Future<_SettingsHarness> _pumpSettingsScreen(
   WidgetTester tester, {
-  Future<bool> Function(Directory directory)? writableChecker,
-  Future<String?> Function()? settingsExporter,
-  Future<ImportResult?> Function()? settingsImporter,
   BackgroundWorkDiagnosticsService? backgroundWorkDiagnosticsService,
   bool pushSettingsRoute = false,
   List<MediaLibrary> initialLibraries = const [],
@@ -785,12 +563,8 @@ Future<_SettingsHarness> _pumpSettingsScreen(
                       child: ElevatedButton(
                         onPressed: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
-                            builder: (_) => SettingsScreen(
-                              downloadDirectoryWritableChecker: writableChecker ?? (_) async => true,
-                              settingsExporter: settingsExporter,
-                              settingsImporter: settingsImporter,
-                              backgroundWorkDiagnosticsService: backgroundWorkDiagnosticsService,
-                            ),
+                            builder: (_) =>
+                                SettingsScreen(backgroundWorkDiagnosticsService: backgroundWorkDiagnosticsService),
                           ),
                         ),
                         child: const Text('Settings launcher'),
@@ -798,12 +572,7 @@ Future<_SettingsHarness> _pumpSettingsScreen(
                     ),
                   ),
                 )
-              : SettingsScreen(
-                  downloadDirectoryWritableChecker: writableChecker ?? (_) async => true,
-                  settingsExporter: settingsExporter,
-                  settingsImporter: settingsImporter,
-                  backgroundWorkDiagnosticsService: backgroundWorkDiagnosticsService,
-                ),
+              : SettingsScreen(backgroundWorkDiagnosticsService: backgroundWorkDiagnosticsService),
         ),
       ),
     ),
@@ -838,26 +607,4 @@ class _FakeHiddenLibrariesStorage implements StorageService {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _FakeDirectoryPicker implements FilePickerDelegate {
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-
-  String? directoryPath;
-  Object? directoryError;
-  Completer<String?>? directoryGate;
-
-  @override
-  Future<String?> getDirectoryPath({
-    String? dialogTitle,
-    String? initialDirectory,
-    bool lockParentWindow = false,
-  }) async {
-    final gate = directoryGate;
-    if (gate != null) return gate.future;
-    final error = directoryError;
-    if (error != null) throw error;
-    return directoryPath;
-  }
 }

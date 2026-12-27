@@ -51,6 +51,9 @@ void main() {
     resetSharedPreferencesForTest();
     SettingsService.resetForTesting();
     final settings = await SettingsService.getInstance();
+    // Custom fork: a tap on the picture pauses by default. These tests are about
+    // the other gestures, seen apart from that.
+    await settings.write(SettingsService.clickVideoTogglesPlayback, false);
     await settings.write(SettingsService.seekTimeSmall, 10);
 
     // Phone layout: the touch pointer pipeline is wired only when

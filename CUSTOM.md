@@ -150,13 +150,23 @@ Shader, Gerät, Startseite/Detailseite, Fenstergröße am PC, Netz
 (`lib/services/start_circumstances.dart`), Beginn, Datei, Verbindung, externe
 Untertitel, wann Bild und Ton da waren, Zeiten, in denen die App selbst die
 Oberfläche baute, Puffer, Decoder und mpv-Version. Der kopierte Text
-enthält zusätzlich das mpv-Protokoll bis kurz nach dem ersten Bild (nur bei
-eingeschaltetem Debug), ohne Adressen und Token. mpv schreibt es selbst in eine
+enthält zusätzlich das mpv-Protokoll bis kurz nach dem ersten Bild (nur wenn
+gemessen wird), ohne Adressen und Token. mpv schreibt es selbst in eine
 Datei im App-Cache (`log-file`), daher stimmen die Zeiten genau; Details stehen
 nur rund um Pausen ab 8 ms drin. Die Datei wird nach dem Lesen gelöscht.
 
-**Startzeiten sammeln**: Ist „Debug“ an, schickt jede App den Text 4 s nach dem
-Start an `http://10.1.1.3:8098` (`lib/services/start_report_upload.dart`). Der
+„Ton zu Bild“ sagt, wie weit beides nach mpvs eigener Rechnung 3 s nach dem
+Start auseinander liegt und welcher Versatz eingestellt ist. Steht dort fast
+nichts und es passt trotzdem nicht, entsteht die Verzögerung hinter mpv, im
+Fernseher oder Receiver (bei durchgeleitetem Dolby rechnet mpv sie nicht mit).
+
+**Startzeiten messen** (Einstellungen → Erweitert, Pref `measure_start_times`):
+Steht vor der Uhrzeit im Player als „408 ms · 22:39“ und schickt alles an den
+Server, auch wenn „Debug“ aus ist. War „Debug“ beim Update an, ist der Schalter
+schon an.
+
+**Startzeiten sammeln**: Ist „Startzeiten messen“ oder „Debug“ an, schickt jede
+App den Text 4 s nach dem Start an `http://10.1.1.3:8098` (`lib/services/start_report_upload.dart`). Der
 Container `plezy-startzeiten` (`custom/startzeiten/docker-compose.yml`, ein
 Python-Skript ohne eigenes Image) schreibt die letzten 40 nach
 `/appdata/plezy/startzeiten.txt`, einzeln liegen sie in `/appdata/plezy/startzeiten/`.

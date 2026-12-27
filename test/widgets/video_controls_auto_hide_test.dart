@@ -203,8 +203,9 @@ void main() {
       final gesture = await grabVolumeSlider(tester);
       final dragged = volume.value;
 
-      // Hold still well past the 3s delay and any fade-out.
-      await tester.pump(const Duration(seconds: 5));
+      // Hold still well past the 5s delay and any fade-out. Custom fork: player
+      // navigation is always on for the PC, so it waits as long as a remote.
+      await tester.pump(const Duration(seconds: 7));
       await tester.pump(const Duration(milliseconds: 300));
       expect(chrome.controlsVisible, isTrue, reason: 'a held slider keeps the chrome up');
       expect(volumeSlider(), findsOneWidget, reason: 'the slider stays mounted under the pointer');
@@ -214,7 +215,9 @@ void main() {
       await volume.idle;
       expect(SettingsService.instance.read(SettingsService.volume), dragged);
 
-      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 4));
+      expect(chrome.controlsVisible, isTrue, reason: 'releasing the slider restarts the full delay');
+      await tester.pump(const Duration(seconds: 1));
       expect(chrome.controlsVisible, isFalse, reason: 'releasing the slider resumes auto-hide');
       await tester.pumpWidget(const SizedBox.shrink());
     });
@@ -251,7 +254,9 @@ void main() {
       await tester.pump();
       expect(chrome.controlsVisible, isTrue, reason: 'the button was released over the player');
 
-      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 4));
+      expect(chrome.controlsVisible, isTrue, reason: 'the release restarts the full delay');
+      await tester.pump(const Duration(seconds: 1));
       expect(chrome.controlsVisible, isFalse, reason: 'auto-hide resumes after release');
       await tester.pumpWidget(const SizedBox.shrink());
     });

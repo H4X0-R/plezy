@@ -5,9 +5,13 @@ import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:plezy/media/media_item.dart';
 import 'package:plezy/services/jellyfin_mappers.dart';
+import 'package:plezy/services/playback_start_trace.dart';
+import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/watch_together/providers/watch_together_provider.dart';
 import 'package:plezy/widgets/video_controls/widgets/video_controls_header.dart';
 import 'package:provider/provider.dart';
+
+import '../test_helpers/prefs.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -69,6 +73,36 @@ void main() {
       expect(find.text(expectedEpisodeLine), findsOneWidget, reason: style.name);
       expect(find.text(t.common.unknown), findsNothing, reason: style.name);
     }
+  });
+
+  testWidgets('the time a start took stands before the clock, only while starts are measured', (tester) async {
+    resetSharedPreferencesForTest();
+    SettingsService.resetForTesting();
+    final settings = await SettingsService.getInstance();
+    final item = _mappedItem({'Id': 'movie', 'Type': 'Movie', 'Name': 'Film'});
+    final started = find.textContaining(RegExp(r'^\d+ ms · $'));
+    final trace = PlaybackStartTrace.instance;
+
+    trace.begin('Start');
+    trace.finish();
+    await _pumpHeader(tester, metadata: item, style: .multiLine);
+    expect(started, findsNothing);
+
+    await settings.write(SettingsService.measureStartTimes, true);
+    trace.begin('Start');
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(started, findsNothing);
+
+    trace.finish();
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(started, findsOneWidget);
+
+    trace.begin('Start');
+    trace.fail();
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(started, findsNothing);
+
+    await tester.pump(const Duration(seconds: 3));
   });
 }
 

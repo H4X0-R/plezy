@@ -232,6 +232,9 @@ class ContentStripState extends State<ContentStrip> {
 
     final key = event.logicalKey;
 
+    // Selecting a person does nothing. Passed on, Enter would skip the intro.
+    if (page == _StripTab.cast && key.isSelectKey) return KeyEventResult.handled;
+
     if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.arrowRight) {
       final nodes = _focusNodesOf(page);
       final target = index + (key == LogicalKeyboardKey.arrowLeft ? -1 : 1);

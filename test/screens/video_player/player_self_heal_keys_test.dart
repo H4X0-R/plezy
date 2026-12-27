@@ -25,10 +25,14 @@ void main() {
     SettingsService.resetForTesting();
     final settings = await SettingsService.getInstance();
     await settings.write(SettingsService.seekTimeSmall, 10);
+    // Custom fork: on by default, and always on at the PC.
+    await settings.write(SettingsService.videoPlayerNavigationEnabled, false);
+    PlatformDetector.debugSetIsDesktopOSOverride(false);
     TvDetectionService.debugSetAppleTVOverride(false);
   });
 
   tearDown(() {
+    PlatformDetector.debugSetIsDesktopOSOverride(null);
     TvDetectionService.debugSetAppleTVOverride(null);
   });
 

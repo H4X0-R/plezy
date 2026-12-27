@@ -4,6 +4,7 @@ import 'package:plezy/utils/formatters.dart';
 
 import '../../../media/media_item.dart';
 import '../../../i18n/strings.g.dart';
+import '../../../services/playback_start_trace.dart';
 import '../../../watch_together/widgets/watch_together_overlay.dart';
 import '../../../watch_together/providers/watch_together_provider.dart';
 import '../../app_bar_back_button.dart';
@@ -38,6 +39,8 @@ class VideoControlsHeader extends StatelessWidget {
   /// header is too narrow to fit the clock beside the title and trailing
   /// controls.
   final bool showClock;
+
+  static const _clockStyle = TextStyle(color: Colors.white70, fontSize: 14, fontWeight: .w500);
 
   const VideoControlsHeader({
     super.key,
@@ -76,10 +79,21 @@ class VideoControlsHeader extends StatelessWidget {
           },
         ),
         if (showClock)
-          const Padding(
-            padding: EdgeInsets.only(right: 8),
-            child: SystemClock(
-              style: TextStyle(color: Colors.white70, fontSize: 14, fontWeight: .w500),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Row(
+              mainAxisSize: .min,
+              children: [
+                // Custom fork: how long this video took to start.
+                ListenableBuilder(
+                  listenable: PlaybackStartTrace.instance,
+                  builder: (context, _) {
+                    final started = PlaybackStartTrace.instance.shortTotal;
+                    return started == null ? const SizedBox.shrink() : Text('$started · ', style: _clockStyle);
+                  },
+                ),
+                const SystemClock(style: _clockStyle),
+              ],
             ),
           ),
         ?trailing,

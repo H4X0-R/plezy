@@ -1799,6 +1799,9 @@ void main() {
       ThemeData? theme,
     }) async {
       TvDetectionService.debugSetAppleTVOverride(false);
+      // Custom fork: only phones and tablets have the download button.
+      PlatformDetector.debugSetIsDesktopOSOverride(false);
+      addTearDown(() => PlatformDetector.debugSetIsDesktopOSOverride(null));
       await SettingsService.getInstance();
       tester.view.physicalSize = const Size(1100, 2400);
       tester.view.devicePixelRatio = 1;

@@ -47,6 +47,8 @@ class PlaybackStartTrace extends ChangeNotifier {
   Stopwatch _clock = Stopwatch();
   bool _running = false;
   bool _failed = false;
+  bool _abandoned = false;
+  bool _showTotal = true;
   bool _notifyScheduled = false;
   Duration? _total;
 
@@ -62,9 +64,12 @@ class PlaybackStartTrace extends ChangeNotifier {
   Duration get total => _total ?? _clock.elapsed;
 
   /// Starts a new recording with [label] as the step under way. Pass [clock]
-  /// when that step already began earlier.
-  void begin(String label, {Stopwatch? clock}) {
+  /// when that step already began earlier. [showTotal] is off where the time
+  /// says nothing, see [shortTotal].
+  void begin(String label, {Stopwatch? clock, bool showTotal = true}) {
     _run++;
+    _showTotal = showTotal;
+    _abandoned = false;
     steps
       ..clear()
       ..add(PlaybackTraceStep(label, Duration.zero));
@@ -177,8 +182,18 @@ class PlaybackStartTrace extends ChangeNotifier {
     if (run == _run) note(label, value);
   }
 
-  /// Whether the player should be asked for its detailed log during a start.
-  static bool get wantsPlayerLog => SettingsService.instanceOrNull?.read(pref) ?? false;
+  /// Whether starts are measured in detail, with the player's own log, and sent
+  /// to the home server.
+  static bool get wantsPlayerLog {
+    final settings = SettingsService.instanceOrNull;
+    return settings != null && (settings.read(SettingsService.measureStartTimes) || settings.read(pref));
+  }
+
+  /// "408 ms" for the start just finished, to stand beside the clock.
+  String? get shortTotal {
+    final total = _total;
+    return total == null || _failed || !_showTotal || !wantsPlayerLog ? null : '${total.inMilliseconds} ms';
+  }
 
   /// Puts something the app did between the lines of the player.
   void mark(String text) {
@@ -364,6 +379,16 @@ class PlaybackStartTrace extends ChangeNotifier {
   void finish() => _stop(failed: false);
 
   void fail() => _stop(failed: true);
+
+  /// The player closed before the first picture of the start with number [run]:
+  /// nothing to show and nothing to send.
+  void abandonOf(int run) {
+    if (run != _run || !_running) return;
+    _abandoned = true;
+    fail();
+  }
+
+  bool get abandoned => _abandoned;
 
   void _stop({required bool failed}) {
     if (!_running) return;

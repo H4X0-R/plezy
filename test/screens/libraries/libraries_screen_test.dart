@@ -12,12 +12,10 @@ import 'package:plezy/focus/input_mode_tracker.dart';
 import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:plezy/media/library_filter_result.dart';
-import 'package:plezy/media/library_genre.dart';
 import 'package:plezy/media/library_query.dart';
 import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/media/media_hub.dart';
 import 'package:plezy/media/media_item.dart';
-import 'package:plezy/media/media_filter.dart';
 import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/media/media_library.dart';
 import 'package:plezy/media/media_server_client.dart';
@@ -33,7 +31,6 @@ import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/screens/libraries/libraries_screen.dart';
 import 'package:plezy/screens/collection_detail_screen.dart';
 import 'package:plezy/screens/libraries/tabs/library_browse_tab.dart';
-import 'package:plezy/screens/libraries/tabs/library_recommended_tab.dart';
 import 'package:plezy/screens/libraries/tabs/base_library_tab.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/library_events/library_event_service.dart';
@@ -45,8 +42,8 @@ import 'package:plezy/utils/media_server_http_client.dart';
 import 'package:plezy/utils/library_content_notifier.dart';
 import 'package:plezy/media/library_change_event.dart';
 import 'package:plezy/widgets/backend_badge.dart';
+import 'package:plezy/widgets/focusable_media_card.dart';
 import 'package:plezy/widgets/focusable_tab_chip.dart';
-import 'package:plezy/widgets/hub_section.dart';
 import 'package:plezy/widgets/overlay_sheet.dart';
 import 'package:plezy/utils/platform_detector.dart';
 import 'package:provider/provider.dart';
@@ -59,6 +56,7 @@ import '../../test_helpers/library_tab_scaffold.dart';
 import '../../test_helpers/media_items.dart';
 import '../../test_helpers/multi_server_fixtures.dart';
 import '../../test_helpers/prefs.dart';
+import '../../test_helpers/profile_navigation.dart';
 
 const _libraryA = MediaLibrary(
   id: 'movies',
@@ -135,6 +133,85 @@ void main() {
 
   tearDown(() => TvDetectionService.debugSetAppleTVOverride(null));
 
+  // Keep this test first: ContentChanges is a singleton whose reload timer
+  // belongs to the test that creates it, so after another Browse test it never
+  // fires and the assertions below would hold for the wrong reason.
+  testWidgets('service removals evict Discover and Browse without bypassing their pacers', (tester) async {
+    final client = _MoviesClient();
+    final harness = await _Harness.create(
+      _GatedPreferences({'selected_library_key': _libraryA.globalKey}),
+      clients: [client],
+      libraryOrder: const [_libraryA],
+    );
+    addTearDown(harness.dispose);
+    final enabled = ValueNotifier(true);
+    addTearDown(enabled.dispose);
+    await harness.pump(tester, enabled: enabled);
+    final discover = DiscoverProvider(
+      harness.multiServer,
+      harness.hiddenLibraries,
+      harness.libraries,
+      profileId: 'profile',
+      isProfileBinding: () => false,
+      syncSystemShelf: (_, _) async {},
+    );
+    addTearDown(discover.dispose);
+    await discover.load();
+    final service = LibraryEventService(harness.multiServer.serverManager)..sync();
+    addTearDown(service.dispose);
+    var pageRequests = client.pageRequestCount;
+    final onDeckCalls = client.onDeckCalls;
+    client.movies = [_movie('B'), _movie('C')];
+    client.channel.emit(
+      LibraryChangeEvent(
+        serverId: ServerId('server'),
+        libraryIds: const {'movies'},
+        itemsRemoved: true,
+        removedItemIds: const {'A'},
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('A'), findsNothing);
+    expect(discover.onDeck.map((item) => item.id), ['B', 'C']);
+    expect(client.pageRequestCount, pageRequests);
+    expect(client.onDeckCalls, onDeckCalls);
+    expect(find.text('B'), findsOneWidget, reason: 'surviving titles never enter the loading state');
+    await tester.pump(const Duration(seconds: 4));
+    // Custom fork: ContentChanges has the open page reload after a deletion.
+    expect(client.pageRequestCount, pageRequests + 1, reason: 'one quiet reload, not one per event');
+    pageRequests = client.pageRequestCount;
+    expect(client.onDeckCalls, onDeckCalls);
+
+    enabled.value = false;
+    await tester.pump();
+    client.channel.emit(
+      LibraryChangeEvent(
+        serverId: ServerId('server'),
+        libraryIds: const {'movies'},
+        itemsRemoved: true,
+        removedItemIds: const {'B'},
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('B'), findsNothing);
+    expect(discover.onDeck.map((item) => item.id), ['C']);
+    expect(client.pageRequestCount, pageRequests);
+    expect(client.onDeckCalls, onDeckCalls);
+    client.movies = [_movie('C'), _movie('D')];
+    await tester.pump(const Duration(minutes: 2, seconds: 1));
+    await tester.pump();
+    expect(client.pageRequestCount, pageRequests + 1, reason: 'only the reload after the deletion while hidden');
+    expect(client.onDeckCalls, onDeckCalls + 1);
+    enabled.value = true;
+    await tester.pump();
+    (tester.state(find.byType(LibrariesScreen)) as TabVisibilityAware).onTabShown();
+    await tester.pumpAndSettle();
+    expect(find.text('C'), findsOneWidget);
+    expect(find.text('D'), findsOneWidget);
+  });
+
   testWidgets('a sidebar selection at first mount survives initialization', (tester) async {
     final preferences = _GatedPreferences({'selected_library_key': _libraryA.globalKey});
     final harness = await _Harness.create(preferences);
@@ -188,7 +265,7 @@ void main() {
     testWidgets('toolbar refresh reloads the library list while none is selected (${viewport.width.toInt()} dp)', (
       tester,
     ) async {
-      final harness = await _Harness.create(_GatedPreferences({}), clients: [_HubClient()], libraryOrder: const []);
+      final harness = await _Harness.create(_GatedPreferences({}), clients: [_MoviesClient()], libraryOrder: const []);
       addTearDown(harness.dispose);
       harness.libraries.initialize(harness.multiServer.aggregationService);
       final selected = <String>[];
@@ -204,7 +281,7 @@ void main() {
     });
   }
 
-  testWidgets('stale saved tab cannot replace the current library tab', (tester) async {
+  testWidgets('a stale library load cannot replace the current library', (tester) async {
     final preferences = _GatedPreferences({
       'selected_library_key': _libraryB.globalKey,
       'library_tab_${_libraryA.globalKey}': LibraryTabType.playlists.name,
@@ -215,7 +292,7 @@ void main() {
     final selected = <String>[];
 
     await harness.pump(tester, onLibrarySelected: selected.add);
-    expect(harness.controller(tester).index, 1);
+    _expectOnlyBrowse(tester, harness, _libraryB);
 
     preferences.blockNextSelectedLibraryWrite(_libraryA.globalKey);
     final loadable = tester.state(find.byType(LibrariesScreen)) as LibraryLoadable;
@@ -225,53 +302,37 @@ void main() {
     loadable.loadLibraryByKey(_libraryB.globalKey);
     await tester.pumpAndSettle();
     expect(selected.last, _libraryB.globalKey);
-    expect(harness.controller(tester).index, 1);
+    _expectOnlyBrowse(tester, harness, _libraryB);
 
     preferences.release();
     await tester.pumpAndSettle();
     expect(selected.last, _libraryB.globalKey);
-    expect(harness.controller(tester).index, 1);
+    _expectOnlyBrowse(tester, harness, _libraryB);
+    final storage = await StorageService.getInstance();
+    expect(storage.getSelectedLibraryKey(), _libraryB.globalKey);
   });
 
-  testWidgets('a tab set change restores the destination library saved tab', (tester) async {
+  // Custom fork: Browse is the only view (libraryExtraTabsEnabled), so a tab
+  // saved by a build that still had the others has nothing to restore.
+  testWidgets('every library shows only Browse, whatever tab was saved', (tester) async {
     final preferences = _GatedPreferences({
       'selected_library_key': _libraryA.globalKey,
       'library_tab_${_libraryA.globalKey}': LibraryTabType.playlists.name,
-      'library_tab_${_sharedLibrary.globalKey}': LibraryTabType.browse.name,
+      'library_tab_${_libraryB.globalKey}': LibraryTabType.recommended.name,
+      'library_tab_${_sharedLibrary.globalKey}': LibraryTabType.playlists.name,
     });
-    final harness = await _Harness.create(preferences, libraryOrder: const [_libraryA, _sharedLibrary]);
+    final harness = await _Harness.create(preferences, libraryOrder: const [_libraryA, _libraryB, _sharedLibrary]);
     addTearDown(harness.dispose);
 
     await harness.pump(tester);
-    expect(harness.controller(tester).index, LibraryTabType.playlists.index);
-
-    // Playlists carries over to index 1 of the two shared tabs; that carry-over
-    // must not overwrite the Browse tab the shared library saved.
-    (tester.state(find.byType(LibrariesScreen)) as LibraryLoadable).loadLibraryByKey(_sharedLibrary.globalKey);
-    await tester.pumpAndSettle();
-
-    expect(harness.controller(tester).index, 0);
-    final storage = await StorageService.getInstance();
-    expect(storage.getLibraryTab(_sharedLibrary.globalKey), LibraryTabType.browse.name);
-  });
-
-  testWidgets('restoration applies a saved first tab', (tester) async {
-    final preferences = _GatedPreferences({
-      'selected_library_key': _libraryB.globalKey,
-      'library_tab_${_libraryA.globalKey}': LibraryTabType.recommended.name,
-      'library_tab_${_libraryB.globalKey}': LibraryTabType.browse.name,
-    });
-    final harness = await _Harness.create(preferences);
-    addTearDown(harness.dispose);
-
-    await harness.pump(tester);
-    expect(harness.controller(tester).index, 1);
+    _expectOnlyBrowse(tester, harness, _libraryA);
 
     final loadable = tester.state(find.byType(LibrariesScreen)) as LibraryLoadable;
-    loadable.loadLibraryByKey(_libraryA.globalKey);
-    await tester.pumpAndSettle();
-
-    expect(harness.controller(tester).index, 0);
+    for (final library in const [_libraryB, _sharedLibrary, _libraryA]) {
+      loadable.loadLibraryByKey(library.globalKey);
+      await tester.pumpAndSettle();
+      _expectOnlyBrowse(tester, harness, library);
+    }
   });
 
   testWidgets('disposal rejects a pending saved-tab continuation', (tester) async {
@@ -323,78 +384,10 @@ void main() {
     expect(selected.length, selectionsBefore);
   });
 
-  testWidgets('opening a genre shows Browse filtered to that genre alone, built or not', (tester) async {
-    final client = _GenresClient();
-    final preferences = _GatedPreferences({
-      'selected_library_key': _jellyfinMovies.globalKey,
-      'library_tab_${_jellyfinMovies.globalKey}': LibraryTabType.genres.name,
-    });
-    final harness = await _Harness.create(preferences, clients: [client], libraryOrder: const [_jellyfinMovies]);
-    addTearDown(harness.dispose);
-    final storage = await StorageService.getInstance();
-    await storage.saveLibraryFilters([
-      LibraryFilter(field: MediaFilterField.year, values: ['1999']),
-    ], sectionId: _jellyfinMovies.globalKey);
-
-    await harness.pump(tester, settle: false);
-    await pumpRequestFrames(tester);
-    expect(client.queries, isEmpty, reason: 'Browse has not been built yet');
-
-    await tester.tap(find.text('Comedy'));
-    await pumpRequestFrames(tester);
-    await pumpRequestFrames(tester);
-
-    expect(harness.controller(tester).index, LibraryTabType.browse.index);
-    expect(client.queries.last.filters, [
-      LibraryFilter(field: MediaFilterField.genre, values: ['Comedy']),
-    ]);
-    expect(storage.getLibraryTab(_jellyfinMovies.globalKey), LibraryTabType.browse.name);
-
-    // Browse is now built and showing Comedy: the next genre must replace it.
-    harness.controller(tester).index = LibraryTabType.genres.index;
-    await pumpRequestFrames(tester);
-    await tester.tap(find.text('Action'));
-    await pumpRequestFrames(tester);
-    await pumpRequestFrames(tester);
-
-    expect(harness.controller(tester).index, LibraryTabType.browse.index);
-    expect(client.queries.last.filters, [
-      LibraryFilter(field: MediaFilterField.genre, values: ['Action']),
-    ]);
-  });
-  testWidgets('switching through the TV Recommended backdrop keeps sibling tabs mounted', (tester) async {
-    TvDetectionService.debugSetAppleTVOverride(true);
-    final client = _HubClient();
-    final harness = await _Harness.create(
-      _GatedPreferences({'selected_library_key': _libraryA.globalKey}),
-      clients: [client],
-      libraryOrder: const [_libraryA],
-    );
-    addTearDown(harness.dispose);
-    await harness.pump(tester, settle: false);
-    await pumpRequestFrames(tester);
-    final controller = harness.controller(tester);
-    expect(controller.index, LibraryTabType.recommended.index);
-
-    controller.index = LibraryTabType.browse.index;
-    await pumpRequestFrames(tester);
-    final browse = tester.state(find.byType(LibraryBrowseTab));
-    final loads = client.pageRequestCount;
-    expect(loads, greaterThan(0));
-
-    controller.index = LibraryTabType.recommended.index;
-    await pumpRequestFrames(tester);
-    controller.index = LibraryTabType.browse.index;
-    await pumpRequestFrames(tester);
-
-    expect(tester.state(find.byType(LibraryBrowseTab)), same(browse));
-    expect(client.pageRequestCount, loads, reason: 'a kept-alive tab must not reload');
-  });
-
-  testWidgets('Recommended keeps navigation and selection through pending, failed and successful refreshes', (
+  testWidgets('Browse keeps navigation and selection through pending, failed and successful live refreshes', (
     tester,
   ) async {
-    final client = _HubClient();
+    final client = _MoviesClient();
     final harness = await _Harness.create(
       _GatedPreferences({'selected_library_key': _libraryA.globalKey}),
       clients: [client],
@@ -404,7 +397,7 @@ void main() {
     await harness.pump(tester);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
-    _rowState(tester, 'A').requestFocusAt(1);
+    _cardFor(tester, 'A').focusNode!.requestFocus();
     await tester.pumpAndSettle();
 
     for (final failure in [
@@ -412,51 +405,41 @@ void main() {
       MediaServerHttpException(type: MediaServerHttpErrorType.cancelled, message: 'cancelled'),
       null,
     ]) {
-      final gate = Completer<List<MediaHub>>();
-      client.nextHubs = gate.future;
-      LibraryContentNotifier().notifyChanged(
-        LibraryChangeEvent(serverId: ServerId('server'), libraryIds: const {'movies'}, itemsAdded: true),
-      );
+      final gate = Completer<List<MediaItem>>();
+      client.nextMovies = gate.future;
+      final loads = client.pageRequestCount;
+      _pushMoviesAdded();
       await tester.pump(const Duration(seconds: 4));
       await tester.pump(const Duration(minutes: 2, seconds: 1));
-      // Pointer scrolling can realize a previously lazy row while the same
-      // request is pending; its builder must use that rendered key snapshot.
-      await tester.drag(find.byType(LibraryRecommendedTab), const Offset(0, -200));
+      expect(client.pageRequestCount, greaterThan(loads), reason: 'the refresh is pending');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
-      _rowState(tester, 'A').requestFocusAt(1);
-      await tester.pumpAndSettle();
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await tester.pumpAndSettle();
-      expect(_focusedHub(), 'B', reason: 'pending rows retain their real vertical destinations');
-      _rowState(tester, 'B').requestFocusAt(1);
-      await tester.pumpAndSettle();
+      expect(_focusedMovie(), 'B', reason: 'the grid stays navigable while the refresh is pending');
       final parked = FocusManager.instance.primaryFocus;
       if (failure == null) {
-        gate.complete([_recommendationHub('C'), _recommendationHub('A'), _recommendationHub('B')]);
+        gate.complete([_movie('New'), _movie('C'), _movie('A'), _movie('B')]);
       } else {
         gate.completeError(failure);
       }
       await tester.pumpAndSettle();
-      expect(_focusedHub(), 'B');
-      expect(
-        FocusManager.instance.primaryFocus,
-        same(parked),
-        reason: 'successful parent callback must not reset focus',
-      );
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      expect(_focusedMovie(), 'B');
+      expect(FocusManager.instance.primaryFocus, same(parked), reason: 'the screen must not reset focus');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pumpAndSettle();
-      expect(_focusedHub(), 'A', reason: 'failed or reordered rows remain interactive');
+      expect(_focusedMovie(), 'A', reason: 'failed or reordered titles remain interactive');
     }
 
-    _rowState(tester, 'B').requestFocusFromMemory();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
     await tester.pumpAndSettle();
+    expect(_focusedMovie(), 'C', reason: 'the successful refresh landed in the server order');
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    expect(tester.widget<CollectionDetailScreen>(find.byType(CollectionDetailScreen)).collection.id, 'B-1');
+    expect(tester.widget<CollectionDetailScreen>(find.byType(CollectionDetailScreen)).collection.id, 'C');
   });
 
-  testWidgets('Recommended live completion does not reclaim focus from a hosted cover', (tester) async {
-    final client = _HubClient();
+  testWidgets('a live refresh landing under a hosted cover does not reclaim focus', (tester) async {
+    final client = _MoviesClient();
     final harness = await _Harness.create(
       _GatedPreferences({'selected_library_key': _libraryA.globalKey}),
       clients: [client],
@@ -466,15 +449,15 @@ void main() {
     await harness.pump(tester);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
-    _rowState(tester, 'B').requestFocusAt(1);
+    _cardFor(tester, 'B').focusNode!.requestFocus();
     await tester.pumpAndSettle();
-    final gate = Completer<List<MediaHub>>();
-    client.nextHubs = gate.future;
-    LibraryContentNotifier().notifyChanged(
-      LibraryChangeEvent(serverId: ServerId('server'), libraryIds: const {'movies'}, itemsAdded: true),
-    );
+    final gate = Completer<List<MediaItem>>();
+    client.nextMovies = gate.future;
+    final loads = client.pageRequestCount;
+    _pushMoviesAdded();
     await tester.pump(const Duration(seconds: 4));
     await tester.pump(const Duration(minutes: 2, seconds: 1));
+    expect(client.pageRequestCount, greaterThan(loads), reason: 'the refresh is pending');
     final cover = FocusNode();
     addTearDown(cover.dispose);
     final controller = OverlaySheetController.of(tester.element(find.byType(LibrariesScreen)));
@@ -488,16 +471,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    gate.complete([_recommendationHub('A'), _recommendationHub('B'), _recommendationHub('C')]);
+    gate.complete([_movie('New'), _movie('A'), _movie('B'), _movie('C')]);
     await tester.pumpAndSettle();
+    expect(find.text('New'), findsOneWidget, reason: 'the refresh landed');
     expect(cover.hasPrimaryFocus, isTrue);
     controller.close();
     await tester.pumpAndSettle();
-    expect(_focusedHub(), 'B');
+    expect(_focusedMovie(), 'B');
   });
 
   testWidgets('entering the screen while its tab loads focuses the content once it lands', (tester) async {
-    final client = _HubClient();
+    final client = _MoviesClient();
     final harness = await _Harness.create(
       _GatedPreferences({'selected_library_key': _libraryA.globalKey}),
       clients: [client],
@@ -508,8 +492,8 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
 
-    final gate = Completer<List<MediaHub>>();
-    client.nextHubs = gate.future;
+    final gate = Completer<List<MediaItem>>();
+    client.nextMovies = gate.future;
     final screen = tester.state(find.byType(LibrariesScreen));
     (screen as Refreshable).refresh();
     await tester.pump();
@@ -517,84 +501,12 @@ void main() {
     // The loading tab renders a spinner, so it never settles.
     await tester.pump();
     await tester.pump();
+    expect(_focusedMovie(), isNull, reason: 'nothing to focus yet');
 
-    gate.complete([_recommendationHub('A'), _recommendationHub('B')]);
+    gate.complete([_movie('A'), _movie('B')]);
     await tester.pumpAndSettle();
 
-    expect(_focusedHub(), 'A', reason: 'focus must not stay parked on the tab bar');
-  });
-
-  testWidgets('service removals evict Discover and Recommended without bypassing their pacers', (tester) async {
-    final client = _HubClient();
-    final harness = await _Harness.create(
-      _GatedPreferences({'selected_library_key': _libraryA.globalKey}),
-      clients: [client],
-      libraryOrder: const [_libraryA],
-    );
-    addTearDown(harness.dispose);
-    final enabled = ValueNotifier(true);
-    addTearDown(enabled.dispose);
-    await harness.pump(tester, enabled: enabled);
-    final discover = DiscoverProvider(
-      harness.multiServer,
-      harness.hiddenLibraries,
-      harness.libraries,
-      profileId: 'profile',
-      isProfileBinding: () => false,
-      syncSystemShelf: (_, _) async {},
-    );
-    addTearDown(discover.dispose);
-    await discover.load();
-    final service = LibraryEventService(harness.multiServer.serverManager)..sync();
-    addTearDown(service.dispose);
-    final hubCalls = client.libraryHubCalls;
-    final onDeckCalls = client.onDeckCalls;
-    client.channel.emit(
-      LibraryChangeEvent(
-        serverId: ServerId('server'),
-        libraryIds: const {'movies'},
-        itemsRemoved: true,
-        removedItemIds: const {'A-0'},
-      ),
-    );
-    await tester.pump();
-    await tester.pump();
-    expect(_rowState(tester, 'A').widget.hub.items.map((item) => item.id), ['A-1']);
-    expect(discover.onDeck.map((item) => item.id), ['A-1']);
-    expect(client.libraryHubCalls, hubCalls);
-    expect(client.onDeckCalls, onDeckCalls);
-    expect(find.text('B-0'), findsOneWidget, reason: 'surviving rows never enter the loading state');
-    await tester.pump(const Duration(seconds: 4));
-    expect(client.libraryHubCalls, hubCalls);
-    expect(client.onDeckCalls, onDeckCalls);
-
-    enabled.value = false;
-    await tester.pump();
-    client.channel.emit(
-      LibraryChangeEvent(
-        serverId: ServerId('server'),
-        libraryIds: const {'movies'},
-        itemsRemoved: true,
-        removedItemIds: const {'A-1'},
-      ),
-    );
-    await tester.pump();
-    await tester.pump();
-    expect(find.byWidgetPredicate((widget) => widget is HubSection && widget.hub.id == 'A'), findsNothing);
-    expect(discover.onDeck, isEmpty);
-    expect(client.libraryHubCalls, hubCalls);
-    expect(client.onDeckCalls, onDeckCalls);
-    client.hubs = [_recommendationHub('B'), _recommendationHub('C')];
-    await tester.pump(const Duration(minutes: 2, seconds: 1));
-    await tester.pump();
-    expect(client.libraryHubCalls, hubCalls, reason: 'hidden Recommended must not reconcile in the background');
-    expect(client.onDeckCalls, onDeckCalls + 1);
-    enabled.value = true;
-    await tester.pump();
-    (tester.state(find.byType(LibrariesScreen)) as TabVisibilityAware).onTabShown();
-    await tester.pumpAndSettle();
-    expect(client.libraryHubCalls, hubCalls + 1, reason: 'activation consumes the push-marked library epoch');
-    expect(_rowState(tester, 'B').widget.hub.items.map((item) => item.id), ['B-0', 'B-1']);
+    expect(_focusedMovie(), 'A', reason: 'focus must not stay outside the content');
   });
 
   testWidgets('a long library name ellipsizes before the phone toolbar actions (#3021)', (tester) async {
@@ -740,19 +652,18 @@ void main() {
         'selected_library_key': _longLibrary.globalKey,
         'library_tab_${_longLibrary.globalKey}': LibraryTabType.browse.name,
       }),
+      clients: [_MoviesClient()],
       libraryOrder: const [_longLibrary, _libraryA],
     );
     addTearDown(harness.dispose);
     await harness.pump(tester, viewport: _phoneViewport);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
-    tester
-        .widget<FocusableTabChip>(find.widgetWithText(FocusableTabChip, t.libraries.tabs.browse))
-        .focusNode!
-        .requestFocus();
+    _cardFor(tester, 'A').focusNode!.requestFocus();
     await tester.pumpAndSettle();
 
-    // Up from a tab chip enters the actions; Right walks them to the ⋮.
+    // Custom fork: without a tab strip, Up from the first row enters the
+    // actions directly; Right walks them to the ⋮.
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.pumpAndSettle();
     expect(_focusedLabel(), 'libraries_browse_options');
@@ -794,6 +705,19 @@ void main() {
 }
 
 String? _focusedLabel() => FocusManager.instance.primaryFocus?.debugLabel;
+
+/// Asserts the screen shows [library]'s Browse view and nothing to switch away
+/// from it: one tab, no tab chips.
+void _expectOnlyBrowse(WidgetTester tester, _Harness harness, MediaLibrary library) {
+  final controller = harness.controller(tester);
+  expect(controller.length, 1);
+  expect(controller.index, 0);
+  expect(find.byType(FocusableTabChip), findsNothing);
+  final tab = tester.widget<BaseLibraryTab>(find.byWidgetPredicate((widget) => widget is BaseLibraryTab));
+  expect(tab, isA<LibraryBrowseTab>());
+  expect(tab.library.globalKey, library.globalKey);
+  expect(tab.isActive, isTrue);
+}
 
 /// Asserts each of [tooltips] names exactly one toolbar action, laid out left
 /// to right in that order.
@@ -881,6 +805,7 @@ final class _Harness {
         child: InputModeTracker(
           child: MaterialApp(
             theme: monoTheme(MonoPalette.dark),
+            builder: (_, child) => withProfileNavigationScope(child: child!),
             // Production never pads this app bar for macOS traffic lights: the
             // side-nav layouts sit under MainScreen's SideNavigationScope and the
             // phone layout runs only on iOS/Android. Without the scope a macOS
@@ -1000,6 +925,18 @@ class _PagedClient implements MediaServerClient {
     );
   }
 
+  // Browse also reads the collections, to leave sub-collections out.
+  @override
+  Future<List<MediaLibrary>> fetchLibraries() async => const [_libraryA];
+
+  @override
+  Future<LibraryPage<MediaItem>> fetchCollectionsPage(
+    String libraryId, {
+    int? start,
+    int? size,
+    AbortController? abort,
+  }) async => const LibraryPage(items: [], totalCount: 0);
+
   @override
   void close() {}
 
@@ -1007,59 +944,28 @@ class _PagedClient implements MediaServerClient {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// Movie-library client whose Genres tab lists two genres, recording the
-/// queries Browse runs.
-class _GenresClient extends _PagedClient {
-  _GenresClient() : super('server-c');
+FocusableMediaCard _cardFor(WidgetTester tester, String title) =>
+    tester.widget<FocusableMediaCard>(find.ancestor(of: find.text(title), matching: find.byType(FocusableMediaCard)));
 
-  final queries = <LibraryQuery>[];
+/// The title of the Browse card holding focus, if one does.
+String? _focusedMovie() =>
+    (FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<FocusableMediaCard>()?.item
+            as MediaItem?)
+        ?.title;
 
-  @override
-  Future<List<LibraryGenre>> fetchLibraryGenres(String libraryId, {required MediaKind libraryKind}) async => const [
-    LibraryGenre(title: 'Action', filterValue: 'Action'),
-    LibraryGenre(title: 'Comedy', filterValue: 'Comedy'),
-  ];
-
-  @override
-  Future<LibraryPage<MediaItem>> fetchLibraryPagedContent(
-    String libraryId, {
-    required LibraryQuery query,
-    MediaKind? libraryKind,
-    AbortController? abort,
-  }) {
-    queries.add(query);
-    return super.fetchLibraryPagedContent(libraryId, query: query, libraryKind: libraryKind, abort: abort);
-  }
-}
-
-HubSectionState _rowState(WidgetTester tester, String id) =>
-    tester.state<HubSectionState>(find.byWidgetPredicate((widget) => widget is HubSection && widget.hub.id == id));
-
-String? _focusedHub() =>
-    FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<HubSection>()?.hub.id;
-
-MediaHub _recommendationHub(String id) => MediaHub(
-  id: id,
-  identifier: id,
-  title: 'Hub $id',
-  type: 'collection',
-  serverId: 'server',
-  libraryId: 'movies',
-  size: 2,
-  items: [
-    for (var i = 0; i < 2; i++)
-      testMediaItem(
-        id: '$id-$i',
-        title: '$id-$i',
-        kind: MediaKind.collection,
-        backend: MediaBackend.plex,
-        serverId: 'server',
-      ),
-  ],
+/// A server push that titles were added to the movie library.
+void _pushMoviesAdded() => LibraryContentNotifier().notifyChanged(
+  LibraryChangeEvent(serverId: ServerId('server'), libraryIds: const {'movies'}, itemsAdded: true),
 );
 
-class _HubClient extends _PagedClient {
-  _HubClient() : super('server');
+// A collection mixed into the movie grid, so Select opens a cheap page.
+MediaItem _movie(String title) =>
+    testMediaItem(id: title, title: title, kind: MediaKind.collection, backend: MediaBackend.plex, serverId: 'server');
+
+/// Plex movie library on a live push channel: [movies] fill both the Browse
+/// grid and Continue Watching.
+class _MoviesClient extends _PagedClient {
+  _MoviesClient() : super('server');
 
   @override
   final Object authenticationSessionId = Object();
@@ -1070,14 +976,32 @@ class _HubClient extends _PagedClient {
   @override
   ServerCapabilities get capabilities => ServerCapabilities.plex;
 
-  List<MediaHub> hubs = [_recommendationHub('A'), _recommendationHub('B'), _recommendationHub('C')];
-  Future<List<MediaHub>>? nextHubs;
-  int libraryHubCalls = 0;
+  List<MediaItem> movies = [_movie('A'), _movie('B'), _movie('C')];
+
+  /// Answers the next page request instead of [movies].
+  Future<List<MediaItem>>? nextMovies;
   int onDeckCalls = 0;
   final channel = _HubPushChannel();
 
   @override
   LibraryEventChannel createLibraryEventChannel() => channel;
+
+  @override
+  Future<LibraryPage<MediaItem>> fetchLibraryPagedContent(
+    String libraryId, {
+    required LibraryQuery query,
+    MediaKind? libraryKind,
+    AbortController? abort,
+  }) async {
+    pageRequestCount++;
+    final pending = nextMovies;
+    nextMovies = null;
+    final items = pending == null ? List.of(movies) : await pending;
+    return LibraryPage<MediaItem>(items: items, totalCount: items.length);
+  }
+
+  @override
+  Future<MediaItem?> fetchItem(String id) async => _movie(id);
 
   @override
   Future<LibraryPage<MediaItem>> fetchCollectionPage(
@@ -1090,34 +1014,16 @@ class _HubClient extends _PagedClient {
   }) async => const LibraryPage(items: [], totalCount: 0);
 
   @override
-  Future<List<MediaLibrary>> fetchLibraries() async => const [_libraryA];
-
-  @override
-  Future<List<MediaHub>> fetchLibraryHubs(
-    String libraryId, {
-    required String libraryName,
-    int limit = defaultHubPreviewLimit,
-    bool includePlaybackHubs = true,
-    MediaKind? libraryKind,
-    HubFetchDiagnostics? diagnostics,
-  }) async {
-    libraryHubCalls++;
-    final pending = nextHubs;
-    nextHubs = null;
-    return pending == null ? List.of(hubs) : await pending;
-  }
-
-  @override
   Future<List<MediaHub>> fetchGlobalHubs({
     int limit = defaultHubPreviewLimit,
     bool includePlaybackHubs = true,
     HubFetchDiagnostics? diagnostics,
-  }) async => List.of(hubs);
+  }) async => const [];
 
   @override
   Future<List<MediaItem>> fetchContinueWatching({int? count = 20, Set<String> excludedLibraryIds = const {}}) async {
     onDeckCalls++;
-    return hubs.first.items;
+    return List.of(movies);
   }
 }
 

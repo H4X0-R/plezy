@@ -1777,7 +1777,10 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
       initPhase = 'loading settings';
       final trace = PlaybackStartTrace.instance;
-      if (!trace.isRunning) trace.begin('Player starten');
+      // Live TV begins here, so a running one is a leftover. Its time includes
+      // the question where to begin.
+      if (widget.isLive || !trace.isRunning) trace.begin('Player starten', showTotal: !widget.isLive);
+      _traceRun = trace.run;
       trace.step('Einstellungen laden');
       final settingsService = await SettingsService.getInstance();
       // Literal `mounted` check: the kickoff block below reads `context`, and
@@ -2390,6 +2393,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     }
 
     if (failureMessage != null && _isPlayerInitializationCurrent(generation)) {
+      PlaybackStartTrace.instance.fail();
       setState(() {
         _isPlayerInitialized = false;
         _playerInitializationError = failureMessage;
@@ -2410,6 +2414,12 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   /// Whether [_startLog] is the one a spare player has been writing all along.
   bool _startLogRunning = false;
+
+  /// Custom fork: asks the player what it shows, a moment after the first picture.
+  Timer? _firstFrameFactsTimer;
+
+  /// Custom fork: the number of the start this screen measured last.
+  int _traceRun = -1;
 
   /// Desktop display mode matching service (Windows, macOS).
   DisplayModeService? _displayModeService;
@@ -2575,6 +2585,8 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       }(),
     );
     _retireLaunchObserver();
+    _firstFrameFactsTimer?.cancel();
+    PlaybackStartTrace.instance.abandonOf(_traceRun);
     _playerInitializationGeneration++;
     _frameRate.dispose();
     WidgetsBinding.instance.removeObserver(this);

@@ -37,6 +37,7 @@ import 'pump.dart';
 /// does not help either - the owner entry clears a microtask after those calls
 /// land (player_base.dart:1426-1434).
 Future<void> installHdrStartupHarness({bool linuxVideoPath = true, bool enableHdr = true}) async {
+  mockWindowManager();
   resetSharedPreferencesForTest();
   SettingsService.resetForTesting();
   await SettingsService.getInstance();

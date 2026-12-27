@@ -7,7 +7,8 @@ extension _VideoPlayerPlaybackStartMethods on VideoPlayerScreenState {
     final attempt = _beginPlaybackAttempt(currentPlayer);
     bool isCurrentStart() => attempt.isCurrent;
     final trace = PlaybackStartTrace.instance;
-    if (!trace.isRunning) trace.begin('Wiedergabe neu starten');
+    if (!trace.isRunning) trace.begin('Wiedergabe neu starten', showTotal: !widget.isLive);
+    _traceRun = trace.run;
     _firstFrame.resetRenderedForAttempt();
     _hasFatalPlaybackError = false;
     _dismissPlaybackFailure();

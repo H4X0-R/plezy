@@ -239,7 +239,7 @@ extension _PlexVideoControlsKeyEventMethods on _PlexVideoControlsState {
     }
 
     // Only handle when video player navigation is disabled (desktop mode without D-pad nav)
-    if (videoPlayerNavigationPreference()) return false;
+    if (videoPlayerNavigationPreference() && !_desktopFocusDrifted(event)) return false;
 
     // Skip on mobile (unless TV)
     final isMobile = PlatformDetector.isMobile(context) && !PlatformDetector.isTV();
@@ -275,6 +275,20 @@ extension _PlexVideoControlsKeyEventMethods on _PlexVideoControlsState {
 
     return false;
   }
+
+  /// Custom fork: navigation is always on at the PC, yet its shortcuts still
+  /// have to work once focus has drifted off the player (window reactivated,
+  /// route just opened). A focused control, the arrows and the media keys stay
+  /// with the focus tree.
+  bool _desktopFocusDrifted(KeyEvent event) =>
+      PlatformDetector.isDesktopOS() &&
+      !_focusNode.hasFocus &&
+      // Not while another page covers the player.
+      _focusNode.canRequestFocus &&
+      !_focusRestsOnAnotherControl() &&
+      !event.logicalKey.isDpadDirection &&
+      classifyPlayerSkipKey(event.logicalKey) == null &&
+      classifyTransportKey(event.logicalKey) == null;
 
   /// Whether primary focus sits on a control outside this one rather than
   /// having drifted to a scope or up to an ancestor of [_focusNode].

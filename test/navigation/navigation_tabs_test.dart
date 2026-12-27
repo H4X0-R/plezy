@@ -1,7 +1,22 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/navigation/navigation_tabs.dart';
+import 'package:plezy/utils/platform_detector.dart';
 
 void main() {
+  // Custom fork: Downloads exists on phones and tablets only, so pin the form
+  // factor instead of inheriting the desktop test host.
+  void useDevice({bool tv = false, bool desktop = false}) {
+    TvDetectionService.debugSetAppleTVOverride(tv);
+    PlatformDetector.debugSetIsDesktopOSOverride(desktop);
+  }
+
+  setUp(useDevice);
+
+  tearDown(() {
+    TvDetectionService.debugSetAppleTVOverride(null);
+    PlatformDetector.debugSetIsDesktopOSOverride(null);
+  });
+
   group('NavigationTab.resolveDefaultTab', () {
     test('offline prefers Downloads when available', () {
       expect(
@@ -15,6 +30,20 @@ void main() {
         NavigationTab.resolveDefaultTab(isOffline: true, hasLiveTv: true, preferredStartup: NavigationTabId.liveTv),
         NavigationTabId.downloads,
       );
+    });
+
+    test('offline opens Settings on TV and desktop, which have no Downloads', () {
+      for (final device in [(tv: true, desktop: false), (tv: false, desktop: true)]) {
+        useDevice(tv: device.tv, desktop: device.desktop);
+        expect(NavigationTab.getVisibleTabs(isOffline: true).map((tab) => tab.id), [
+          NavigationTabId.settings,
+        ], reason: '$device');
+        expect(
+          NavigationTab.resolveDefaultTab(isOffline: true, hasLiveTv: true, preferredStartup: NavigationTabId.liveTv),
+          NavigationTabId.settings,
+          reason: '$device',
+        );
+      }
     });
 
     test('online honours the preferred section when it is visible', () {

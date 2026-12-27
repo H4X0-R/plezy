@@ -41,6 +41,7 @@ import '../test_helpers/media_items.dart';
 import '../test_helpers/multi_server_fixtures.dart';
 import '../test_helpers/paged_fakes.dart';
 import '../test_helpers/prefs.dart';
+import '../test_helpers/profile_navigation.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -372,8 +373,10 @@ class _CollectionHarness {
           ChangeNotifierProvider<MultiServerProvider>.value(value: multiServerProvider),
           ChangeNotifierProvider<DownloadProvider>.value(value: downloadProvider),
         ],
-        child: InputModeTracker(
-          child: MaterialApp(theme: monoTheme(MonoPalette.dark), home: child),
+        child: withProfileNavigationScope(
+          child: InputModeTracker(
+            child: MaterialApp(theme: monoTheme(MonoPalette.dark), home: child),
+          ),
         ),
       ),
     );

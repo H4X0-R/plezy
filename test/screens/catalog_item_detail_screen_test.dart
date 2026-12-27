@@ -50,18 +50,7 @@ import '../test_helpers/prefs.dart';
 
 class _FakeCatalogSource implements CatalogSource {
   final WatchlistChangeNotifier _watchlistChanges = WatchlistChangeNotifier();
-  _FakeCatalogSource({
-    bool watchlistLoading = false,
-    this.supportsWatchlist = true,
-    this.detail,
-    this.detailError,
-    this.detailCompleter,
-  }) : _watchlistValue = watchlistLoading ? null : false,
-       _watchlistLoad = watchlistLoading ? Completer<void>() : null;
-
-  bool? _watchlistValue;
-  final Completer<void>? _watchlistLoad;
-  int addToWatchlistCalls = 0;
+  _FakeCatalogSource({this.supportsWatchlist = true, this.detail, this.detailError, this.detailCompleter});
 
   final CatalogDetail? detail;
   final Object? detailError;
@@ -105,26 +94,10 @@ class _FakeCatalogSource implements CatalogSource {
   }
 
   @override
-  Future<void> ensureWatchlistLoaded() async {
-    final load = _watchlistLoad;
-    if (load != null) await load.future;
-  }
-
-  void completeWatchlistLoad() {
-    _watchlistValue = false;
-    _watchlistChanges.notify();
-    _watchlistLoad!.complete();
-  }
+  Future<void> ensureWatchlistLoaded() async {}
 
   @override
-  Future<void> addToWatchlist(MediaKind kind, CatalogItemIds ids) async {
-    addToWatchlistCalls++;
-    _watchlistValue = true;
-    _watchlistChanges.notify();
-  }
-
-  @override
-  bool? isOnWatchlist(MediaKind kind, CatalogItemIds ids) => _watchlistValue;
+  bool? isOnWatchlist(MediaKind kind, CatalogItemIds ids) => false;
 
   @override
   void dispose() => _watchlistChanges.dispose();
@@ -307,6 +280,17 @@ const _item = CatalogItem(
   title: 'Catalog Movie',
   overview: 'Overview',
   ids: CatalogItemIds(tmdb: 1),
+);
+
+/// [_item] with a trailer. The fork has no watchlist button, so the trailer is
+/// what gives a page its action bar.
+const _trailerItem = CatalogItem(
+  source: CatalogSourceId.trakt,
+  kind: MediaKind.movie,
+  title: 'Catalog Movie',
+  overview: 'Overview',
+  ids: CatalogItemIds(tmdb: 1),
+  trailerUrl: 'https://example.com/trailer',
 );
 
 /// Answers [fetchExtras] for `server-1`, enough for the library trailer lookup.
@@ -1415,7 +1399,7 @@ void main() {
     );
     final source = _FakeCatalogSource(
       detail: const CatalogDetail(
-        item: _item,
+        item: _trailerItem,
         cast: [CatalogCastMember(name: 'First Actor', secondary: 'Lead')],
         related: [
           CatalogItem(
@@ -1432,7 +1416,8 @@ void main() {
       ),
     );
 
-    await _pumpDetail(tester, source);
+    await _pumpDetail(tester, source, item: _trailerItem);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_trailer');
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
@@ -1571,7 +1556,7 @@ void main() {
     final source = _FakeCatalogSource(detail: const CatalogDetail(item: item));
 
     await _pumpDetail(tester, source, item: item);
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_watchlist');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_trailer');
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
@@ -1592,8 +1577,8 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
 
-    await _pumpDetail(tester, _FakeCatalogSource());
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_watchlist');
+    await _pumpDetail(tester, _FakeCatalogSource(), item: _trailerItem);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_trailer');
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
@@ -1621,7 +1606,7 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.pumpAndSettle();
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_watchlist');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_trailer');
     expect(tester.widget<SingleChildScrollView>(find.byKey(const Key('catalog_detail_scroll'))).controller!.offset, 0);
   });
 
@@ -1647,7 +1632,8 @@ void main() {
         mediaVersions: const [MediaVersion(id: 'v2', videoResolution: '1080')],
       ),
     ];
-    await _pumpDetail(tester, _FakeCatalogSource(), matches: matches);
+    await _pumpDetail(tester, _FakeCatalogSource(), item: _trailerItem, matches: matches);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_trailer');
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
@@ -1692,12 +1678,13 @@ void main() {
       title: 'Wordy Movie',
       overview: '${'A very long establishing sentence about the movie. ' * 30}Closing line of the overview.',
       ids: const CatalogItemIds(tmdb: 31),
+      trailerUrl: 'https://example.com/trailer',
       links: const [CatalogLink(label: 'StreamCo', url: 'https://example.com/watch', isStreaming: true)],
     );
     final source = _FakeCatalogSource(detail: CatalogDetail(item: item));
 
     await _pumpDetail(tester, source, item: item);
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_watchlist');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_trailer');
     expect(find.textContaining('Closing line'), findsNothing);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -1719,7 +1706,7 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.pumpAndSettle();
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_watchlist');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_trailer');
   });
 
   testWidgets('up from the first library copy reaches the overview when the item has no action bar', (tester) async {
@@ -1751,30 +1738,17 @@ void main() {
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_overview');
   });
 
-  testWidgets('pending watchlist action keeps initial focus and its press retries the snapshot', (tester) async {
-    final source = _FakeCatalogSource(watchlistLoading: true);
-    await _pumpDetail(tester, source);
+  testWidgets('a page without an action bar opens on the overview', (tester) async {
+    // The fork's usual case: no watchlist button, and Plex titles bring no
+    // trailer. A remote still needs something to start from.
+    await _pumpDetail(tester, _FakeCatalogSource());
+    expect(find.byType(FocusableActionBar), findsNothing);
 
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_watchlist');
-    final actionNode = tester
-        .widgetList<Focus>(find.descendant(of: find.byType(FocusableActionBar), matching: find.byType(Focus)))
-        .map((widget) => widget.focusNode)
-        .whereType<FocusNode>()
-        .singleWhere((node) => node.debugLabel == 'catalog_watchlist');
-    expect(actionNode.canRequestFocus, isTrue);
-
-    await tester.sendKeyEvent(LogicalKeyboardKey.select);
-    await tester.pump();
-    expect(source.addToWatchlistCalls, 0);
-
-    source.completeWatchlistLoad();
-    await tester.pump();
-    await tester.sendKeyEvent(LogicalKeyboardKey.select);
-    await tester.pump();
-    expect(source.addToWatchlistCalls, 1);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'catalog_overview');
   });
+
   testWidgets('TV Back closes a hosted sheet without popping the catalog route', (tester) async {
-    await _pumpDetail(tester, _FakeCatalogSource(), pushedRoute: true);
+    await _pumpDetail(tester, _FakeCatalogSource(), item: _trailerItem, pushedRoute: true);
 
     final sheetResult = OverlaySheetController.showAdaptive<void>(
       tester.element(find.byType(FocusableActionBar)),

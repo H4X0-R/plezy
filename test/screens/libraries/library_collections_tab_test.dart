@@ -25,6 +25,7 @@ import 'package:plezy/services/jellyfin_client.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/settings_service.dart';
+import 'package:plezy/services/sub_collections.dart';
 import 'package:plezy/utils/platform_detector.dart';
 import 'package:plezy/utils/library_content_notifier.dart';
 import 'package:plezy/widgets/card_inflation_budget.dart';
@@ -39,6 +40,7 @@ import '../../test_helpers/download_fixtures.dart';
 import '../../test_helpers/library_tab_scaffold.dart';
 import '../../test_helpers/multi_server_fixtures.dart';
 import '../../test_helpers/prefs.dart';
+import '../../test_helpers/profile_navigation.dart';
 import '../../test_helpers/profile_stack.dart';
 
 final _serverId = ServerId('collection-server');
@@ -130,6 +132,7 @@ void main() {
     count = 3;
     first = 0;
     gate = Completer<void>();
+    _expireSubCollectionIndex();
     LibraryContentNotifier().notifyChanged(
       LibraryChangeEvent(serverId: _serverId, libraryIds: const {'movies'}, itemsAdded: true),
     );
@@ -177,6 +180,7 @@ void main() {
         first = nextFirst;
         count = nextFirst == 0 ? 4 : 3;
         gate = Completer<void>();
+        _expireSubCollectionIndex();
         LibraryContentNotifier().notifyChanged(
           LibraryChangeEvent(serverId: _serverId, libraryIds: const {'movies'}, itemsAdded: true),
         );
@@ -212,6 +216,11 @@ void main() {
           FocusManager.instance.primaryFocus,
           same(coveredFocus),
           reason: 'the cover owns focus throughout commit',
+        );
+        expect(
+          find.text('Collection 0'),
+          nextFirst == 0 ? findsOneWidget : findsNothing,
+          reason: 'the push moved Collection 1',
         );
         expect(_cardFor(tester, 'Collection 1').focusNode, same(originalNode));
         if (hostedMenu) {
@@ -312,6 +321,11 @@ void main() {
   });
 }
 
+/// The tab lists collections from [SubCollectionIndex], which it rereads once
+/// the index is 30 s old. That age is wall-clock time, so the minutes these
+/// tests pump past the refresh cooldown do not count towards it.
+void _expireSubCollectionIndex() => SubCollectionIndex.invalidate();
+
 Future<void> _pumpTab(
   WidgetTester tester, {
   required _CollectionHarness harness,
@@ -344,6 +358,8 @@ Future<void> _pumpTab(
           ),
     size: const Size(800, 600),
     focusSidebar: focusSidebar,
+    // Opening a collection subscribes to the profile's route observer.
+    appBuilder: (_, child) => withProfileNavigationScope(child: child!),
   );
   await tester.pumpAndSettle();
 }

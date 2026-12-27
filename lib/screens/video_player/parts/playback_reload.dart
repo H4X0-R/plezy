@@ -556,6 +556,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
         _episode.autoPlayTimer?.cancel();
         _firstFrame.resetUiForOpen();
         final trace = PlaybackStartTrace.instance..begin('Vorherige Wiedergabe beenden');
+        _traceRun = trace.run;
         if (isItemChange) {
           // Custom fork: how far reading it ahead came; the start needs the
           // line for itself now.

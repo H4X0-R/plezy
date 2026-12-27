@@ -324,18 +324,36 @@ void main() {
       expect(focusLabel(), 'PlayPause', reason: 'the arrow must not be consumed into a dead end');
     });
 
-    playerTest('a horizontal arrow hands focus over when the chrome is already up', (tester) async {
+    // Custom fork: on the PC, Left/Right belong to playback whatever the chrome
+    // and focus are doing; the television keeps walking the row with them.
+    playerTest('a horizontal arrow seeks on the PC when the chrome is already up', (tester) async {
+      final start = player.state.position;
+      final step = Duration(seconds: settings.read(SettingsService.seekTimeSmall));
       chrome.show();
       await tester.pumpAndSettle();
       expect(focusLabel(), 'PlayerSurface', reason: 'precondition: nothing in the chrome owns focus');
 
       await press(tester, LogicalKeyboardKey.arrowRight);
 
-      // The surface only owns horizontals while the chrome is down, so this
-      // arrow promotes the app into keyboard mode; focus has to become visible
-      // with it or the two diverge.
-      expect(currentMode(tester), InputMode.keyboard);
-      expect(focusLabel(), 'PlayPause', reason: 'the arrow must not be consumed into a dead end');
+      expect(player.state.position, start + step);
+      expect(chrome.controlsVisible, isTrue);
+      expect(currentMode(tester), InputMode.pointer, reason: 'a seek is not navigation');
+      expect(focusLabel(), 'PlayerSurface');
+    });
+
+    playerTest('a horizontal arrow seeks on the PC even from a focused control', (tester) async {
+      final start = player.state.position;
+      final step = Duration(seconds: settings.read(SettingsService.seekTimeSmall));
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      expect(focusLabel(), 'PlayPause', reason: 'precondition: a control holds focus');
+
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(player.state.position, start + step);
+      expect(focusLabel(), 'PlayPause', reason: 'the arrow must not walk the row');
+
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(player.state.position, start);
+      expect(focusLabel(), 'PlayPause');
     });
 
     playerTest('a horizontal arrow seeks under the chrome without arming focus', (tester) async {
@@ -410,6 +428,19 @@ void main() {
     playerTest('the surface owns the remote even though the chrome starts down', (tester) async {
       expect(chrome.controlsVisible, isFalse);
       expect(focusLabel(), 'PlayerSurface');
+    });
+
+    playerTest('a horizontal arrow hands focus over when the chrome is already up', (tester) async {
+      final start = player.state.position;
+      chrome.show();
+      await tester.pumpAndSettle();
+      expect(focusLabel(), 'PlayerSurface', reason: 'precondition: nothing in the chrome owns focus');
+
+      await press(tester, LogicalKeyboardKey.arrowRight);
+
+      expect(currentMode(tester), InputMode.keyboard);
+      expect(focusLabel(), 'PlayPause', reason: 'the arrow must not be consumed into a dead end');
+      expect(player.state.position, start, reason: 'with the chrome up the arrow navigates');
     });
   });
 

@@ -8,7 +8,7 @@ import '../utils/app_logger.dart';
 import 'custom_updater.dart' show customBuildNumber, customFlavor;
 import 'playback_start_trace.dart';
 
-/// Custom fork ("Debug" switch): sends the times of every start to the home
+/// Custom fork ("Startzeiten messen" or "Debug" switch): sends the times of every start to the home
 /// server, where the container in `custom/startzeiten` collects them in one
 /// file to share. A TV has no other way to get the text out.
 ///
@@ -46,7 +46,7 @@ class StartReportUpload {
     Timer(_settle, () {
       final trace = PlaybackStartTrace.instance;
       // Another start has taken its place, or it was given up.
-      if (trace.run != run || trace.isRunning) return;
+      if (trace.run != run || trace.isRunning || trace.abandoned) return;
       _waiting.add(
         trace.report(
           heading: heading(player: player, isTranscoding: isTranscoding),

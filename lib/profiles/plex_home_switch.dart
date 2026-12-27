@@ -72,7 +72,7 @@ Future<PlexHomeSwitchResult> switchPlexHomeUserWithPin({
       return PlexHomeSwitchResult._(PlexHomeSwitchStatus.success, userToken);
     } on MediaServerHttpException catch (e) {
       if (e.statusCode == 403 && _isInvalidPin(e)) {
-        if (remembered != null && !pinFromPrompt) {
+        if (remembered != null && pin == remembered) {
           // The remembered PIN no longer works (changed on plex.tv).
           await RememberedPins.forget(rememberKey);
           remembered = null;

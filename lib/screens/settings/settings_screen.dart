@@ -117,6 +117,7 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
   static const _kCrashReporting = 'crash_reporting';
   static const _kDebugLogging = 'debug_logging';
   static const _kDebug = 'debug';
+  static const _kMeasureStartTimes = 'measure_start_times';
   static const _kViewLogs = 'view_logs';
   static const _kClearImageCache = 'clear_image_cache';
   static const _kResetSettings = 'reset_settings';
@@ -135,9 +136,9 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
   bool _isCheckingForUpdate = false;
   Map<String, dynamic>? _updateInfo;
 
-  @override
   bool _fireTvAvailable = false;
 
+  @override
   void initState() {
     super.initState();
     _focusTracker = FocusMemoryTracker(debugLabelPrefix: 'settings');
@@ -623,6 +624,13 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           subtitle:
               'Zeigt im Player, was beim Starten passiert, wie lange es dauert und die Leistungsanzeige, '
               'und schickt die Startzeiten an deinen Server',
+        ),
+        SettingSwitchTile(
+          focusNode: _focusTracker.get(_kMeasureStartTimes),
+          pref: settings.SettingsService.measureStartTimes,
+          icon: Symbols.speed_rounded,
+          title: 'Startzeiten messen',
+          subtitle: 'Zeigt die Millisekunden vor der Uhrzeit und schickt die Details an deinen Server, auch ohne Debug',
         ),
         if (!PlatformDetector.isTV())
           SettingNavigationTile(

@@ -82,6 +82,38 @@ void main() {
     expect(find.text('Chapter One'), findsOneWidget);
   });
 
+  testWidgets('Enter on a person stays in the strip instead of skipping the intro', (tester) async {
+    final key = GlobalKey<ContentStripState>();
+    final passedOn = <LogicalKeyboardKey>[];
+    await tester.pumpWidget(
+      harness(
+        Focus(
+          onKeyEvent: (_, event) {
+            if (event is KeyDownEvent) passedOn.add(event.logicalKey);
+            return KeyEventResult.ignored;
+          },
+          child: ContentStrip(
+            key: key,
+            player: _FakePlayer(),
+            chapters: chapters,
+            cast: cast,
+            canControl: true,
+            useFocusNavigation: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    key.currentState!.requestInitialFocus();
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'CastFocus0');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
+    expect(passedOn, [LogicalKeyboardKey.keyM]);
+  });
+
   testWidgets('with the remote: right to the next person, down to the chapters, up and out', (tester) async {
     final key = GlobalKey<ContentStripState>();
     var left = 0;

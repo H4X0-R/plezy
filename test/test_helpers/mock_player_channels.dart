@@ -35,3 +35,12 @@ Future<void> withMockPlayerChannels({
     messenger.setMockMethodCallHandler(eventChannel, null);
   }
 }
+
+/// Answers for the desktop window, which the player takes out of fullscreen
+/// when it closes (on by default in this fork). Undone when the test ends.
+void mockWindowManager() {
+  const channel = MethodChannel('window_manager');
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(channel, (call) async => call.method.startsWith('is') ? false : null);
+  addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+}

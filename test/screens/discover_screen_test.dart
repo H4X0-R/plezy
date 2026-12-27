@@ -363,11 +363,14 @@ void main() {
     expect(client.hubCalls, 2);
   });
 
-  testWidgets('Refreshable.refresh refetches hubs only once they are stale (#1646)', (tester) async {
-    // The stale-resume gate goes through Refreshable.refresh(). A fresh
-    // refresh must stay Continue Watching-only (zero hub calls), but once the
-    // hub list is older than DiscoverProvider.staleAfter it must run a full
-    // pass — otherwise media added server-side never appears until a restart.
+  testWidgets('Refreshable.refresh refetches hubs on a visit, not right after it, and once they are stale (#1646)', (
+    tester,
+  ) async {
+    // Custom fork: coming back to the home screen reloads all of it. Right
+    // after such a visit a refresh stays Continue Watching-only (zero hub
+    // calls), but once the hub list is older than DiscoverProvider.staleAfter
+    // it must run a full pass — otherwise media added server-side never
+    // appears until a restart.
     await SettingsService.getInstance();
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = const Size(1280, 720);
@@ -459,11 +462,20 @@ void main() {
 
     final screen = tester.state(find.byType(DiscoverScreen)) as Refreshable;
 
-    // Fresh: the resume refresh stays Continue Watching-only.
+    // The visit reloads everything.
+    screen.refresh();
+    await tester.pump();
+    client.release();
+    await tester.pump();
+    await tester.pump();
+    expect(client.hubCalls, 2, reason: 'a visit must refetch the home hubs');
+    expect(discoverProvider.isLoadInFlight, isFalse);
+
+    // Right after it: the refresh stays Continue Watching-only.
     screen.refresh();
     await tester.pump();
     await tester.pump();
-    expect(client.hubCalls, 1, reason: 'a fresh refresh must not refetch hubs');
+    expect(client.hubCalls, 2, reason: 'a fresh refresh must not refetch hubs');
 
     // Stale: the same refresh entry point now runs the full pass.
     currentTime = currentTime.add(DiscoverProvider.staleAfter + const Duration(seconds: 1));
@@ -472,7 +484,7 @@ void main() {
     client.release();
     await tester.pump();
     await tester.pump();
-    expect(client.hubCalls, 2, reason: 'a stale refresh must refetch the home hubs');
+    expect(client.hubCalls, 3, reason: 'a stale refresh must refetch the home hubs');
   });
 
   testWidgets('TV selects Continue Watching when it arrives after recommendation hubs', (tester) async {
