@@ -5,6 +5,7 @@ import 'package:http/io_client.dart';
 import 'package:win_http/win_http.dart';
 
 import 'app_logger.dart';
+import 'certificate_trust.dart';
 import 'happy_eyeballs.dart';
 import 'managed_http_client.dart';
 import 'media_server_timeouts.dart';
@@ -80,4 +81,16 @@ http.Client createPlatformClient({Duration connectTimeout = MediaServerTimeouts.
   }
   _logPlatformClient(Platform.operatingSystem, 'IOClient');
   return _createIoClient('IOClient', connectTimeout);
+}
+
+/// Custom fork: makes clients like [createPlatformClient] in another isolate.
+/// Null where that is not safe: WinHTTP calls back into the isolate that made
+/// the client, which must not be gone by then.
+http.Client Function()? isolateClientFactory() {
+  if (Platform.isWindows) return null;
+  final pem = CertificateTrust.userAuthoritiesPem;
+  return () {
+    CertificateTrust.adoptUserAuthorities(pem);
+    return _createIoClient('IOClient (isolate)', MediaServerTimeouts.connect);
+  };
 }

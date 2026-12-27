@@ -135,6 +135,8 @@ class StartCache {
   /// on to the server.
   final Map<String, StartCacheEntry> _dropped = {};
   static const _maxDropped = 100;
+  Iterable<StartCacheEntry> get entries => _entries.values;
+
   final math.Random _random = math.Random.secure();
   HttpServer? _server;
   Future<HttpServer>? _starting;

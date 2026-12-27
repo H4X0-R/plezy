@@ -4,3 +4,5 @@ import 'package:http/http.dart' as http;
 /// via conditional imports in `media_server_http_client.dart`.
 http.Client createPlatformClient({Duration connectTimeout = Duration.zero}) =>
     throw UnsupportedError('No platform HTTP client available');
+
+http.Client Function()? isolateClientFactory() => null;

@@ -49,6 +49,19 @@ abstract final class CertificateTrust {
 
   static SecurityContext? _userAuthorities;
 
+  /// Custom fork: what [loadUserAuthorities] found, for [adoptUserAuthorities]
+  /// in another isolate, which cannot ask the platform itself.
+  static String? get userAuthoritiesPem => _userAuthoritiesPem;
+  static String? _userAuthoritiesPem;
+
+  static void adoptUserAuthorities(String? pem) {
+    if (pem == null || _userAuthorities != null) return;
+    _userAuthorities = _contextOf(pem);
+  }
+
+  static SecurityContext _contextOf(String pem) =>
+      SecurityContext(withTrustedRoots: true)..setTrustedCertificatesBytes(utf8.encode(pem));
+
   /// Whether [host] is one of [fixedEndpointDomains] or a subdomain of one.
   static bool isFixedEndpoint(String host) {
     final candidate = host.toLowerCase();
@@ -81,8 +94,8 @@ abstract final class CertificateTrust {
     try {
       final pem = await channel.invokeMethod<String>('getUserAuthoritiesPem');
       if (pem == null || pem.isEmpty) return;
-      final context = SecurityContext(withTrustedRoots: true)..setTrustedCertificatesBytes(utf8.encode(pem));
-      _userAuthorities = context;
+      _userAuthorities = _contextOf(pem);
+      _userAuthoritiesPem = pem;
       final count = '-----BEGIN CERTIFICATE-----'.allMatches(pem).length;
       appLogger.i('Trusting $count user-installed certificate authorities for user-entered hosts');
     } catch (e, st) {
@@ -95,5 +108,8 @@ abstract final class CertificateTrust {
   }
 
   @visibleForTesting
-  static void debugReset() => _userAuthorities = null;
+  static void debugReset() {
+    _userAuthorities = null;
+    _userAuthoritiesPem = null;
+  }
 }

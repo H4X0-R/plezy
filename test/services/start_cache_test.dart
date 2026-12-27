@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:plezy/services/media_file_warmer.dart';
 import 'package:plezy/services/start_cache.dart';
+import 'package:plezy/services/start_cache_worker.dart';
 
 /// A media server with one file that counts the ranges it was asked for.
 class _Origin {
@@ -38,6 +39,8 @@ class _Origin {
     return origin;
   }
 }
+
+http.Client _createClient() => IOClient(HttpClient());
 
 void main() {
   late _Origin origin;
@@ -158,4 +161,50 @@ void main() {
     final response = await http.get(address!.replace(pathSegments: ['guess', 'film.bin']));
     expect(response.statusCode, 404);
   });
+
+  for (final isolated in [false, true]) {
+    group(isolated ? 'worker in its own isolate' : 'worker in this isolate', () {
+      WarmRequest request(int id, Uri source) =>
+          (id: id, source: source, headers: const {}, position: Duration.zero, length: null, small: true);
+
+      Future<void> withWorker(int maxBytes, Future<void> Function(StartCacheWorker worker) body) async {
+        final worker = isolated
+            ? StartCacheWorker.isolated(maxBytes: maxBytes, createClient: _createClient)
+            : StartCacheWorker.local(maxBytes: maxBytes, createClient: _createClient);
+        try {
+          await body(worker);
+        } finally {
+          await worker.close();
+        }
+      }
+
+      test('reads ahead, serves it and tells what was used', () async {
+        await withWorker(64 * 1024 * 1024, (worker) async {
+          expect(await worker.addressFor(origin.uri), isNull);
+          final outcome = await worker.warm(request(1, origin.uri));
+          expect(outcome.error, isNull);
+          expect(outcome.held.keys, [StartCacheWorker.keyOf(origin.uri)]);
+          expect(outcome.progress.bytes, outcome.held.values.single);
+          origin.asked.clear();
+          final address = await worker.addressFor(origin.uri);
+          expect(await read(address!, 0, 200000), Uint8List.sublistView(origin.data, 0, 200000));
+          expect(origin.asked, isEmpty);
+          expect((await worker.useOf(origin.uri))!.requests, 1);
+          worker.forget(origin.uri);
+          expect(await worker.addressFor(origin.uri), isNull);
+        });
+      });
+
+      test('ends at once when cancelled and reports a dead server', () async {
+        await withWorker(64 * 1024 * 1024, (worker) async {
+          final warming = worker.warm(request(1, origin.uri));
+          worker.cancel(1);
+          expect((await warming).cancelled, isTrue);
+          final failed = await worker.warm(request(2, Uri.parse('http://127.0.0.1:1/library/parts/3/4/x.mkv')));
+          expect(failed.error, isNotNull);
+          expect(failed.cancelled, isFalse);
+        });
+      });
+    });
+  }
 }
