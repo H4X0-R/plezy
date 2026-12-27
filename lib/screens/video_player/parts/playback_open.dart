@@ -784,11 +784,15 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     required bool isTranscoding,
     required MediaVersion? selectedVersion,
   }) async {
+    // Custom fork: sent together, waited for once.
+    final writes = <Future<void>>[];
+    void set(String name, String value) => writes.add(player.setProperty(name, value));
+
     final hysteresis = demuxerHysteresisSecs(
       uncachedLocalFile: isLocalMedia && readsUncachedLocalFile(videoUrl, platform: defaultTargetPlatform),
       customMpvConfig: _appliedCustomMpvConfig,
     );
-    if (hysteresis != null) await player.setProperty('demuxer-hysteresis-secs', hysteresis);
+    if (hysteresis != null) set('demuxer-hysteresis-secs', hysteresis);
 
     if (isNetworkVod) {
       // Covers network drops up to 10 min; applies to transcode streams too.
@@ -802,13 +806,13 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       // comma-separated option string. While ffmpeg retries, mpv reports
       // buffering, which also makes the server-online reconnect hook in
       // _wirePlayerStreams reachable.
-      await player.setProperty(
+      set(
         'stream-lavf-o',
         'reconnect=1,reconnect_on_network_error=1,reconnect_on_http_error=503,'
             'reconnect_streamed=1,reconnect_delay_max=600',
       );
     } else {
-      await player.setProperty('stream-lavf-o', '');
+      set('stream-lavf-o', '');
     }
 
     // Transcode (HLS) segment fetches happen inside ffmpeg's hls demuxer, not
@@ -822,12 +826,12 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     // transcode (reads that deliver any bytes reset the clock) and a false
     // trip is a Range-resumed reconnect, not an error.
     if (isNetworkVod && isTranscoding) {
-      await player.setProperty('network-timeout', '20');
-      await player.setProperty('demuxer-lavf-o', 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1');
+      set('network-timeout', '20');
+      set('demuxer-lavf-o', 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1');
     } else {
       // mpv's documented default network-timeout.
-      await player.setProperty('network-timeout', '60');
-      await player.setProperty('demuxer-lavf-o', '');
+      set('network-timeout', '60');
+      set('demuxer-lavf-o', '');
     }
 
     int? ringBytes;
@@ -854,7 +858,8 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
         '(networkVod=$isNetworkVod, transcoding=$isTranscoding, container=${selectedVersion?.container})',
       );
     }
-    await player.setProperty('stream-buffer-size', '${ringBytes ?? mpvDefaultStreamBufferBytes}');
+    set('stream-buffer-size', '${ringBytes ?? mpvDefaultStreamBufferBytes}');
+    await Future.wait(writes);
   }
 
   /// Open [videoUrl] on [player]: stream tuning → open → native subtitle style.
@@ -1074,6 +1079,8 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       final decoder = await player.getProperty('hwdec-current');
       final output = await player.getProperty('current-vo');
       final version = await player.getProperty('mpv-version');
+      final buffered = double.tryParse(await player.getProperty('demuxer-cache-duration') ?? '');
+      final speed = double.tryParse(await player.getProperty('cache-speed') ?? '');
       if (position != null) {
         trace.noteOf(
           run,
@@ -1082,6 +1089,13 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
         );
       }
       trace.noteOf(run, 'Decoder', '${decoder ?? '?'}, Ausgabe ${output ?? '?'}');
+      if (buffered != null) {
+        trace.noteOf(
+          run,
+          'Puffer beim Start',
+          '${buffered.toStringAsFixed(1)} s${speed == null ? '' : ', ${(speed * 8 / 1000000).round()} Mbit/s'}',
+        );
+      }
       if (version != null) trace.noteOf(run, 'Player', version);
     } catch (e) {
       appLogger.d('Start facts not available', error: e);

@@ -529,6 +529,18 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
   }
 
   /// Parse demuxer-cache-state property to extract seekable ranges and buffer end.
+  /// Custom fork ("Debug" switch): how fast the start is being fed.
+  void _markCacheState(Map<dynamic, dynamic> cacheState) {
+    final seconds = _finiteDouble(cacheState['cache-duration']);
+    final bytes = _finiteDouble(cacheState['fw-bytes']);
+    final rate = _finiteDouble(cacheState['raw-input-rate']);
+    if (seconds == null && bytes == null) return;
+    PlaybackStartTrace.instance.mark(
+      'Puffer: ${(seconds ?? 0).toStringAsFixed(2)} s, ${((bytes ?? 0) / (1024 * 1024)).toStringAsFixed(1)} MB'
+      '${rate == null ? '' : ', ${(rate * 8 / 1000000).toStringAsFixed(0)} Mbit/s'}',
+    );
+  }
+
   void _handleDemuxerCacheState(dynamic value, {int? sourceId}) {
     if (value is String && value.isNotEmpty) {
       // Throttle JSON parsing to avoid ANR on low-end devices
@@ -539,6 +551,7 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
     final cacheState = MpvNodeDecoder.decodeMap(value);
     if (cacheState == null) return;
     if (sourceId == null || sourceId == _activeSourceId) _detectDemuxerProgress(cacheState);
+    if (PlaybackStartTrace.instance.isRunning && PlaybackStartTrace.wantsPlayerLog) _markCacheState(cacheState);
 
     // Extract cache-end for the single buffer duration (replaces demuxer-cache-time)
     final cacheEndMs = _timelineMsFromSourceSeconds(cacheState['cache-end']);

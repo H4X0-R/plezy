@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 
@@ -11,6 +12,7 @@ import '../providers/download_provider.dart';
 import '../providers/offline_mode_provider.dart';
 import '../providers/watch_state_store.dart';
 import '../utils/app_logger.dart';
+import '../utils/device_channel.dart';
 import '../utils/formatters.dart' show formatDurationTimestamp;
 import '../utils/platform_http_client_stub.dart' if (dart.library.io) '../utils/platform_http_client_io.dart';
 import '../utils/provider_extensions.dart';
@@ -18,6 +20,7 @@ import '../utils/video_player_navigation.dart';
 import 'media_file_warmer.dart';
 import 'plex_client.dart';
 import 'settings_service.dart';
+import 'start_circumstances.dart';
 
 /// Custom fork: warms the files Play is likely to open next, so the picture
 /// comes up faster (see [MediaFileWarmer]): the title of a detail page and the
@@ -49,12 +52,17 @@ class PlaybackPrewarmer {
   final Map<String, _PrewarmRecord> _records = {};
   static const _maxRecords = 40;
 
+  /// Why an item was not read at all, for [describe].
+  final Map<String, String> _skipped = {};
+  bool _playerWarmed = false;
+
   /// Counts every [cancel], for work that was under way when it was called.
   int _stops = 0;
 
   /// Reads the files of [items] in the background, in that order. While a pass
   /// of the same [owner] runs, only what is still waiting is replaced.
   void start(BuildContext context, {required Object owner, required List<MediaItem> items}) {
+    _warmUpPlayer();
     final targets = _targets(context, items);
     final running = _job;
     if (running != null && identical(running.owner, owner)) {
@@ -112,7 +120,7 @@ class PlaybackPrewarmer {
     final waiting = _job?.waiting.indexWhere((target) => target.item.globalKey == key) ?? -1;
     if (waiting >= 0) return 'nein, wartete noch (Platz ${waiting + 1})';
     final record = _records[key];
-    if (record == null) return 'nein';
+    if (record == null) return 'nein (${_skipped[key] ?? 'nicht angefragt'})';
 
     String decimal(double value) => value.toStringAsFixed(1).replaceFirst('.', ',');
     String seconds(Duration value) =>
@@ -121,7 +129,10 @@ class PlaybackPrewarmer {
     final details = [
       if (warmer != null) '${decimal(warmer.bytesRead / (1024 * 1024))} MB',
       'in ${seconds(record.took ?? DateTime.now().difference(record.startedAt))}',
-      if (warmer?.firstAnswer case final answer?) 'erste Antwort ${answer.inMilliseconds} ms',
+      if (warmer != null && warmer.answers.isNotEmpty)
+        'Antworten ${warmer.answers.map((answer) => answer.inMilliseconds).join('/')} ms',
+      if (warmer?.megabitsPerSecond case final speed?) '${speed.round()} Mbit/s',
+      if (record.page case final page?) 'von $page',
       if (record.position > Duration.zero)
         warmer?.resumeRange != null
             ? 'Stelle ${formatDurationTimestamp(record.position)} gelesen'
@@ -133,6 +144,25 @@ class PlaybackPrewarmer {
       final result => '$result ($details)',
     };
   }
+
+  static String? _pageOf(Object owner) => owner is State ? startPageName(owner.widget) : null;
+
+  /// Android loads libmpv and asks the audio service for the first time when a
+  /// video starts. Both can be out of the way before.
+  void _warmUpPlayer() {
+    if (_playerWarmed || kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    _playerWarmed = true;
+    unawaited(() async {
+      try {
+        playerWarmUpTook = Duration(milliseconds: await deviceChannel.invokeMethod<int>('warmUpPlayer') ?? 0);
+      } catch (e) {
+        appLogger.d('Player warm-up not available', error: e);
+      }
+    }());
+  }
+
+  /// How long loading the player ahead took; null while it has not happened.
+  Duration? playerWarmUpTook;
 
   /// Stops the reading [owner] started, e.g. when its page is left.
   void cancel(Object owner) {
@@ -152,21 +182,37 @@ class PlaybackPrewarmer {
   /// anything on mobile data gain nothing from it.
   List<_PrewarmTarget> _targets(BuildContext context, List<MediaItem> items) {
     final settings = SettingsService.instanceOrNull;
-    if (settings == null || (context.read<OfflineModeProvider?>()?.isCellularOnly ?? false)) return const [];
+    if (settings == null) return const [];
+    void skip(MediaItem item, String reason) => _skipped[item.globalKey] = reason;
+    if (context.read<OfflineModeProvider?>()?.isCellularOnly ?? false) {
+      for (final item in items) {
+        skip(item, 'Mobilfunk');
+      }
+      return const [];
+    }
     final downloads = context.read<DownloadProvider?>();
     final targets = <_PrewarmTarget>[];
     for (final item in items) {
       if (item.kind != MediaKind.movie && item.kind != MediaKind.episode) continue;
-      if (downloads?.isDownloaded(item.globalKey) ?? false) continue;
+      if (downloads?.isDownloaded(item.globalKey) ?? false) {
+        skip(item, 'heruntergeladen');
+        continue;
+      }
       final client = context.tryGetMediaClientForServer(serverIdOrNull(item.serverId));
-      if (client is! PlexClient) continue;
+      if (client is! PlexClient) {
+        skip(item, 'kein Plex-Server');
+        continue;
+      }
       final quality = TranscodeQualityPreset.resolveStartupDefault(
         serverSupportsTranscoding: client.capabilities.videoTranscoding,
         onCellularOnly: false,
         cellularDefault: settings.read(SettingsService.cellularQualityPreset),
         generalDefault: settings.read(SettingsService.defaultQualityPreset),
       );
-      if (!quality.isOriginal) continue;
+      if (!quality.isOriginal) {
+        skip(item, 'keine Originalqualität');
+        continue;
+      }
       final resumeMs = context.readFreshWatchState(item).viewOffsetMs ?? 0;
       targets.add(_PrewarmTarget(client, item, Duration(milliseconds: resumeMs)));
     }
@@ -221,7 +267,7 @@ class PlaybackPrewarmer {
       // Same version, and the same request, as the player will use.
       final version = await resolveSavedMediaVersionFor(item);
       if (stopped() || _isWarm(target, version)) return true;
-      record = _PrewarmRecord(position);
+      record = _PrewarmRecord(position, page: _pageOf(job.owner));
       _records
         ..remove(item.globalKey)
         ..[item.globalKey] = record;
@@ -293,10 +339,13 @@ class _PrewarmTarget {
 
 /// What became of reading one item ahead.
 class _PrewarmRecord {
-  _PrewarmRecord(this.position);
+  _PrewarmRecord(this.position, {this.page});
 
   final DateTime startedAt = DateTime.now();
   final Duration position;
+
+  /// The page that asked for it.
+  final String? page;
   MediaFileWarmer? warmer;
   Duration? took;
 

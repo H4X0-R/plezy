@@ -39,9 +39,13 @@ class MediaFileWarmer {
   int? _fileSize;
   int _bytesRead = 0;
 
-  /// How long the server took to answer the first request: a disk that has to
-  /// find the file first shows up here.
-  Duration? firstAnswer;
+  /// How long the server took to answer each request. The first one includes
+  /// connecting; a disk that has to find the place first shows up in the rest.
+  final List<Duration> answers = [];
+  Duration _receiving = Duration.zero;
+
+  /// Mean speed of what was received, in Mbit/s.
+  double? get megabitsPerSecond => _receiving.inMicroseconds < 1000 ? null : _bytesRead * 8 / _receiving.inMicroseconds;
 
   bool get isCancelled => _abort.isCompleted;
   int get bytesRead => _bytesRead;
@@ -115,7 +119,8 @@ class MediaFileWarmer {
         ..headers['Range'] = 'bytes=$offset-${blockEnd - 1}';
       final clock = Stopwatch()..start();
       final response = await client.send(request);
-      firstAnswer ??= clock.elapsed;
+      answers.add(clock.elapsed);
+      clock.reset();
       final range = _contentRange(response.headers['content-range']);
       if (response.statusCode != 206 || range == null || range.start != offset) {
         // Anything else would send the whole file.
@@ -132,6 +137,7 @@ class MediaFileWarmer {
         final missing = keep - kept.length;
         if (missing > 0) kept.add(chunk.length <= missing ? chunk : chunk.sublist(0, missing));
       }
+      _receiving += clock.elapsed;
       if (received == 0) break;
       offset += received;
     }

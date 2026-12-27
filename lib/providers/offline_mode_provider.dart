@@ -39,6 +39,9 @@ class OfflineModeProvider extends ChangeNotifier with DisposableChangeNotifierMi
   List<ConnectivityResult> _lastConnectivityResults = const [];
   bool _lastWifiOrEthernetState = false;
 
+  /// Custom fork: for the start times.
+  List<ConnectivityResult> get connectivityResults => _lastConnectivityResults;
+
   /// Whether the current connection is WiFi or Ethernet (unmetered-ish).
   bool get hasWifiOrEthernet => _lastConnectivityResults.hasWifiOrEthernet;
 

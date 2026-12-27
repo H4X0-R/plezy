@@ -92,7 +92,8 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
           [
             _metric('Gesamt', PlaybackStartTrace.format(trace.total)),
             for (final (label, time) in trace.lines) _metric(label, time),
-            for (final (label, value) in trace.facts) _metric(label, value),
+            // In full: from a TV they can only be photographed.
+            for (final (label, value) in trace.facts) _Metric(label, value, maxLines: 4),
           ],
           // The remote cannot reach it, and a TV has nowhere to paste.
           action: PlatformDetector.isTV() ? null : _buildCopyButton(),
@@ -289,6 +290,7 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
             child: Text(
               metric.value,
               style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: .w500, fontFamily: 'monospace'),
+              maxLines: metric.maxLines,
               overflow: .ellipsis,
             ),
           ),
@@ -303,5 +305,6 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
 class _Metric {
   final String label;
   final String value;
-  const _Metric(this.label, this.value);
+  final int maxLines;
+  const _Metric(this.label, this.value, {this.maxLines = 1});
 }

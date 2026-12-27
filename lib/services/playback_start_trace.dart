@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:developer' show Timeline;
+import 'dart:ui' show FramePhase;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../utils/log_redaction_manager.dart';
 import 'settings_service.dart';
@@ -36,7 +39,7 @@ class PlaybackStartTrace extends ChangeNotifier {
   final List<(String, String)> facts = [];
   final List<(Duration, String)> _playerLog = [];
   int _playerLogDropped = 0;
-  static const int _maxPlayerLogLines = 140;
+  static const int _maxPlayerLogLines = 200;
   Stopwatch _clock = Stopwatch();
   bool _running = false;
   bool _failed = false;
@@ -69,7 +72,44 @@ class PlaybackStartTrace extends ChangeNotifier {
     _total = null;
     _failed = false;
     _running = true;
+    if (wantsPlayerLog) _watchFrames();
     _notify();
+  }
+
+  // Frames the app itself took long to build: until they are done, neither
+  // commands to the player nor its answers get through.
+  static const int _slowBuildMs = 12;
+  final List<String> _slowFrames = [];
+  int _beganAtMicros = 0;
+  bool _watchingFrames = false;
+
+  void _watchFrames() {
+    _slowFrames.clear();
+    _beganAtMicros = Timeline.now - _clock.elapsedMicroseconds;
+    if (_watchingFrames) return;
+    _watchingFrames = true;
+    SchedulerBinding.instance.addTimingsCallback(_onFrames);
+  }
+
+  void _onFrames(List<FrameTiming> timings) {
+    for (final timing in timings) {
+      final start = (timing.timestampInMicroseconds(FramePhase.buildStart) - _beganAtMicros) ~/ 1000;
+      final build = timing.buildDuration.inMilliseconds;
+      final total = _total;
+      if (start < 0 || build < _slowBuildMs || (total != null && start > total.inMilliseconds)) continue;
+      _slowFrames.add('bei $start ms: $build ms');
+    }
+    if (_slowFrames.isNotEmpty) note('App baut Oberfläche', _slowFrames.join(', '));
+  }
+
+  /// Timings arrive up to a second late.
+  void _unwatchFramesSoon() {
+    if (!_watchingFrames) return;
+    Timer(const Duration(seconds: 2), () {
+      if (_running || !_watchingFrames) return;
+      _watchingFrames = false;
+      SchedulerBinding.instance.removeTimingsCallback(_onFrames);
+    });
   }
 
   /// Ends the step under way and starts [label].
@@ -105,9 +145,17 @@ class PlaybackStartTrace extends ChangeNotifier {
   /// Whether the player should be asked for its detailed log during a start.
   static bool get wantsPlayerLog => SettingsService.instanceOrNull?.read(pref) ?? false;
 
+  /// Puts something the app did between the lines of the player.
+  void mark(String text) => playerLog('app', text);
+
   /// Keeps a line the player logged during the start, for [report].
   void playerLog(String prefix, String text) {
     if (!_running || !wantsPlayerLog || _isNoise(prefix, text)) return;
+    // The start counts as over once both are there.
+    if (prefix == 'cplayer') {
+      if (text.startsWith('first video frame after restart shown')) note('Bild sichtbar nach', format(_clock.elapsed));
+      if (text.startsWith('audio ready')) note('Ton bereit nach', format(_clock.elapsed));
+    }
     if (_playerLog.length >= _maxPlayerLogLines) {
       _playerLogDropped++;
       return;
@@ -127,7 +175,17 @@ class PlaybackStartTrace extends ChangeNotifier {
     return '${uri.scheme}://…/${uri.pathSegments.take(2).join('/')}';
   }
 
-  static const _quietPrefixes = {'af', 'vf', 'osd', 'input', 'clipboard', 'auto_profiles'};
+  static const _quietPrefixes = {
+    'af',
+    'vf',
+    'osd',
+    'input',
+    'clipboard',
+    'auto_profiles',
+    'autoconvert',
+    'swresample',
+    'display-tags',
+  };
   static const _quietStarts = [
     'Set property',
     'Setting option',
@@ -139,6 +197,16 @@ class PlaybackStartTrace extends ChangeNotifier {
     'Configuration',
     'List of enabled features',
     'Channel layouts',
+    'FFmpeg library versions',
+    'Default edition',
+    'New edition',
+    'GL_',
+    'Loaded extension',
+    'Detected GLES',
+    'Using container aspect ratio',
+    'AO: Description',
+    'VO: Description',
+    '- ',
   ];
 
   /// Lines that say nothing about where the time went. Lists are indented.
@@ -174,6 +242,7 @@ class PlaybackStartTrace extends ChangeNotifier {
     _failed = failed;
     _total = _clock.elapsed;
     if (steps.isNotEmpty) steps.last.end = _total;
+    _unwatchFramesSoon();
     _notify();
   }
 
