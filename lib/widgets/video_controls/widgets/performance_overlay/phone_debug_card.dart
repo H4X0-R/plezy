@@ -9,8 +9,8 @@ import '../../../../utils/platform_detector.dart';
 import '../../../../widgets/app_icon.dart';
 
 /// Custom fork ("Debug" switch): the card for Android phones and tablets. The
-/// start time is large enough to read at arm's length, below it are only a few
-/// [lines]. Everything else is in the copied text.
+/// start time is as large as the duration in the player, below it are only a
+/// few [lines] in slightly smaller type. Everything else is in the copied text.
 class PhoneDebugCard extends StatelessWidget {
   const PhoneDebugCard({super.key, required this.lines, this.onCopy, this.copied = false});
 
@@ -25,96 +25,84 @@ class PhoneDebugCard extends StatelessWidget {
   /// Shows a tick instead of the copy symbol.
   final bool copied;
 
-  static const double _maxWidth = 460;
+  static const double _maxWidth = 400;
 
   @override
   Widget build(BuildContext context) {
     final trace = PlaybackStartTrace.instance;
     final hasStart = trace.steps.isNotEmpty;
     return LayoutBuilder(
-      builder: (context, constraints) => MediaQuery.withNoTextScaling(
-        // Shrinks the card only where it would be cut off.
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.topLeft,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: math.min(constraints.maxWidth, _maxWidth)),
-            child: Stack(
-              children: [
-                // Only the button takes taps.
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.8),
-                        borderRadius: const BorderRadius.all(Radius.circular(12)),
-                      ),
+      // Shrinks the card only where it would be cut off.
+      builder: (context, constraints) => FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: math.min(constraints.maxWidth, _maxWidth)),
+          child: Stack(
+            children: [
+              // Only the button takes taps.
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.8),
+                      borderRadius: const BorderRadius.all(Radius.circular(8)),
                     ),
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  child: Column(
-                    crossAxisAlignment: .start,
-                    mainAxisSize: .min,
-                    children: [
-                      if (hasStart)
-                        Row(
-                          mainAxisSize: .min,
-                          children: [
-                            IgnorePointer(child: _buildTotal(trace)),
-                            if (onCopy != null) ...[const SizedBox(width: 24), _buildCopyButton()],
-                          ],
-                        ),
-                      for (final (label, value) in lines) IgnorePointer(child: _buildLine(label, value)),
-                    ],
-                  ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Column(
+                  crossAxisAlignment: .start,
+                  mainAxisSize: .min,
+                  children: [
+                    if (hasStart)
+                      Row(
+                        mainAxisSize: .min,
+                        children: [
+                          IgnorePointer(child: _buildTotal(trace)),
+                          if (onCopy != null) _buildCopyButton(),
+                        ],
+                      ),
+                    for (final (label, value) in lines) IgnorePointer(child: _buildLine(label, value)),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  Widget _buildTotal(PlaybackStartTrace trace) => Column(
-    crossAxisAlignment: .start,
-    mainAxisSize: .min,
-    children: [
-      Text(
-        trace.failed ? 'Start fehlgeschlagen' : 'Start gesamt',
-        style: _style.copyWith(color: trace.failed ? Colors.redAccent : Colors.white70),
-      ),
-      Text(
-        PlaybackStartTrace.format(trace.total),
-        style: _style.copyWith(
-          fontSize: 44,
-          height: 1.1,
-          fontWeight: .w700,
-          // Keeps the running number from trembling.
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
-      ),
-    ],
+  Widget _buildTotal(PlaybackStartTrace trace) => Text(
+    '${trace.failed ? 'Start fehlgeschlagen' : 'Start gesamt'}: ${PlaybackStartTrace.format(trace.total)}',
+    style: _style.copyWith(
+      // Like the duration below the title and next to the timeline.
+      fontSize: 14,
+      fontWeight: .w600,
+      // Keeps the running number from trembling.
+      fontFeatures: const [FontFeature.tabularFigures()],
+    ),
   );
 
   Widget _buildCopyButton() => GestureDetector(
     behavior: HitTestBehavior.opaque,
     onTap: onCopy,
     child: Padding(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: AppIcon(
         copied ? Symbols.check_rounded : Symbols.content_copy_rounded,
         fill: 1,
         color: copied ? Colors.greenAccent : Colors.white,
-        size: 28,
+        size: 18,
       ),
     ),
   );
 
   Widget _buildLine(String label, String value) => Padding(
-    padding: const EdgeInsets.only(top: 3),
+    padding: const EdgeInsets.only(top: 2),
     child: Text.rich(
       TextSpan(
         children: [
@@ -124,7 +112,7 @@ class PhoneDebugCard extends StatelessWidget {
           ),
           TextSpan(
             text: value,
-            style: const TextStyle(fontWeight: .w600),
+            style: const TextStyle(fontWeight: .w500),
           ),
         ],
       ),
@@ -134,5 +122,5 @@ class PhoneDebugCard extends StatelessWidget {
     ),
   );
 
-  static const _style = TextStyle(color: Colors.white, fontSize: 15, height: 1.2, decoration: TextDecoration.none);
+  static const _style = TextStyle(color: Colors.white, fontSize: 12, height: 1.2, decoration: TextDecoration.none);
 }

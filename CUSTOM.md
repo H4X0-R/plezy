@@ -132,9 +132,9 @@ Karte live jeden Schritt und seine Dauer, danach stehen die Werte als Abschnitt
 am Fernseher). Messpunkte: `PlaybackStartTrace`
 (`lib/services/playback_start_trace.dart`).
 
-Auf Android-Handys und -Tablets zeigen beide Anzeigen nur das Wichtigste in
-großer Schrift (`phone_debug_card.dart`): Startzeit, Ton, Vorwärm-Stand,
-längster Schritt, Video und verworfene Bilder. Alles, was dort nicht mehr
+Auf Android-Handys und -Tablets zeigen beide Anzeigen nur das Wichtigste
+(`phone_debug_card.dart`): Startzeit (so groß wie die Dauer im Player), Ton,
+Vorwärm-Stand, längster Schritt, Video und verworfene Bilder. Alles, was dort nicht mehr
 steht, kommt mit in den kopierten Text („Werte beim Kopieren“).
 
 Dazu stehen dort: Vorwärm-Stand beim Drücken auf Play (fertig, lief noch,
