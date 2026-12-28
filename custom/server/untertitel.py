@@ -3,7 +3,7 @@
 import email, html, json, os, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode
 from urllib.request import Request, urlopen
 
 DATA = os.environ.get("DATA", "/data")
@@ -336,8 +336,8 @@ def heard(told):
             seen = state["serien"].get(str(series["sonarrSeriesId"])) or {}
             # Wer im Abspann Pause macht, ist trotzdem fertig.
             done = seen.get("fertig", False) and (seen["staffel"], seen["folge"]) == (season, number)
-            language = seen.get("sprache") or usual_language(state)
-            if language:
+            language = seen["sprache"] if "sprache" in seen else usual_language(state)
+            if language is not None:
                 state["serien"][str(series["sonarrSeriesId"])] = {
                     "titel": series["title"], "sprache": language, "zuletzt": time.time(), "staffel": season,
                     "folge": number, "fertig": event == "media.scrobble" or done, "unterwegs": True}
@@ -351,7 +351,7 @@ def after_the_last(state):
     known = {str(series["sonarrSeriesId"]): series for series in all_series()}
     queues = []
     for key, seen in sorted(state["serien"].items(), key=lambda item: -item[1]["zuletzt"]):
-        if key in known:
+        if key in known and seen["sprache"]:
             last = (seen["staffel"], seen["folge"])
             # Unterwegs angefangen: diese Folge auch noch.
             begun = last if not seen.get("fertig", True) else None
@@ -477,15 +477,44 @@ def renew(mine):
 
 STYLE = """body{font:16px system-ui,sans-serif;background:#111;color:#eee;max-width:900px;margin:0 auto;padding:16px}
 button{font:inherit;color:#fff;background:#2b5fd9;border:0;border-radius:8px;padding:10px 16px;cursor:pointer}
+form{margin:0}select{font:inherit;color:#fff;background:#333;border:0;border-radius:8px;padding:6px 10px}
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 10px 6px 0;border-bottom:1px solid #333}"""
 
+LANGUAGES = {"de": "Deutsch", "en": "Englisch", "fr": "Französisch", "es": "Spanisch", "it": "Italienisch",
+             "tr": "Türkisch", "pl": "Polnisch", "ru": "Russisch", "ja": "Japanisch", "ko": "Koreanisch"}
+
+class Ready(str):
+    """Fertiges HTML für eine Zelle."""
+
+def language_choice(key, chosen):
+    """Die Sprache einer Serie zum Umstellen. Leer heißt: nichts auf Vorrat."""
+    names = {**LANGUAGES, **({chosen: chosen} if chosen and chosen not in LANGUAGES else {}), "": "nicht laden"}
+    return Ready("<form method=post action=/sprache><input type=hidden name=serie value='%s'>"
+                 "<select name=sprache onchange='this.form.submit()'>%s</select></form>" % (html.escape(key, True), "".join(
+        "<option value='%s'%s>%s</option>" % (html.escape(code, True), " selected" if code == chosen else "", html.escape(name))
+        for code, name in names.items())))
+
+def choose_language(form):
+    """Von der Übersicht. Die letzte Wahl zählt, ob dort oder in der App."""
+    key, language = form.get("serie", [""])[0], form.get("sprache", [""])[0]
+    if language and not (language.isascii() and language.isalpha() and len(language) == 2):
+        return False
+    known = []
+    def change(state):
+        if key in state["serien"]:
+            state["serien"][key]["sprache"] = language
+            known.append(key)
+    change_state(change)
+    return bool(known)
+
 def table(head, rows):
-    line = lambda tag, cells: "<tr>" + "".join("<%s>%s</%s>" % (tag, html.escape(str(c)), tag) for c in cells) + "</tr>"
+    cell = lambda c: c if isinstance(c, Ready) else html.escape(str(c))
+    line = lambda tag, cells: "<tr>" + "".join("<%s>%s</%s>" % (tag, cell(c), tag) for c in cells) + "</tr>"
     return "<table>" + line("th", head) + "".join(line("td", row) for row in rows) + "</table>"
 
 def page():
     state = read_state()
-    series = sorted(state["serien"].values(), key=lambda s: -s["zuletzt"])
+    series = sorted(state["serien"].items(), key=lambda item: -item[1]["zuletzt"])
     films = sorted(state["filme"].values(), key=lambda f: -f["zuletzt"])
     return ("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
         "<title>Plezy Untertitel</title><style>" + STYLE + "</style><h1>Plezy Untertitel</h1>"
@@ -493,7 +522,7 @@ def page():
         + (" <b>(läuft gerade)</b>" if evening_lock.locked() else "") + "</p>"
         "<p>Letzte Wiedergabe, die Plex gemeldet hat: " + heard_last[0] + "</p>"
         "<form method=post action=/abend><button>Jetzt auf Vorrat laden</button></form>"
-        "<h2>Serien</h2>" + table(["Serie", "Sprache", "Zuletzt", "Wegen"], [[s["titel"], s["sprache"], "S%02dE%02d" % (s["staffel"], s["folge"]), "unterwegs" if s.get("unterwegs") else "Anfrage"] for s in series])
+        "<h2>Serien</h2>" + table(["Serie", "Sprache", "Zuletzt", "Wegen"], [[s["titel"], language_choice(key, s["sprache"]), "S%02dE%02d" % (s["staffel"], s["folge"]), "unterwegs" if s.get("unterwegs") else "Anfrage"] for key, s in series])
         + ("<h2>Filme von unterwegs</h2>" + table(["Film", "Stand"], [[f["titel"], "fertig geschaut" if f["fertig"] else "angefangen"] for f in films]) if films else "")
         + "<h2>Verlauf</h2>" + table(["Zeit", "Titel", "Sprache", "Ergebnis", "Grund", "Sekunden"], [[e[k] for k in ("zeit", "titel", "sprache", "ergebnis", "grund", "sekunden")] for e in state["liste"]])
         + "</html>")
@@ -525,6 +554,10 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(size)
         if self.path == "/abend":
             threading.Thread(target=run_evening, daemon=True).start()
+            return self.reply(303, extra=[("Location", "/")])
+        if self.path == "/sprache":
+            if not choose_language(parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)):
+                return self.reply(400, "unbekannt")
             return self.reply(303, extra=[("Location", "/")])
         if self.path == "/plex":
             try:
