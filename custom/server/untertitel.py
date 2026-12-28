@@ -41,7 +41,7 @@ def read_state():
     except (OSError, ValueError):
         state = {}
     for key, empty in (("serien", {}), ("filme", {}), ("sprachen", {}), ("wahl", {}),
-                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("plex", ""), ("tempo", {})):
+                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("plex", ""), ("tempo", {}), ("ton", {})):
         state.setdefault(key, empty)
     # Bis Ende 2026 stand die Sprache bei der Serie.
     for key, seen in state["serien"].items():
@@ -410,6 +410,30 @@ def fit_everything():
                         fitted.append("%s %s" % (video.title, language.upper()))
     change_state(lambda s: s.__setitem__("tempo", {"wann": time.strftime("%d.%m. %H:%M"), "umgerechnet": fitted, "geprueft": checked}))
 
+def match_sound(video, language, path):
+    """Bazarr hört sich den Ton an (oder liest den Untertitel im Video) und schiebt
+    und streckt die Datei passend. Ist er unsicher, lässt er sie, wie sie war."""
+    def told():
+        rows = bazarr(video.kind + "s/history", {video.kind + "id" if video.kind == "episode" else "radarrid": video.id, "length": 20})["data"]
+        return [str(row.get("description")) for row in rows if row.get("action") == 5 and row.get("subtitles_path") == path]
+    old = len(told())
+    before = max((job["job_id"] for job in bazarr("system/jobs")["data"]), default=0)
+    bazarr("subtitles", {"action": "sync", "language": language, "path": path, "type": video.kind, "id": video.id,
+                         "forced": "False", "hi": "False", "gss": "False", "no_fix_framerate": "False"}, "PATCH")
+    until, mine = time.monotonic() + 900, []
+    while time.monotonic() < until:
+        time.sleep(1)
+        mine = [job for job in bazarr("system/jobs")["data"] if job["job_id"] > before and str(job["job_name"]).startswith("Sync")]
+        if mine and all(job["status"] not in ("pending", "running") for job in mine):
+            break
+    else:
+        return "nicht fertig geworden"
+    new = told()
+    moved = len(new) > old and re.search(r"offset of (-?[\d.]+) seconds and a framerate scale factor of ([\d.]*\d)", new[0])
+    if not moved:
+        return "unsicher, unverändert"
+    return ("%+.1f s, Tempo %s" % (float(moved[1]), moved[2])).replace(".", ",")
+
 def fit_once():
     """Einmal für alles, was schon da ist. Neues prüft [load] gleich mit."""
     try:
@@ -754,7 +778,7 @@ def run_evening():
 # Die Knöpfe auf der Übersicht laden alles, was dort auf Deutsch und Englisch
 # fehlt, DE und EN nur die eine Sprache, auch wozu es gestern nichts gab. Ein Auftrag nach dem anderen.
 
-WISH = re.compile(r"((film|serie)-\d+|(staffel|folge)-\d+-\d+)(\.(de|en))?")
+WISH = re.compile(r"((film|serie)-\d+|(staffel|folge)-\d+-\d+)(\.(de|en)(\.ton)?)?")
 wishes, wish_lock, wish_now = [], threading.Lock(), {"titel": "", "offen": 0, "stopp": False}
 
 def videos_of(wish):
@@ -777,11 +801,30 @@ def videos_of(wish):
 def wish_for(video):
     return "film-%d" % video.id if video.kind == "movie" else "folge-%d-%d" % (video.series["sonarrSeriesId"], video.id)
 
+def match_all(name, videos, language):
+    """Gleicht die Dateien mit dem Ton ab, nicht die Untertitel im Video."""
+    jobs = [(video, subtitle["path"]) for video in videos for subtitle in subtitles(video, language)]
+    done, told = 0, ""
+    for i, (video, path) in enumerate(jobs):
+        if wish_now["stopp"]:
+            break
+        wish_now.update(titel="%s %s, Abgleich mit dem Ton" % (video.title, language.upper()), offen=len(jobs) - i)
+        start = time.monotonic()
+        told, done = match_sound(video, language, path), done + 1
+        print("Abgleich:", video.title, language, told, round(time.monotonic() - start), "s", flush=True)
+        entry = {"wann": time.strftime("%d.%m. %H:%M"), "ergebnis": told, "sekunden": round(time.monotonic() - start)}
+        change_state(lambda s: s["ton"].__setitem__("%s %s" % (video.title, language.upper()), entry))
+    change_state(lambda s: s.__setitem__("knopf", "%s mit dem Ton abgeglichen: %s" % (
+        name, told if len(jobs) == 1 else "%d von %d" % (done, len(jobs)))))
+
 def fulfil(wish):
     what, _, only = wish.partition(".")
+    only, _, sound = only.partition(".")
     name, videos = videos_of(what)
     if name and only:
         name += " " + only.upper()
+    if sound:
+        return match_all(name, videos, only)
     jobs = [(video, language) for video in videos for language in ALWAYS if only in ("", language) and not has(video, language)]
     loaded, missed, ended = 0, 0, ""
     if jobs and limit_reached():
@@ -914,7 +957,7 @@ summary i{font-style:normal;font-weight:400;font-size:13px;color:var(--leise);ma
 .m.e{background:none;color:var(--gruen)}.m.n{background:none;border:1px dashed #6d4448;color:var(--rot)}.m.w{background:#2d63dd;border-color:#2d63dd;color:#fff}
 .legende{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--leise);margin:10px 0 0}.legende .m{margin:0 5px 0 0}
 .k{position:relative;font-weight:700;line-height:18px;cursor:pointer}.k::after{content:"";position:absolute;inset:-9px -2px}.m.n.k:hover{background:#6d4448;color:#fff}
-.k.an{cursor:default;animation:puls 1s ease-in-out infinite alternate}@keyframes puls{to{opacity:.35}}
+.m.k:not(.n):hover{filter:brightness(1.2)}.k.an{cursor:default;animation:puls 1s ease-in-out infinite alternate}@keyframes puls{to{opacity:.35}}
 .serie{background:var(--innen);margin:6px 0;padding:0 12px}.serie details{background:#272d39}.serie .z{border-color:#363e4d}
 .serie>summary{flex-wrap:wrap}.serie>summary>span:not(.lade){flex:1;min-width:0}.serie>summary i{margin:0}
 @media(max-width:799px){.serie>summary>span:not(.lade){flex:1 0 calc(100% - 70px)}.serie>summary i{margin-left:auto}}
@@ -1003,10 +1046,13 @@ def chip(wish, code, text, kind="n"):
     """Ein DE oder EN zum Anklicken: sucht nur diese Sprache."""
     return "<button class='m %s k' data-was='%s.%s' title='Nur %s laden'>%s</button>" % (kind, e(wish), code, LANGUAGES[code], e(text))
 
+def sound_chip(wish, code, text, kind=""):
+    return "<button class='m %s k' data-was='%s.%s.ton' title='%s mit dem Ton abgleichen'>%s</button>" % (kind, e(wish), code, LANGUAGES[code], e(text))
+
 def show_marks(found, wish):
-    """Beide Sprachen. Was fehlt, lässt sich anklicken."""
-    return "".join(chip(wish, code, code.upper()) if code not in found else "<span class='m%s'>%s</span>" % ("" if found[code] else " e", code.upper())
-                   for code in ALWAYS)
+    """Beide Sprachen. Was fehlt, lässt sich anklicken und laden, eine Datei abgleichen."""
+    return "".join(chip(wish, code, code.upper()) if code not in found else sound_chip(wish, code, code.upper()) if found[code]
+                   else "<span class='m e'>%s</span>" % code.upper() for code in ALWAYS)
 
 def missing(kind, rows):
     """Wie viele Untertitel noch fehlen, je Sprache. Extras zählen nicht, für die wird nie etwas geladen."""
@@ -1121,7 +1167,7 @@ def show_library():
             "<div class=balken><u style='width:%d%%'></u></div>" % (100 * (all_ - left(counts)) // all_) if number else ""))
     done = lambda some: sum(bool(counts[1]) and not left(counts) for _, counts in some)
     return ("<input type=search aria-label='Serie oder Film suchen' placeholder='Serie oder Film suchen' oninput='suchen(this)'>"
-            + "<div class=legende><span><span class=m>EN</span>als Datei</span>"
+            + "<div class=legende><span><span class=m>EN</span>als Datei, anklicken gleicht mit dem Ton ab</span>"
             + ("<span><span class='m e'>EN</span>im Video</span>" if forced_tracks() is not None else "")
             + "<span><span class='m n'>EN</span>fehlt, anklicken lädt</span></div>"
             + ("" if forced_tracks() is not None else "<p>Die im Video zählen noch nicht mit, dafür fehlt der Zugriff auf Bazarrs Datenbank.</p>")
@@ -1139,7 +1185,9 @@ def show_series(series_id):
         found = [marks("episode", row) for row in rows]
         count = lambda code: sum(code in some for some in found)
         return "".join(chip("staffel-%d-%d" % (series_id, season), code, "%s %d/%d" % (code.upper(), count(code), len(rows))) if count(code) < len(rows)
-                       else "<span class='m e'>%s %d/%d</span>" % (code.upper(), len(rows), len(rows)) for code in ALWAYS)
+                       else sound_chip("staffel-%d-%d" % (series_id, season), code, "%s %d/%d" % (code.upper(), len(rows), len(rows)), "e")
+                       if any(some.get(code) for some in found) else "<span class='m e'>%s %d/%d</span>" % (code.upper(), len(rows), len(rows))
+                       for code in ALWAYS)
     lacks = lambda rows: any(code not in marks("episode", row) for row in rows for code in ALWAYS)
     return "".join(fold("Staffel %d" % season if season else "Extras", state(season, rows),
                         "".join(line("%d. %s" % (row["episode"], row["title"]), "", show_marks(marks("episode", row), "folge-%d-%d" % (series_id, row["sonarrEpisodeId"])),

@@ -460,6 +460,8 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   Bei Videos mit 25 Bildern/s rechnet Bazarr einen Untertitel für 23,976 um
   (`fit_pace`), erkannt daran, dass er länger ist als das Video. Sonst läuft er
   immer weiter weg, Auto-Sync gleicht das nicht aus.
+  Ein Klick auf ein grünes DE oder EN gleicht die Datei mit dem Ton ab
+  (`match_sound`, Bazarrs ffsubsync); ist er unsicher, bleibt sie, wie sie war.
   Was angefangen ist, meldet ein Plex-Webhook (`/plex`), von zu Hause und
   unterwegs. Die Seite auf Port 8097 zeigt, was als Nächstes dran ist, die
   Verläufe und alles auf dem Server mit Sprachen. Dort laden Knöpfe an
