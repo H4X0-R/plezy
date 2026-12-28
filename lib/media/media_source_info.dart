@@ -191,6 +191,10 @@ class MediaSubtitleTrack with _TrackLabelMixin {
 
   /// Custom fork: the search result a downloaded file came from (Plex).
   final String? sourceKey;
+
+  /// Custom fork: the server can shift this file to the voices in the video
+  /// (Plex "Auto-Sync").
+  final bool canAutoSync;
   final bool external;
   final bool usesExternalDelivery;
 
@@ -206,6 +210,7 @@ class MediaSubtitleTrack with _TrackLabelMixin {
     required this.forced,
     this.key,
     this.sourceKey,
+    this.canAutoSync = false,
     this.external = false,
     this.usesExternalDelivery = false,
   });
@@ -258,6 +263,7 @@ class MediaSubtitleTrack with _TrackLabelMixin {
       forced: forced,
       key: dropSidecarIdentity ? null : key,
       sourceKey: sourceKey,
+      canAutoSync: canAutoSync,
       external: external,
       usesExternalDelivery: dropSidecarIdentity ? false : usesExternalDelivery,
     );

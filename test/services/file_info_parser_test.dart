@@ -44,6 +44,7 @@ void main() {
           'selected': false,
           'key': '/library/streams/200',
           'sourceKey': '/library/streams/7000',
+          'canAutoSync': true,
         },
       ];
 
@@ -58,6 +59,7 @@ void main() {
       expect(out.subtitleTracks, hasLength(1));
       expect(out.subtitleTracks.first.key, '/library/streams/200');
       expect(out.subtitleTracks.first.sourceKey, '/library/streams/7000');
+      expect(out.subtitleTracks.first.canAutoSync, isTrue);
     });
 
     test('null and empty inputs short-circuit to FileInfoStreams.empty', () {

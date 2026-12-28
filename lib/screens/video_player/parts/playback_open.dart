@@ -917,7 +917,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       selectedVersion: selectedVersion,
       start: timing.mediaStart ?? Duration.zero,
       startAtKeyframe: startAtKeyframe,
-      externalSubtitles: externalSubtitlesAtOpen?.length ?? 0,
+      externalSubtitles: externalSubtitlesAtOpen ?? const [],
     );
     if (PlaybackStartTrace.wantsPlayerLog && player is PlayerNative) {
       final running = _startLogRunning;
@@ -1110,7 +1110,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     required MediaVersion? selectedVersion,
     required Duration start,
     required bool startAtKeyframe,
-    required int externalSubtitles,
+    required List<SubtitleTrack> externalSubtitles,
   }) {
     final trace = PlaybackStartTrace.instance;
     if (TvScreenWatch.instance.describe() case final tv?) trace.note('Fernseher', tv);
@@ -1141,7 +1141,8 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
           ? 'Datei auf dem Gerät'
           : '${uri.scheme}, ${isHomeNetworkHost(uri.host) ? 'Heimnetz' : 'von außen'}',
     );
-    trace.note('Externe Untertitel', '$externalSubtitles');
+    final synced = externalSubtitles.where((track) => track.uri?.contains('autoAdjustSubtitle=1') ?? false).length;
+    trace.note('Externe Untertitel', '${externalSubtitles.length}, davon $synced mit Auto-Sync');
   }
 
   /// Custom fork ("Debug" switch): has the player write its own detailed log

@@ -412,6 +412,9 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   (`subtitlePreferenceForNextItem`). Geladen wird dafür nichts.
 - **Erzwungene gehen nie von selbst an**, auch nicht, wenn der Server oder die
   Datei sie vorgibt. Selbst gewählt gelten sie nur für dieses Video.
+- **Auto-Sync** (Plex): Kann der Server eine Datei an die Stimmen im Video
+  angleichen (`canAutoSync`), holt die App sie immer so (`autoAdjustSubtitle=1`).
+  Im Startbericht steht, für wie viele das galt.
 - **Untertitel suchen**: Zur Wahl stehen nur Deutsch und Englisch
   (`_searchLanguages`). Darüber steht aus der Datei, was im Menü fehlt: erzwungene
   und weitere derselben Sprache. Kann der Server nicht suchen, steht der Rest

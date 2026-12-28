@@ -172,6 +172,7 @@ class PlexFileInfoStreamReader implements FileInfoStreamReader {
       forced: flexibleBool(stream['forced']),
       key: stream['key'] as String?,
       sourceKey: stream['sourceKey']?.toString(),
+      canAutoSync: flexibleBool(stream['canAutoSync']),
     );
   }
 }

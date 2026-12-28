@@ -920,6 +920,27 @@ void main() {
     );
   });
 
+  test('asks for the timing adjusted to the voices where the server can', () {
+    final client = makeClient((_) async => http.Response('not used', 500));
+    addTearDown(client.close);
+    MediaSubtitleTrack row(int id, {required bool canAutoSync}) => MediaSubtitleTrack(
+      id: id,
+      codec: 'srt',
+      selected: false,
+      forced: false,
+      key: '/library/streams/$id',
+      canAutoSync: canAutoSync,
+    );
+    final synced = row(403, canAutoSync: true);
+    const url =
+        'https://plex.example.com/library/streams/403.srt?encoding=utf-8&autoAdjustSubtitle=1&X-Plex-Token=token';
+
+    expect(client.buildExternalSubtitleUrl(synced), url);
+    expect(client.buildExternalSubtitleUrl(synced.withSelected(true)), url);
+    expect(buildTranscodeSubtitles(client, [synced]).single.track.uri, url);
+    expect(client.buildExternalSubtitleUrl(row(404, canAutoSync: false)), isNot(contains('autoAdjust')));
+  });
+
   test('tokenless transcode still sidecars the external subtitle file', () {
     final client = testPlexClient(
       serverId: ServerId('server-id'),

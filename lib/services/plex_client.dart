@@ -4128,8 +4128,13 @@ class PlexClient
     final token = config.token;
     if (token == null) return null;
     final ext = CodecUtils.getSubtitleExtension(track.codec);
-    return '${config.baseUrl}${track.key}.$ext?encoding=utf-8&X-Plex-Token=$token';
+    return '${config.baseUrl}${track.key}.$ext?${_subtitleQuery(track)}&X-Plex-Token=$token';
   }
+
+  /// Custom fork: with the timing Plex adjusts to the voices in the video, where
+  /// it can. Its own apps have a switch for that, here it is always on.
+  static String _subtitleQuery(MediaSubtitleTrack track) =>
+      track.canAutoSync ? 'encoding=utf-8&autoAdjustSubtitle=1' : 'encoding=utf-8';
 
   /// Raw sidecar URL for real sidecar subtitle streams. Plex returns 501 for
   /// `/library/streams/{id}.{ext}` when the stream is embedded, so a Plex
@@ -4137,7 +4142,7 @@ class PlexClient
   String? _buildSidecarSubtitleUrl(MediaSubtitleTrack track) {
     if (track.key == null || track.key!.isEmpty) return null;
     final ext = CodecUtils.getSubtitleExtension(track.codec);
-    final url = '${config.baseUrl}${track.key}.$ext?encoding=utf-8';
+    final url = '${config.baseUrl}${track.key}.$ext?${_subtitleQuery(track)}';
     final token = config.token;
     return token == null ? url : '$url&X-Plex-Token=$token';
   }
