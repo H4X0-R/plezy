@@ -72,7 +72,7 @@ void main() {
     }
   });
 
-  group('OnlineSubtitles.pick', () {
+  group('OnlineSubtitles', () {
     PlexSubtitleSearchResult result(
       String key, {
       double? score,
@@ -87,17 +87,29 @@ void main() {
       forced: forced,
       hearingImpaired: impaired,
     );
+    List<String> keys(List<PlexSubtitleSearchResult> results) => [for (final result in results) result.key];
+    List<String> ranked(List<PlexSubtitleSearchResult> results) => keys(OnlineSubtitles.rank(results));
 
-    test('one made for this file, then the better score', () {
-      expect(OnlineSubtitles.pick([result('a', score: 9), result('b', score: 2, perfect: true)])?.key, 'b');
-      expect(OnlineSubtitles.pick([result('a', score: 2), result('b', score: 9)])?.key, 'b');
-      expect(OnlineSubtitles.pick([result('a', impaired: true), result('b')])?.key, 'b');
-      expect(OnlineSubtitles.pick([result('a'), result('b')])?.key, 'a');
+    test('one made for this file comes first, then the better score', () {
+      expect(ranked([result('a', score: 9), result('b', score: 2, perfect: true)]), ['b', 'a']);
+      expect(ranked([result('a', score: 2), result('b', score: 9)]), ['b', 'a']);
+      expect(ranked([result('a', impaired: true), result('b')]), ['b', 'a']);
+      expect(ranked([result('a'), result('b'), result('c')]), ['a', 'b', 'c']);
     });
 
     test('never one for the foreign parts only', () {
-      expect(OnlineSubtitles.pick([result('a', score: 9, forced: true), result('b')])?.key, 'b');
-      expect(OnlineSubtitles.pick([result('a', forced: true), result('')]), isNull);
+      expect(ranked([result('a', score: 9, forced: true), result('b')]), ['b']);
+      expect(ranked([result('a', forced: true), result('')]), isEmpty);
+    });
+
+    test('three are worth a try, those that never came last', () {
+      final results = [
+        for (final key in ['w', 'x', 'y', 'z']) result(key),
+      ];
+      expect(keys(OnlineSubtitles.instance.worthTrying(results)), ['w', 'x', 'y']);
+      OnlineSubtitles.instance.neverCame(results.first);
+      expect(keys(OnlineSubtitles.instance.worthTrying(results)), ['x', 'y', 'z']);
+      expect(keys(OnlineSubtitles.instance.worthTrying(results.take(2).toList())), ['x', 'w']);
     });
   });
 }

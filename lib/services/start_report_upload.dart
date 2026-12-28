@@ -47,14 +47,24 @@ class StartReportUpload {
       final trace = PlaybackStartTrace.instance;
       // Another start has taken its place, or it was given up.
       if (trace.run != run || trace.isRunning || trace.abandoned) return;
-      _waiting.add(
+      _enqueue(
         trace.report(
           heading: heading(player: player, isTranscoding: isTranscoding),
         ),
       );
-      if (_waiting.length > _maxWaiting) _waiting.removeAt(0);
-      unawaited(_send());
     });
+  }
+
+  /// Sends something else worth knowing, under the same conditions.
+  static void send(String text) {
+    if (!PlaybackStartTrace.wantsPlayerLog || customBuildNumber <= 0) return;
+    _enqueue('Plezy Build $customBuildNumber ($_device)\n$text');
+  }
+
+  static void _enqueue(String text) {
+    _waiting.add(text);
+    if (_waiting.length > _maxWaiting) _waiting.removeAt(0);
+    unawaited(_send());
   }
 
   static Future<void> _send() async {

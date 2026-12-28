@@ -72,9 +72,15 @@ extension _PlexVideoControlsNavigationMethods on _PlexVideoControlsState {
     videoPlayerState?.navigateToQueueItem(item);
   }
 
+  /// Custom fork: [wanted] is what the server was asked for, [known] the rows
+  /// there were before.
   Future<SubtitleDownloadApplyOutcome> _onSubtitleDownloaded({
     required String serverId,
     required String ratingKey,
+    PlexSubtitleSearchResult? wanted,
+    Set<int>? known,
+    Duration patience = const Duration(seconds: 15),
+    SubtitleDownloadReport? report,
   }) async {
     if (!mounted) return SubtitleDownloadApplyOutcome.unavailable;
 
@@ -104,14 +110,14 @@ extension _PlexVideoControlsNavigationMethods on _PlexVideoControlsState {
       // appears. Up to 15s matches what Plex-web tolerates before giving up.
       // Snapshot the authoritative source IDs so we can identify the new
       // download without asking mpv to synchronously open its remote URL.
-      final existingSourceIds = widget.sourceSubtitleTracks.map((track) => track.id).toSet();
+      final existingSourceIds = known ?? widget.sourceSubtitleTracks.map((track) => track.id).toSet();
 
-      final deadline = DateTime.now().add(const Duration(seconds: 15));
+      final deadline = clock.now().add(patience);
       MediaSubtitleTrack? newTrack;
 
       // Custom fork: ask sooner at first. The file is often there within a second.
       var wait = const Duration(milliseconds: 500);
-      while (mounted && DateTime.now().isBefore(deadline)) {
+      while (mounted && clock.now().isBefore(deadline)) {
         await Future.delayed(wait);
         if (wait < const Duration(seconds: 2)) wait += const Duration(milliseconds: 500);
         if (!mounted) return SubtitleDownloadApplyOutcome.superseded;
@@ -125,13 +131,16 @@ extension _PlexVideoControlsNavigationMethods on _PlexVideoControlsState {
           // whose streams [existingSourceIds] came from.
           final data = await client.getVideoPlaybackData(
             ratingKey,
+            mediaIndex: widget.selectedMediaIndex,
             position: widget.player.state.position,
             forceRefresh: true,
           );
           if (!targetIsCurrent()) return SubtitleDownloadApplyOutcome.superseded;
           if (data.mediaInfo == null) continue;
 
-          newTrack = findNewExternalSubtitleTrack(data.mediaInfo!.subtitleTracks, existingSourceIds);
+          final tracks = data.mediaInfo!.subtitleTracks;
+          report?.listed(tracks, existingSourceIds);
+          newTrack = findNewExternalSubtitleTrack(tracks, existingSourceIds, sourceKey: wanted?.key);
           if (newTrack != null) break;
         } catch (e) {
           appLogger.w('Subtitle download poll iteration failed', error: e);
@@ -154,50 +163,118 @@ extension _PlexVideoControlsNavigationMethods on _PlexVideoControlsState {
 
   /// Custom fork, see [SubtitleDownloader]. One after the other: each waits for
   /// the server to list one new file.
-  void _downloadSubtitle(Future<PlexSubtitleSearchResult?> wanted, {required String languageCode, required String id}) {
+  void _downloadSubtitle(PlexSubtitleSearchResult? picked, {required String languageCode, required String id}) {
     final serverId = widget.metadata.serverId;
     final ratingKey = widget.metadata.id;
     if (serverId == null || !_subtitleDownloads.add(id)) return;
     showAppSnackBar(context, 'Untertitel wird geladen …');
     final before = _subtitleDownload;
     _subtitleDownload = () async {
+      final report = SubtitleDownloadReport(languageCode: languageCode, picked: picked != null);
       String? failure;
       try {
         await before;
-        final result = await wanted;
         if (!mounted) return;
-        if (result == null) {
-          failure = t.videoControls.noSubtitlesFound;
-          return;
-        }
-        final downloaded = await context
-            .getPlexClientForServer(ServerId(serverId))
-            .downloadSubtitle(
-              ratingKey,
-              key: result.key,
-              codec: result.codec ?? 'srt',
-              language: result.languageCode ?? languageCode,
-              hearingImpaired: result.hearingImpaired,
-              forced: result.forced,
-              providerTitle: result.providerTitle ?? '',
-            );
-        final outcome = downloaded
-            ? await _onSubtitleDownloaded(serverId: serverId, ratingKey: ratingKey)
-            : SubtitleDownloadApplyOutcome.failed;
-        failure = switch (outcome) {
-          SubtitleDownloadApplyOutcome.applied || SubtitleDownloadApplyOutcome.superseded => null,
-          SubtitleDownloadApplyOutcome.timedOut => t.videoControls.subtitleDownloadTimedOut,
-          _ when !downloaded => t.videoControls.subtitleDownloadFailed,
-          _ => t.videoControls.subtitleDownloadedNotApplied,
-        };
+        failure = await _fetchSubtitle(
+          picked,
+          serverId: serverId,
+          ratingKey: ratingKey,
+          languageCode: languageCode,
+          report: report,
+        );
       } catch (e) {
         appLogger.w('Subtitle not downloaded', error: e);
+        report.failed(e);
         failure = t.videoControls.subtitleDownloadFailed;
       } finally {
         _subtitleDownloads.remove(id);
         if (failure != null && mounted) showErrorSnackBar(context, failure);
+        report.send();
       }
     }();
+  }
+
+  /// Asks the server for [picked], or for the best in [languageCode], and for
+  /// the next best while none comes. Returns what to tell when that failed.
+  Future<String?> _fetchSubtitle(
+    PlexSubtitleSearchResult? picked, {
+    required String serverId,
+    required String ratingKey,
+    required String languageCode,
+    required SubtitleDownloadReport report,
+  }) async {
+    final client = context.getPlexClientForServer(ServerId(serverId));
+    report.version(widget.selectedMediaIndex, widget.availableVersions.length);
+    final online = OnlineSubtitles.instance;
+    final List<PlexSubtitleSearchResult> wanted;
+    if (picked != null) {
+      wanted = [picked];
+    } else {
+      List<PlexSubtitleSearchResult>? earlier;
+      unawaited(
+        online.known(client, ratingKey, languageCode)?.then<void>((results) => earlier = results, onError: (_) {}),
+      );
+      // Asked anew, as it may be long since the menu did, and for another
+      // language since.
+      final results = await online.search(client, ratingKey, languageCode, again: true);
+      report.searched(results, earlier);
+      wanted = online.worthTrying(results);
+    }
+
+    bool isCurrent() => mounted && widget.metadata.serverId == serverId && widget.metadata.id == ratingKey;
+    if (!isCurrent()) return null;
+    // One asked for first may still come while the next is waited for.
+    final known = widget.sourceSubtitleTracks.map((track) => track.id).toSet();
+    var failure = t.videoControls.noSubtitlesFound;
+    for (final (index, result) in wanted.indexed) {
+      if (!mounted) return null;
+      if (index > 0) {
+        // Something else was picked meanwhile, and waits.
+        if (_subtitleDownloads.length > 1) return null;
+        showAppSnackBar(context, 'Der nächste Untertitel wird versucht …');
+      }
+      report.asks(result);
+      try {
+        await client.downloadSubtitle(
+          ratingKey,
+          key: result.key,
+          codec: result.codec ?? 'srt',
+          language: result.languageCode ?? languageCode,
+          hearingImpaired: result.hearingImpaired,
+          forced: result.forced,
+          providerTitle: result.providerTitle ?? '',
+        );
+      } on MediaServerHttpException catch (e) {
+        // Refused, which says nothing about the others. Out of reach, it does.
+        if (e.statusCode == null) rethrow;
+        report.failed(e);
+        online.neverCame(result);
+        failure = t.videoControls.subtitleDownloadFailed;
+        if (!isCurrent()) return null;
+        continue;
+      }
+      report.accepted();
+      final outcome = await _onSubtitleDownloaded(
+        serverId: serverId,
+        ratingKey: ratingKey,
+        wanted: result,
+        known: known,
+        patience: Duration(seconds: index < wanted.length - 1 ? 7 : 20),
+        report: report,
+      );
+      report.ended(outcome.name);
+      if (!isCurrent()) return null;
+      switch (outcome) {
+        case SubtitleDownloadApplyOutcome.applied || SubtitleDownloadApplyOutcome.superseded:
+          return null;
+        case SubtitleDownloadApplyOutcome.timedOut:
+          online.neverCame(result);
+          failure = t.videoControls.subtitleDownloadTimedOut;
+        case _:
+          return t.videoControls.subtitleDownloadedNotApplied;
+      }
+    }
+    return failure;
   }
 
   /// Request a version, quality preset, audio stream, or source subtitle reload.

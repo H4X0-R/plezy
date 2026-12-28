@@ -190,18 +190,17 @@ void main() {
   });
 
   testWidgets('a subtitle language fetches the best from the internet and the menu is gone', (tester) async {
-    final wanted = <String, Future<PlexSubtitleSearchResult?>>{};
+    final wanted = <(PlexSubtitleSearchResult?, String)>[];
     final player = await open(
       tester,
-      controls: state(onDownload: (result, {required languageCode, required id}) => wanted[languageCode] = result),
+      controls: state(onDownload: (picked, {required languageCode, required id}) => wanted.add((picked, languageCode))),
     );
 
     await tester.tap(find.text('Deutsch').last);
     await tester.pumpAndSettle();
 
     expect(find.byType(ShortTrackSheet), findsNothing);
-    expect(wanted.keys, ['de']);
-    expect((await wanted['de'])?.key, '/de/2');
+    expect(wanted, [(null, 'de')], reason: 'null stands for the best there is');
     expect(player.pickedSubtitles, isEmpty);
   });
 
@@ -331,7 +330,7 @@ void main() {
   });
 
   testWidgets('in the search page, too, a pick closes the menu at once', (tester) async {
-    final wanted = <Future<PlexSubtitleSearchResult?>>[];
+    final wanted = <PlexSubtitleSearchResult?>[];
     online = {
       for (final language in ['de', 'en'])
         language: [
@@ -350,7 +349,7 @@ void main() {
 
     expect(find.byType(SubtitleSearchSheet), findsNothing);
     expect(find.byType(ShortTrackSheet), findsNothing);
-    expect((await wanted.single)?.key, '/found');
+    expect(wanted.single?.key, '/found');
   });
 
   testWidgets('a remote reaches every row and the other column', (tester) async {

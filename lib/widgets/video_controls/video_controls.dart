@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 
 import '../../media/ids.dart';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/gestures.dart'
     show
         PointerCancelEvent,
@@ -18,8 +19,10 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:rate_limiter/rate_limiter.dart';
 import 'package:flutter/services.dart'
     show LogicalKeyboardKey, PhysicalKeyboardKey, KeyEvent, KeyDownEvent, KeyUpEvent, KeyRepeatEvent, HardwareKeyboard;
+import '../../exceptions/media_server_exceptions.dart';
 import '../../services/fullscreen_state_manager.dart';
 import '../../services/macos_window_service.dart';
+import '../../services/online_subtitles.dart';
 import '../../services/pip_service.dart';
 import '../../services/playback_cast.dart';
 import '../../services/playback_initialization_types.dart';
@@ -55,6 +58,7 @@ import '../../services/player_sync_offsets.dart';
 import '../../services/scoped_player_prefs.dart';
 import '../../services/settings_service.dart';
 import '../../services/shortcut_action.dart';
+import '../../services/subtitle_download_report.dart';
 import '../../services/video_volume_controller.dart';
 import '../../utils/codec_utils.dart';
 import '../../utils/formatters.dart';
@@ -149,10 +153,20 @@ List<MediaSubtitleTrack> selectableSourceSubtitleTracks(
       .toList(growable: false);
 }
 
+/// Custom fork: [sourceKey] is the search result asked for. Where nothing is
+/// new, a file that came from it before is the one wanted.
 @visibleForTesting
-MediaSubtitleTrack? findNewExternalSubtitleTrack(List<MediaSubtitleTrack> tracks, Set<int> existingSourceIds) {
+MediaSubtitleTrack? findNewExternalSubtitleTrack(
+  List<MediaSubtitleTrack> tracks,
+  Set<int> existingSourceIds, {
+  String? sourceKey,
+}) {
   for (final track in tracks) {
     if (track.isExternal && !existingSourceIds.contains(track.id)) return track;
+  }
+  if (sourceKey == null) return null;
+  for (final track in tracks) {
+    if (track.isExternal && track.sourceKey == sourceKey) return track;
   }
   return null;
 }

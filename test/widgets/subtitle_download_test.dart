@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/native.dart';
@@ -9,6 +8,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:plezy/database/app_database.dart';
 import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/media/ids.dart';
+import 'package:plezy/media/media_source_info.dart';
 import 'package:plezy/models/plex/plex_subtitle_search_result.dart';
 import 'package:plezy/mpv/mpv.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
@@ -39,6 +39,17 @@ void main() {
   late bool serverFails;
   late List<int?> turnedOn;
 
+  /// What the search finds, those the server never comes up with, and what it
+  /// has from before.
+  late List<String> found;
+  late Set<String> neverCome;
+  late List<String> fromBefore;
+  late int searches;
+
+  /// What failed is remembered, so each test has files of its own.
+  var run = 0;
+  String file(String name) => '/library/streams/$run$name';
+
   setUp(() async {
     LocaleSettings.setLocaleSync(AppLocale.en);
     await initializeDateFormatting('en');
@@ -52,6 +63,11 @@ void main() {
     fetched = [];
     serverFails = false;
     turnedOn = [];
+    found = [];
+    neverCome = {};
+    fromBefore = [];
+    searches = 0;
+    run++;
   });
   tearDown(() async {
     TvDetectionService.debugSetAppleTVOverride(null);
@@ -59,12 +75,27 @@ void main() {
     await database.close();
   });
 
-  /// Lists every file fetched so far as a stream of its own.
+  /// Lists every file fetched so far as a stream of its own, unless it is one
+  /// of [neverCome].
   Future<http.Response> answer(http.Request request) async {
     if (request.method == 'PUT') {
       if (serverFails) return http.Response('{}', 500);
       fetched.add(request.url.queryParameters['key']!);
       return http.Response('{}', 200);
+    }
+    if (request.url.path.endsWith('/subtitles')) {
+      searches++;
+      return http.Response(
+        jsonEncode({
+          'MediaContainer': {
+            'Stream': [
+              for (final (index, key) in found.indexed) {'id': index, 'key': key, 'score': 100 - index},
+            ],
+          },
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
     }
     return http.Response(
       jsonEncode({
@@ -83,8 +114,11 @@ void main() {
                       'key': '/library/parts/1/file.mkv',
                       'Stream': [
                         {'id': 10, 'streamType': 1, 'codec': 'hevc'},
+                        for (final (index, key) in fromBefore.indexed)
+                          {'id': 50 + index, 'streamType': 3, 'codec': 'srt', 'key': '/s/$index', 'sourceKey': key},
                         for (final (index, key) in fetched.indexed)
-                          {'id': 100 + index, 'streamType': 3, 'codec': 'srt', 'key': '/library/streams$key'},
+                          if (!neverCome.contains(key) && !fromBefore.contains(key))
+                            {'id': 100 + index, 'streamType': 3, 'codec': 'srt', 'key': '/f/$index', 'sourceKey': key},
                       ],
                     },
                   ],
@@ -134,6 +168,10 @@ void main() {
               toastController: toast,
               chromeController: chrome,
               canNavigateMediaItems: false,
+              sourceSubtitleTracks: [
+                for (final (index, _) in fromBefore.indexed)
+                  MediaSubtitleTrack(id: 50 + index, selected: false, forced: false),
+              ],
               onPlaybackSourceChanged:
                   ({newMediaIndex, newPreset, newAudioStreamId, newSubtitleChoice, addedSubtitle}) async {
                     turnedOn.add(newSubtitleChoice?.sourceStreamId);
@@ -154,7 +192,7 @@ void main() {
   PlexSubtitleSearchResult result(String key) => PlexSubtitleSearchResult(id: 1, key: key);
 
   Future<void> settle(WidgetTester tester, bool Function() condition) async {
-    for (var i = 0; i < 150 && !condition(); i++) {
+    for (var i = 0; i < 500 && !condition(); i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
       await tester.pump(const Duration(milliseconds: 100));
     }
@@ -162,43 +200,113 @@ void main() {
 
   bool shows(String text) => find.text(text).evaluate().isNotEmpty;
 
-  testWidgets('fetches the file and turns it on, one tap being enough', (tester) async {
-    final download = await pumpControls(tester);
-    final found = Completer<PlexSubtitleSearchResult?>();
-
-    // Tapped before the search was through, and again out of impatience.
-    download(found.future, languageCode: 'de', id: 'de');
-    download(found.future, languageCode: 'de', id: 'de');
-    await tester.pump();
-    expect(find.text('Untertitel wird geladen …'), findsOneWidget);
-    expect(fetched, isEmpty);
-
-    found.complete(result('/a'));
-    await settle(tester, () => turnedOn.isNotEmpty);
-
-    expect(fetched, ['/a']);
-    expect(turnedOn, [100]);
+  /// Lets the messages go, one after the other.
+  Future<void> finish(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 10));
+  }
+
+  testWidgets('fetches the best there is and turns it on, one tap being enough', (tester) async {
+    found = [file('a'), file('b')];
+    final download = await pumpControls(tester);
+
+    download(null, languageCode: 'de', id: 'de');
+    download(null, languageCode: 'de', id: 'de');
+    await tester.pump();
+    expect(find.text('Untertitel wird geladen …'), findsOneWidget);
+    await settle(tester, () => turnedOn.isNotEmpty);
+
+    expect(searches, 1);
+    expect(fetched, [file('a')]);
+    expect(turnedOn, [100]);
+    await finish(tester);
+  });
+
+  testWidgets('takes the next best when the server never comes up with the file', (tester) async {
+    found = [file('a'), file('b'), file('c')];
+    neverCome = {file('a')};
+    final download = await pumpControls(tester);
+
+    download(null, languageCode: 'de', id: 'de');
+    await settle(tester, () => turnedOn.isNotEmpty);
+    expect(fetched, [file('a'), file('b')]);
+    expect(turnedOn, [101]);
+
+    // It has learned from that.
+    fetched.clear();
+    download(null, languageCode: 'de', id: 'de');
+    await settle(tester, () => turnedOn.length == 2);
+    expect(fetched, [file('b')]);
+    await finish(tester);
+  });
+
+  testWidgets('says so when none of them comes, after three', (tester) async {
+    found = [
+      for (final name in ['a', 'b', 'c', 'd']) file(name),
+    ];
+    neverCome = {...found};
+    final download = await pumpControls(tester);
+
+    download(null, languageCode: 'de', id: 'de');
+    await settle(tester, () => shows(t.videoControls.subtitleDownloadTimedOut));
+    expect(find.text(t.videoControls.subtitleDownloadTimedOut), findsOneWidget);
+    expect(fetched, found.take(3));
+    expect(turnedOn, isEmpty);
+    await finish(tester);
+  });
+
+  testWidgets('gives up on the next best when another was picked meanwhile', (tester) async {
+    found = [file('a'), file('b')];
+    neverCome = {file('a')};
+    final download = await pumpControls(tester);
+
+    download(null, languageCode: 'de', id: 'de');
+    await settle(tester, () => fetched.isNotEmpty);
+    download(result(file('c')), languageCode: 'de', id: 'c');
+    await settle(tester, () => turnedOn.isNotEmpty);
+    expect(fetched, [file('a'), file('c')]);
+    expect(turnedOn, [101]);
+    await finish(tester);
+  });
+
+  testWidgets('one picked by hand is the only one asked for', (tester) async {
+    neverCome = {file('a')};
+    final download = await pumpControls(tester);
+
+    download(result(file('a')), languageCode: 'de', id: 'a');
+    await settle(tester, () => shows(t.videoControls.subtitleDownloadTimedOut));
+    expect(find.text(t.videoControls.subtitleDownloadTimedOut), findsOneWidget);
+    expect(searches, 0);
+    expect(fetched, [file('a')]);
+    await finish(tester);
+  });
+
+  testWidgets('one the server had before is turned on', (tester) async {
+    fromBefore = [file('x'), file('a')];
+    final download = await pumpControls(tester);
+
+    download(result(file('a')), languageCode: 'de', id: 'a');
+    await settle(tester, () => turnedOn.isNotEmpty);
+    expect(turnedOn, [51]);
+    await finish(tester);
   });
 
   testWidgets('says so when there is none, and when the server fails', (tester) async {
     final download = await pumpControls(tester);
 
-    download(Future.value(), languageCode: 'de', id: 'de');
+    download(null, languageCode: 'de', id: 'de');
     await settle(tester, () => shows(t.videoControls.noSubtitlesFound));
     expect(find.text(t.videoControls.noSubtitlesFound), findsOneWidget);
     await tester.pump(const Duration(seconds: 10));
     await tester.pump(const Duration(seconds: 1));
 
     serverFails = true;
-    download(Future.value(result('/a')), languageCode: 'de', id: 'de');
+    download(result(file('a')), languageCode: 'de', id: 'de');
     await settle(tester, () => shows(t.videoControls.subtitleDownloadFailed));
     expect(find.text(t.videoControls.subtitleDownloadFailed), findsOneWidget);
 
     expect(turnedOn, isEmpty);
-    await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(seconds: 10));
+    await finish(tester);
   });
 }
 

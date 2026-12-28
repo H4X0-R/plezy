@@ -6,7 +6,6 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../../i18n/strings.g.dart';
 import '../../../media/ids.dart';
 import '../../../media/media_source_info.dart';
-import '../../../models/plex/plex_subtitle_search_result.dart';
 import '../../../mpv/mpv.dart';
 import '../../../services/online_subtitles.dart';
 import '../../../services/playback_subtitle_resolver.dart';
@@ -56,30 +55,27 @@ class _ShortTrackSheetState extends State<ShortTrackSheet> {
   /// The languages offered from the internet, in this order.
   late final List<String> _languages = {LocaleSettings.currentLocale.languageCode, 'en'}.toList();
 
-  /// What the internet has for each of [_languages] not here as a file.
-  final Map<String, Future<PlexSubtitleSearchResult?>> _online = {};
+  /// Those of [_languages] not here as a file that were searched for.
+  final Set<String> _searched = {};
 
-  /// Those of them it has nothing for.
+  /// Those of them the internet has nothing for.
   final Set<String> _none = {};
 
   TrackControlsState get _state => widget.trackControlsState;
 
   bool get _searches => _state.canSearchSubtitles && _state.onDownloadSubtitle != null;
 
-  Future<PlexSubtitleSearchResult?> _onlineSubtitle(String languageCode) {
-    return _online[languageCode] ??= () {
-      final client = context.tryGetPlexClientForServer(ServerId(_state.serverId!));
-      final wanted = client == null
-          ? Future<PlexSubtitleSearchResult?>.value()
-          : OnlineSubtitles.instance.best(client, _state.ratingKey, languageCode);
-      unawaited(
-        wanted.then<void>((result) {
-          if (result == null && mounted) setState(() => _none.add(languageCode));
-          // A search that failed is tried again when its row is picked.
-        }, onError: (_) {}),
-      );
-      return wanted;
-    }();
+  /// Finds out ahead whether there is one at all.
+  void _searchAhead(String languageCode) {
+    if (!_searched.add(languageCode)) return;
+    final client = context.tryGetPlexClientForServer(ServerId(_state.serverId!));
+    if (client == null) return;
+    unawaited(
+      OnlineSubtitles.instance.search(client, _state.ratingKey, languageCode).then<void>((results) {
+        if (results.isEmpty && mounted) setState(() => _none.add(languageCode));
+        // A search that failed is tried again when its row is picked.
+      }, onError: (_) {}),
+    );
   }
 
   void _pick(void Function() select) {
@@ -241,11 +237,11 @@ class _ShortTrackSheetState extends State<ShortTrackSheet> {
     onTap: () => _pick(track.select),
   );
 
-  /// Fetches the best one in [languageCode]. Can be called while the search
-  /// still runs; it goes on after the menu closed.
+  /// Fetches the best one in [languageCode], which goes on after the menu
+  /// closed.
   VoidCallback _download(String languageCode) {
-    final wanted = _onlineSubtitle(languageCode);
-    return () => _state.onDownloadSubtitle!(wanted, languageCode: languageCode, id: languageCode);
+    _searchAhead(languageCode);
+    return () => _state.onDownloadSubtitle!(null, languageCode: languageCode, id: languageCode);
   }
 
   Widget _onlineRow(Key? key, String languageCode, VoidCallback download) {

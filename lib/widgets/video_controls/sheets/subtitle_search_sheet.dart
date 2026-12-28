@@ -205,7 +205,7 @@ class _SubtitleSearchSheetState extends State<SubtitleSearchSheet> with Controll
   Future<void> _downloadSubtitle(PlexSubtitleSearchResult result) async {
     if (_downloadingKey != null) return;
     if (widget.onPicked case final onPicked?) {
-      onPicked(Future.value(result), languageCode: _languageCode, id: result.key);
+      onPicked(result, languageCode: _languageCode, id: result.key);
       OverlaySheetController.of(context).close();
       return;
     }

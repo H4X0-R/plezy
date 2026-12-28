@@ -188,6 +188,9 @@ class MediaSubtitleTrack with _TrackLabelMixin {
   final bool selected;
   final bool forced;
   final String? key;
+
+  /// Custom fork: the search result a downloaded file came from (Plex).
+  final String? sourceKey;
   final bool external;
   final bool usesExternalDelivery;
 
@@ -202,6 +205,7 @@ class MediaSubtitleTrack with _TrackLabelMixin {
     required this.selected,
     required this.forced,
     this.key,
+    this.sourceKey,
     this.external = false,
     this.usesExternalDelivery = false,
   });
@@ -253,6 +257,7 @@ class MediaSubtitleTrack with _TrackLabelMixin {
       selected: selected ?? this.selected,
       forced: forced,
       key: dropSidecarIdentity ? null : key,
+      sourceKey: sourceKey,
       external: external,
       usesExternalDelivery: dropSidecarIdentity ? false : usesExternalDelivery,
     );

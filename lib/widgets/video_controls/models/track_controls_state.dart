@@ -11,11 +11,11 @@ import '../../../services/playback_subtitle_resolver.dart';
 import '../../../services/shader_service.dart';
 import '../helpers/track_filter_helper.dart';
 
-/// Custom fork: fetches the subtitle [wanted] names from the internet and turns
-/// it on, while the menu it was picked in is long closed. The same [id] is not
-/// fetched twice at once.
+/// Custom fork: fetches the subtitle [picked] from the internet, or the best
+/// there is in the language, and turns it on, while the menu it was picked in is
+/// long closed. The same [id] is not fetched twice at once.
 typedef SubtitleDownloader =
-    void Function(Future<PlexSubtitleSearchResult?> wanted, {required String languageCode, required String id});
+    void Function(PlexSubtitleSearchResult? picked, {required String languageCode, required String id});
 
 enum SubtitleDownloadApplyOutcome { applied, timedOut, busy, superseded, unavailable, failed }
 

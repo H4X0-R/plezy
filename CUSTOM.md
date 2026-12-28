@@ -406,7 +406,14 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
 - **Untertitel suchen**: darüber stehen die aus der Datei, passend zur gewählten
   Sprache. Kann der Server nicht suchen, stehen sie im Menü selbst für ihre
   Sprache, der Rest hinter „Weitere“.
-- Geladen wird im Hintergrund, mehrere nacheinander (`_downloadSubtitle`).
+- Geladen wird im Hintergrund, mehrere nacheinander (`_downloadSubtitle`). Der
+  Server sagt sofort ja und schweigt, wenn die Datei dann nicht kommt. Beim
+  besten Treffer sucht die App deshalb vor dem Laden neu und nimmt nach 7 s den
+  nächsten, höchstens drei; was nie kam, steht beim nächsten Mal hinten. Einen
+  selbst ausgesuchten lädt sie allein und wartet 20 s. Hat der Server die Datei
+  schon (`sourceKey`), schaltet sie diese ein.
+- Wird gemessen, geht zu jedem Laden ein Bericht an den Server mit den
+  Startzeiten (`subtitle_download_report.dart`), ohne Titel und Adressen.
 - Sprachnamen sind in der deutschen App deutsch (`german_language_names.dart`).
 
 **Wiedergabeeinstellungen** sehen genauso aus (`lean_sheet.dart`): 440 breit,
