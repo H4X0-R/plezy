@@ -671,10 +671,10 @@ input{width:100%;margin:4px 0 0;padding:9px 12px}:focus-visible{outline:2px soli
 .kacheln b{display:block;font-size:20px}.kacheln span,small{color:var(--leise);font-size:13px}
 .leiste{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-top:14px}
 #laeuft{background:#173526;border-radius:10px;padding:9px 12px}#laeuft b{color:#7fe0b0}
-details{border-radius:12px}#mitte>details{background:var(--karte);border:1px solid var(--rand);border-radius:16px;margin-top:12px;padding:0 16px}
+details{border-radius:12px}#links>details{background:var(--karte);border:1px solid var(--rand);border-radius:16px;margin-top:12px;padding:0 16px}
 summary{cursor:pointer;padding:11px 0;font-weight:600;display:flex;align-items:center;gap:8px;list-style:none}summary::-webkit-details-marker{display:none}
 summary::before{content:"";flex:none;width:7px;height:7px;border:solid var(--leise);border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s}
-details[open]>summary::before{transform:rotate(45deg)}#mitte>details>summary{padding:14px 0;font-size:16px}
+details[open]>summary::before{transform:rotate(45deg)}#links>details>summary{padding:14px 0;font-size:16px}
 summary i{font-style:normal;font-weight:400;font-size:13px;color:var(--leise);margin-left:auto;text-align:right;flex:none}
 .inhalt{padding-bottom:10px}details details{background:var(--innen);margin:6px 0;padding:0 12px}
 .z{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--rand)}.z:first-child{border-top:0}
@@ -685,9 +685,9 @@ summary i{font-style:normal;font-weight:400;font-size:13px;color:var(--leise);ma
 .serie{background:var(--innen);margin:6px 0;padding:0 12px}.serie details{background:#272d39}.serie .z{border-color:#363e4d}
 .serie>summary{flex-wrap:wrap}.serie>summary>span{flex:1;min-width:0}.serie>summary i{margin:0}.balken{flex:0 0 100%;height:4px;border-radius:4px;background:#333b49;overflow:hidden}
 .balken u{display:block;height:100%;background:var(--gruen)}.fehlt{color:var(--rot)}.fertig{color:var(--gruen)}.weg{display:none}
-@media(min-width:800px){main{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#mitte{grid-column:1}#links{grid-column:1}#rechts{grid-column:2;grid-row:1/span 2}}
+@media(min-width:800px){main{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#links{grid-column:1}#mitte{grid-column:1}#rechts{grid-column:2;grid-row:1/span 2}}
 @media(min-width:1200px){body{height:100vh;display:flex;flex-direction:column;padding:20px 24px 0}
-main{flex:1;min-height:0;width:100%;max-width:1900px;margin:0 auto;grid-template-columns:minmax(0,4fr) minmax(0,5fr) minmax(0,5fr)}h1{width:100%;max-width:1900px;margin:0 auto 16px}
+main{flex:1;min-height:0;width:100%;max-width:1900px;margin:0 auto;grid-template-columns:minmax(0,5fr) minmax(0,4fr) minmax(0,5fr)}h1{width:100%;max-width:1900px;margin:0 auto 16px}
 main>*{grid-row:1!important;max-height:100%;overflow-y:auto;padding-bottom:20px}#links{grid-column:1}#mitte{grid-column:2}#rechts{grid-column:3}}"""
 
 SCRIPT = """const $=(s,e=document)=>e.querySelector(s),merk=()=>JSON.parse(sessionStorage.offen||(innerWidth<800?'[]':'["geladen"]'));
@@ -851,7 +851,7 @@ def page():
     result = lambda entry: RESULTS.get(entry["ergebnis"], entry["ergebnis"])
     return ("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
             "<title>Plezy Untertitel</title><style>" + STYLE + "</style><h1>Plezy Untertitel</h1><main>"
-            "<div id=mitte><section class=karte><div id=stand><p>Wird geladen …</p></div>"
+            "<div id=links><section class=karte><div id=stand><p>Wird geladen …</p></div>"
             "<div class=leiste><form method=post action=/abend><button>Jetzt auf Vorrat laden</button></form>"
             "<label>Standardsprache " + language_choice(state, "standard") + "</label></div>"
             "<p>Die Sprache gilt für Angefangenes und neue Filme. Alles andere kommt nach und nach auf Deutsch und Englisch.</p></section>"
@@ -859,7 +859,7 @@ def page():
             + fold("Angefangen und geschaut", len(state["serien"]) + min(len(state["filme"]), 30), show_begun(state), "angefangen")
             + fold("Angefragt", len(asked), by_day(asked, result), "angefragt")
             + fold("Auf Vorrat gesucht, nichts gefunden", len(missed), by_day(missed, reason), "leer")
-            + "</div><div id=links><section class=karte><div class=kopf><h2>Als Nächstes dran</h2></div><div id=plan><p>Wird geladen …</p></div></section></div>"
+            + "</div><div id=mitte><section class=karte><div class=kopf><h2>Als Nächstes dran</h2></div><div id=plan><p>Wird geladen …</p></div></section></div>"
             "<div id=rechts><section class=karte><div class=kopf><h2>Alles auf dem Server</h2></div><div id=bestand><p>Wird geladen …</p></div></section></div>"
             "</main><script>" + SCRIPT + "</script></html>")
 
