@@ -423,6 +423,9 @@ def drop(video, language, path):
     library_kept[0] = 0
     video.again()
 
+# In wie viele Abschnitte LAPSE eine Datei zuletzt geteilt hat, jeder rückt für sich.
+parts_of = {}
+
 def moved_by_sound(video, language, path):
     """Lässt Bazarr die Datei am Ton ausrichten. Um wie viele Sekunden, oder None."""
     def told():
@@ -442,7 +445,11 @@ def moved_by_sound(video, language, path):
             break
     new = told()
     moved = len(new) > old and re.search(r"offset of (-?[\d.]+) seconds", new[0])
-    return float(moved[1]) if moved else None
+    if not moved:
+        return None
+    split = re.search(r"split in (\d+) parts", new[0])
+    parts_of[path] = int(split[1]) if split else 1
+    return float(moved[1])
 
 def match_sound(video, language, path):
     """Zweimal, denn Bazarr ist sich auch sicher, wenn es rät: Stimmt das erste
@@ -450,8 +457,11 @@ def match_sound(video, language, path):
     first = moved_by_sound(video, language, path)
     if first is None:
         return "unsicher, unverändert"
+    parts = parts_of[path]
     second = moved_by_sound(video, language, path)
     if second is None or abs(second) <= 0.4:
+        if parts > 1:
+            return "%d Abschnitte einzeln verschoben" % parts
         return ("%+.1f s" % (first + (second or 0))).replace(".", ",")
     if not origin(video, language, path):
         return "unsicher, %+.1f und %+.1f s" % (first, second)
