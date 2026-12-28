@@ -374,6 +374,8 @@ def fit_pace(video, language, path):
     immer weiter hinterher, das gleicht auch Auto-Sync nicht aus. Sicher ist es,
     wenn er länger ist als das Video. Bazarr rechnet ihn dann um. Gibt zurück, ob
     es nötig war, wo er endete und wie lang das Video ist, oder None."""
+    # Füllt [pace], nach einem Neustart hat das noch niemand getan.
+    forced_tracks()
     rate, length = pace.get((video.kind, video.id), (0, 0))
     if not 24.9 < rate < 25.1 or length < 300 or not path.lower().endswith(".srt"):
         return None
@@ -454,10 +456,9 @@ def match_sound(video, language, path):
     return "unsicher, wieder wie geladen"
 
 def fit_once():
-    """Einmal für alles, was schon da ist. Neues prüft [load] gleich mit."""
+    """Bei jedem Start für alles, was schon da ist. Neues prüft [load] gleich mit."""
     try:
-        if not read_state()["tempo"]:
-            fit_everything()
+        fit_everything()
     except Exception as e:
         print("Tempo ungeprüft:", repr(e), flush=True)
 
