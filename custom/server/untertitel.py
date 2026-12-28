@@ -495,12 +495,12 @@ def next_episodes(state):
     yield from in_turn([coming(state, series, seen, AHEAD) for series, seen in begun_series(state) if seen["zuletzt"] >= yesterday()])
 
 def fresh_movies(state):
-    """Filme, die heute und gestern dazukamen, der neueste zuerst."""
+    """Filme, die heute und gestern dazukamen, der neueste zuerst, in beiden Sprachen."""
     for movie, added in newest_movies():
         if added < yesterday():
             return
         if not state["filme"].get(str(movie.id), {}).get("fertig"):
-            yield movie, standard_language(state)
+            yield from in_all(state, movie)
 
 def in_all(state, video, series_id=None):
     """Das Video in jeder der festen Sprachen, außer die Serie soll nichts laden."""
@@ -854,7 +854,7 @@ def page():
             "<div id=links><section class=karte><div id=stand><p>Wird geladen …</p></div>"
             "<div class=leiste><form method=post action=/abend><button>Jetzt auf Vorrat laden</button></form>"
             "<label>Standardsprache " + language_choice(state, "standard") + "</label></div>"
-            "<p>Die Sprache gilt für Angefangenes und neue Filme. Alles andere kommt nach und nach auf Deutsch und Englisch.</p></section>"
+            "<p>Die Sprache gilt für Angefangenes. Alles andere kommt nach und nach auf Deutsch und Englisch.</p></section>"
             + fold("Heruntergeladen", len(loaded), by_day(loaded, reason), "geladen")
             + fold("Angefangen und geschaut", len(state["serien"]) + min(len(state["filme"]), 30), show_begun(state), "angefangen")
             + fold("Angefragt", len(asked), by_day(asked, result), "angefragt")
