@@ -439,7 +439,7 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   Serien, (3) heute und gestern hinzugefügte Filme, (4) die ersten 2 Folgen
   aller Serien, (5) alle Filme, neue zuerst, (6) von jeder Serie reihum eine
   weitere Folge. 1 und 2 in der Sprache der Serie (zuletzt angefragt oder auf
-  der Seite gewählt), sonst in der Standardsprache, 3 bis 6 auf Deutsch und Englisch. Schon
+  der Seite gewählt), sonst in der meistgefragten, 3 bis 6 auf Deutsch und Englisch. Schon
   Geschautes erst bei 4 bis 6. Wozu es nichts gab,
   ruht 7 Tage und kommt bei 4 bis 6 erst nach allem anderen wieder. Es
   zählen Dateien neben dem Video und volle Untertitel im Video, erzwungene nie.

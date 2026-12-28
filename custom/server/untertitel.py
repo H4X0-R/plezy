@@ -38,7 +38,7 @@ def read_state():
             state = json.load(f)
     except (OSError, ValueError):
         state = {}
-    for key, empty in (("serien", {}), ("filme", {}), ("sprachen", {}), ("wahl", {}), ("standard", ""),
+    for key, empty in (("serien", {}), ("filme", {}), ("sprachen", {}), ("wahl", {}),
                        ("nichts", {}), ("liste", []), ("abend", ""), ("plex", "")):
         state.setdefault(key, empty)
     # Bis Ende 2026 stand die Sprache bei der Serie.
@@ -64,14 +64,12 @@ def note(title, language, result, why, seconds, provider=""):
     print(entry["zeit"], why, language, title, "->", result, entry["sekunden"], "s", flush=True)
 
 def usual_language(state):
+    """Die am häufigsten angeforderte."""
     return max(state["sprachen"], key=state["sprachen"].get, default="")
-
-def standard_language(state):
-    return state["standard"] or usual_language(state)
 
 def language_for(state, series_id):
     """Die Sprache einer Serie. Leer heißt: nichts auf Vorrat."""
-    return state["wahl"].get(str(series_id), standard_language(state))
+    return state["wahl"].get(str(series_id), usual_language(state))
 
 # Bazarr --------------------------------------------------------------
 
@@ -522,7 +520,7 @@ def begun_movies(state):
              if not film["fertig"] and film["zuletzt"] >= yesterday()}
     movies = all_movies() if begun else []
     for movie in sorted((m for m in movies if str(m.id) in begun), key=lambda m: -begun[str(m.id)]):
-        yield movie, standard_language(state)
+        yield movie, usual_language(state)
 
 def in_turn(queues):
     """Aus jeder Reihe eins, dann von vorn. None steht für schon Geladenes."""
@@ -781,16 +779,11 @@ def fold(title, count, inside, name="", url="", open_=False, find_by=""):
         " data-name='%s'" % e(find_by.lower()) if find_by else "", e(title), count, inside)
 
 def language_choice(state, key):
-    """key ist eine Serie oder "standard"."""
-    if key == "standard":
-        chosen, first, last = state["standard"] or "auto", "automatisch (%s)", {}
-        now = usual_language(state)
-    else:
-        chosen, first, last = state["wahl"].get(key, "auto"), "Standard (%s)", {"": "nicht laden"}
-        now = standard_language(state)
-    names = {"auto": first % LANGUAGES.get(now, now or "noch keine"), **LANGUAGES}
+    """Die Sprache der Serie zum Umstellen."""
+    chosen, now = state["wahl"].get(key, "auto"), usual_language(state)
+    names = {"auto": "automatisch (%s)" % LANGUAGES.get(now, now or "noch keine"), **LANGUAGES}
     names.update({chosen: names.get(chosen, chosen)} if chosen else {})
-    names.update(last)
+    names[""] = "nicht laden"
     return "<select data-serie='%s' onchange='wahl(this)'>%s</select>" % (e(key), "".join(
         "<option value='%s'%s>%s</option>" % (e(code), " selected" if code == chosen else "", e(name)) for code, name in names.items()))
 
@@ -799,11 +792,9 @@ def choose_language(form):
     key, language = form.get("serie", [""])[0], form.get("sprache", [""])[0]
     if language not in ("", "auto") and not (language.isascii() and language.isalpha() and len(language) == 2):
         return False
-    if key == "standard":
-        change_state(lambda state: state.__setitem__("standard", "" if language == "auto" else language))
-    elif not key.isdigit():
+    if not key.isdigit():
         return False
-    elif language == "auto":
+    if language == "auto":
         change_state(lambda state: state["wahl"].pop(key, None))
     else:
         change_state(lambda state: state["wahl"].__setitem__(key, language))
@@ -931,9 +922,7 @@ def page():
     return ("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
             "<title>Plezy Untertitel</title><style>" + STYLE + "</style><h1>Plezy Untertitel</h1><main>"
             "<div id=links><section class=karte><div id=stand><p>Wird geladen …</p></div>"
-            "<div class=leiste><form method=post action=/abend><button>Jetzt auf Vorrat laden</button></form>"
-            "<label>Standardsprache " + language_choice(state, "standard") + "</label></div>"
-            "<p>Die Sprache gilt für Angefangenes. Alles andere kommt nach und nach auf Deutsch und Englisch.</p></section>"
+            "<div class=leiste><form method=post action=/abend><button>Jetzt auf Vorrat laden</button></form></div></section>"
             + fold("Heruntergeladen", len(loaded), by_day(loaded, reason), "geladen")
             + fold("Angefangen und geschaut", len(state["serien"]) + min(len(state["filme"]), 30), show_begun(state), "angefangen")
             + fold("Angefragt", len(asked), by_day(asked, result), "angefragt")
