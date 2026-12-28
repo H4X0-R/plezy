@@ -423,12 +423,19 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   Das Auswählen geht weiter, wenn man das Video vorher schließt.
   Bazarr lädt nie von selbst: Der Helfer legt ein Sprachprofil ohne Sprachen an
   und gibt es nur Videos, für die etwas geladen wird. Um 23:30 Uhr lädt er mit dem
-  Rest vom Tageslimit auf Vorrat: reihum die nächste Folge jeder Serie, für die
-  schon geladen wurde, in deren Sprache; danach die zuletzt hinzugefügten Filme
-  zuerst. Untertitel im Video zählen mit.
+  Rest vom Tageslimit auf Vorrat, in dieser Reihenfolge: (1) heute und gestern
+  angefangene Filme, (2) die nächsten 10 Folgen heute und gestern angefangener
+  Serien, (3) heute und gestern hinzugefügte Filme, (4) die ersten 2 Folgen
+  aller Serien, (5) alle Filme, neue zuerst, (6) von jeder Serie reihum eine
+  weitere Folge. 1 bis 3 in der Sprache der Serie (zuletzt angefragt oder auf
+  der Seite gewählt), sonst in der Standardsprache, und ohne schon Geschautes.
+  4 bis 6 auf Deutsch und Englisch, auch schon Geschautes. Wozu es nichts gab,
+  ruht 7 Tage und kommt bei 4 bis 6 erst nach allem anderen wieder. Untertitel
+  im Video zählen als vorhanden.
   Von den auf Vorrat geladenen erfährt Plex über Bazarr (Settings → Plex).
-  Über einen Plex-Webhook (`/plex`) kommen Serien dazu, die nur unterwegs
-  laufen, und unterwegs angefangene Filme, diese zuerst. Eine neue Fassung von
+  Was angefangen ist, meldet ein Plex-Webhook (`/plex`), von zu Hause und
+  unterwegs. Die Seite auf Port 8097 zeigt, was als Nächstes dran ist, die
+  Verläufe und alles auf dem Server mit Sprachen. Eine neue Fassung von
   `untertitel.py` übernimmt das Programm selbst, ohne Neustart des Containers.
 - Gemerkte Dateiinfos (5 Minuten) gelten nicht mehr, sobald für das Video eine
   andere Spur gewählt wurde (`_streamsChosenAt` in `plex_client.dart`). Sonst
