@@ -19,7 +19,9 @@ import '../../../widgets/app_icon.dart';
 import '../../../widgets/focusable_list_tile.dart';
 import '../../../widgets/overlay_sheet.dart';
 import '../../../widgets/pill_input_decoration.dart';
+import '../helpers/short_track_list.dart';
 import 'base_video_control_sheet.dart';
+import 'sheet_column_header.dart';
 import '../../loading_indicator_box.dart';
 import '../models/track_controls_state.dart';
 
@@ -37,12 +39,21 @@ class SubtitleSearchSheet extends StatefulWidget {
   final Future<SubtitleDownloadApplyOutcome> Function({required String serverId, required String ratingKey})?
   onSubtitleDownloaded;
 
+  /// Custom fork: takes over what was picked, and the menu closes at once.
+  final SubtitleDownloader? onPicked;
+
+  /// Custom fork: those there already, listed above what the search finds in
+  /// their language.
+  final List<ShortTrack> present;
+
   const SubtitleSearchSheet({
     super.key,
     required this.ratingKey,
     required this.serverId,
     this.mediaTitle,
     this.onSubtitleDownloaded,
+    this.onPicked,
+    this.present = const [],
   });
 
   @override
@@ -56,6 +67,7 @@ class _SubtitleSearchSheetState extends State<SubtitleSearchSheet> with Controll
   final _languageFocusNode = FocusNode(debugLabel: 'SubtitleSearch_language');
   final _titleFocusNode = FocusNode(debugLabel: 'SubtitleSearch_title');
   final _firstResultFocusNode = FocusNode(debugLabel: 'SubtitleSearch_firstResult');
+  final _firstPresentFocusNode = FocusNode(debugLabel: 'SubtitleSearch_firstPresent');
   Timer? _debounceTimer;
 
   List<PlexSubtitleSearchResult>? _results;
@@ -91,6 +103,7 @@ class _SubtitleSearchSheetState extends State<SubtitleSearchSheet> with Controll
     _languageFocusNode.dispose();
     _titleFocusNode.dispose();
     _firstResultFocusNode.dispose();
+    _firstPresentFocusNode.dispose();
     super.dispose();
   }
 
@@ -153,6 +166,16 @@ class _SubtitleSearchSheetState extends State<SubtitleSearchSheet> with Controll
     }
   }
 
+  /// Custom fork: the ones of the language searched for, and those that do not
+  /// say theirs.
+  List<ShortTrack> get _present => [
+    for (final external in [true, false])
+      for (final track in widget.present)
+        if (track.external == external && (track.languageCode == null || track.languageCode == _languageCode)) track,
+  ];
+
+  void _focusFirstRow() => _present.isEmpty ? _focusFirstResult() : _firstPresentFocusNode.requestFocus();
+
   Future<void> _submitSearchAndFocusFirstResult() async {
     _debounceTimer?.cancel();
     await _search();
@@ -181,6 +204,11 @@ class _SubtitleSearchSheetState extends State<SubtitleSearchSheet> with Controll
 
   Future<void> _downloadSubtitle(PlexSubtitleSearchResult result) async {
     if (_downloadingKey != null) return;
+    if (widget.onPicked case final onPicked?) {
+      onPicked(Future.value(result), languageCode: _languageCode, id: result.key);
+      OverlaySheetController.of(context).close();
+      return;
+    }
     setState(() => _downloadingKey = result.key);
 
     try {
@@ -241,7 +269,8 @@ class _SubtitleSearchSheetState extends State<SubtitleSearchSheet> with Controll
     }
 
     final fillColor = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08);
-    final hasResults = _results != null && _results!.isNotEmpty && !_isSearching && _error == null;
+    final present = _present;
+    final hasRows = present.isNotEmpty || (_results != null && _results!.isNotEmpty && !_isSearching && _error == null);
 
     return BaseVideoControlSheet(
       title: t.videoControls.searchSubtitles,
@@ -262,7 +291,7 @@ class _SubtitleSearchSheetState extends State<SubtitleSearchSheet> with Controll
                   focusNode: _languageFocusNode,
                   onPressed: _showLanguagePickerView,
                   onNavigateRight: _titleFocusNode.requestFocus,
-                  onNavigateDown: hasResults ? _focusFirstResult : null,
+                  onNavigateDown: hasRows ? _focusFirstRow : null,
                   autoScroll: false,
                   child: Material(
                     color: fillColor,
@@ -301,29 +330,76 @@ class _SubtitleSearchSheetState extends State<SubtitleSearchSheet> with Controll
                     onSubmitted: (_) => unawaited(_submitSearchAndFocusFirstResult()),
                     onSelect: () => unawaited(_submitSearchAndFocusFirstResult()),
                     onNavigateLeft: _languageFocusNode.requestFocus,
-                    onNavigateDown: hasResults ? _focusFirstResult : null,
+                    onNavigateDown: hasRows ? _focusFirstRow : null,
                   ),
                 ),
               ],
             ),
           ),
-          Expanded(child: _buildResults()),
+          Expanded(child: _buildResults(present)),
         ],
       ),
     );
   }
 
-  Widget _buildResults() {
+  Widget _buildResults(List<ShortTrack> present) {
+    if (present.isNotEmpty) return _buildWithPresent(present);
+    if (_message() case final message?) return Center(child: message);
+    return ListView.builder(itemCount: _results!.length, itemBuilder: _buildResult);
+  }
+
+  /// Custom fork: with [ShortTrack]s above, everything scrolls together.
+  Widget _buildWithPresent(List<ShortTrack> present) {
+    final message = _message();
+    final results = message == null ? _results! : const <PlexSubtitleSearchResult>[];
+    final loaded = present.where((track) => track.external).length;
+    final rows = <Widget>[
+      for (final (index, track) in present.indexed) ...[
+        if (index == 0 && track.external) const SheetColumnHeader(label: 'Schon geladen'),
+        if (index == loaded) const SheetColumnHeader(label: 'Aus der Datei'),
+        FocusableListTile(
+          focusNode: index == 0 ? _firstPresentFocusNode : null,
+          title: Text(track.label, maxLines: 1, overflow: .ellipsis),
+          subtitle: track.detail == null
+              ? null
+              : Text(
+                  track.detail!,
+                  maxLines: 1,
+                  overflow: .ellipsis,
+                  style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                ),
+          trailing: track.selected
+              ? AppIcon(Symbols.check_rounded, fill: 1, color: Theme.of(context).colorScheme.primary)
+              : null,
+          onTap: () {
+            track.select();
+            OverlaySheetController.of(context).close();
+          },
+        ),
+      ],
+      const SheetColumnHeader(label: 'Aus dem Internet'),
+      if (message != null)
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Center(child: message),
+        ),
+    ];
+    return ListView.builder(
+      itemCount: rows.length + results.length,
+      itemBuilder: (context, index) => index < rows.length ? rows[index] : _buildResult(context, index - rows.length),
+    );
+  }
+
+  /// What to show instead of results; null when there are some.
+  Widget? _message() {
     if (_isSearching) {
-      return const Center(child: CircularProgressIndicator());
+      return const CircularProgressIndicator();
     }
 
     if (_error != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-        ),
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
       );
     }
 
@@ -332,55 +408,48 @@ class _SubtitleSearchSheetState extends State<SubtitleSearchSheet> with Controll
     }
 
     if (_results!.isEmpty) {
-      return Center(
-        child: Text(
-          t.videoControls.noSubtitlesFound,
-          style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
-        ),
+      return Text(
+        t.videoControls.noSubtitlesFound,
+        style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
       );
     }
+    return null;
+  }
 
-    return ListView.builder(
-      itemCount: _results!.length,
-      itemBuilder: (context, index) {
-        final result = _results![index];
-        final isDownloading = _downloadingKey == result.key;
-        final colorScheme = Theme.of(context).colorScheme;
+  Widget _buildResult(BuildContext context, int index) {
+    final result = _results![index];
+    final isDownloading = _downloadingKey == result.key;
+    final colorScheme = Theme.of(context).colorScheme;
 
-        Widget? trailing;
-        if (isDownloading) {
-          trailing = const LoadingIndicatorBox(size: 20);
-        } else {
-          final trailingChildren = <Widget>[];
-          if (result.perfectMatch) {
-            trailingChildren.add(const AppIcon(Symbols.star_rounded, fill: 1, color: Color(0xFFCC7B19), size: 16));
-          }
-          if (result.score != null) {
-            trailingChildren.add(
-              Text(
-                result.score!.toInt().toString(),
-                style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant),
-              ),
-            );
-          }
-          if (trailingChildren.isNotEmpty) {
-            trailing = Row(mainAxisSize: .min, spacing: 4, children: trailingChildren);
-          }
-        }
-
-        return FocusableListTile(
-          focusNode: index == 0 ? _firstResultFocusNode : null,
-          title: Text(result.title ?? result.displayTitle ?? t.common.unknown, maxLines: 1, overflow: .ellipsis),
-          subtitle: Text(
-            result.displayTitle ?? '',
-            maxLines: 1,
-            overflow: .ellipsis,
-            style: TextStyle(color: colorScheme.onSurfaceVariant),
-          ),
-          trailing: trailing,
-          onTap: isDownloading ? null : () => _downloadSubtitle(result),
+    Widget? trailing;
+    if (isDownloading) {
+      trailing = const LoadingIndicatorBox(size: 20);
+    } else {
+      final trailingChildren = <Widget>[];
+      if (result.perfectMatch) {
+        trailingChildren.add(const AppIcon(Symbols.star_rounded, fill: 1, color: Color(0xFFCC7B19), size: 16));
+      }
+      if (result.score != null) {
+        trailingChildren.add(
+          Text(result.score!.toInt().toString(), style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant)),
         );
-      },
+      }
+      if (trailingChildren.isNotEmpty) {
+        trailing = Row(mainAxisSize: .min, spacing: 4, children: trailingChildren);
+      }
+    }
+
+    return FocusableListTile(
+      focusNode: index == 0 ? _firstResultFocusNode : null,
+      title: Text(result.title ?? result.displayTitle ?? t.common.unknown, maxLines: 1, overflow: .ellipsis),
+      subtitle: Text(
+        result.displayTitle ?? '',
+        maxLines: 1,
+        overflow: .ellipsis,
+        style: TextStyle(color: colorScheme.onSurfaceVariant),
+      ),
+      trailing: trailing,
+      onTap: isDownloading ? null : () => _downloadSubtitle(result),
     );
   }
 }

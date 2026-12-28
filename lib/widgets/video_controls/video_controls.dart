@@ -42,6 +42,7 @@ import '../../media/stepped_seek.dart';
 import '../../models/livetv_capture_buffer.dart';
 import '../../providers/multi_server_provider.dart';
 import '../../media/media_source_info.dart';
+import '../../models/plex/plex_subtitle_search_result.dart';
 import '../../models/transcode_quality_preset.dart';
 import '../../media/media_version.dart';
 import '../../screens/video_player_screen.dart';
@@ -908,6 +909,10 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   bool _subtitlesVisible = true;
   bool _confirmedSubtitlesVisible = true;
   int _subtitleVisibilityWriteGeneration = 0;
+
+  /// Custom fork: what is being fetched from the internet, and the last of it.
+  final Set<String> _subtitleDownloads = {};
+  Future<void>? _subtitleDownload;
   // Skip marker button focus node (for TV D-pad navigation)
   late final FocusNode _skipMarkerFocusNode;
   final ValueNotifier<bool> _fallbackHasFirstFrame = ValueNotifier<bool>(true);

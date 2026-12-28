@@ -152,6 +152,54 @@ extension _PlexVideoControlsNavigationMethods on _PlexVideoControlsState {
     }
   }
 
+  /// Custom fork, see [SubtitleDownloader]. One after the other: each waits for
+  /// the server to list one new file.
+  void _downloadSubtitle(Future<PlexSubtitleSearchResult?> wanted, {required String languageCode, required String id}) {
+    final serverId = widget.metadata.serverId;
+    final ratingKey = widget.metadata.id;
+    if (serverId == null || !_subtitleDownloads.add(id)) return;
+    showAppSnackBar(context, 'Untertitel wird geladen …');
+    final before = _subtitleDownload;
+    _subtitleDownload = () async {
+      String? failure;
+      try {
+        await before;
+        final result = await wanted;
+        if (!mounted) return;
+        if (result == null) {
+          failure = t.videoControls.noSubtitlesFound;
+          return;
+        }
+        final downloaded = await context
+            .getPlexClientForServer(ServerId(serverId))
+            .downloadSubtitle(
+              ratingKey,
+              key: result.key,
+              codec: result.codec ?? 'srt',
+              language: result.languageCode ?? languageCode,
+              hearingImpaired: result.hearingImpaired,
+              forced: result.forced,
+              providerTitle: result.providerTitle ?? '',
+            );
+        final outcome = downloaded
+            ? await _onSubtitleDownloaded(serverId: serverId, ratingKey: ratingKey)
+            : SubtitleDownloadApplyOutcome.failed;
+        failure = switch (outcome) {
+          SubtitleDownloadApplyOutcome.applied || SubtitleDownloadApplyOutcome.superseded => null,
+          SubtitleDownloadApplyOutcome.timedOut => t.videoControls.subtitleDownloadTimedOut,
+          _ when !downloaded => t.videoControls.subtitleDownloadFailed,
+          _ => t.videoControls.subtitleDownloadedNotApplied,
+        };
+      } catch (e) {
+        appLogger.w('Subtitle not downloaded', error: e);
+        failure = t.videoControls.subtitleDownloadFailed;
+      } finally {
+        _subtitleDownloads.remove(id);
+        if (failure != null && mounted) showErrorSnackBar(context, failure);
+      }
+    }();
+  }
+
   /// Request a version, quality preset, audio stream, or source subtitle reload.
   /// The owning player screen decides how to apply it so controls do not own
   /// player lifecycle/navigation policy.

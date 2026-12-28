@@ -1,4 +1,6 @@
+import '../data/german_language_names.dart';
 import '../data/iso_639_data.dart';
+import '../i18n/strings.g.dart';
 
 /// Helper class for converting between ISO 639-1 (2-letter) and ISO 639-2 (3-letter) language codes
 class LanguageCodes {
@@ -62,13 +64,20 @@ class LanguageCodes {
   static List<({String code, String name})> getAllLanguages() {
     final languages = <({String code, String name})>[];
     for (final entry in languageEntries.values) {
-      languages.add((code: entry.code1, name: entry.name));
+      languages.add((code: entry.code1, name: _nameOf(entry)));
     }
     languages.sort((a, b) => a.name.compareTo(b.name));
     return languages;
   }
 
   static String? getLanguageName(String languageCode) {
-    return _resolve(languageCode)?.name;
+    final entry = _resolve(languageCode);
+    return entry == null ? null : _nameOf(entry);
+  }
+
+  /// Custom fork: "Deutsch" instead of "German" while the app speaks German.
+  static String _nameOf(LanguageEntry entry) {
+    final german = LocaleSettings.currentLocale == AppLocale.de ? germanLanguageNames[entry.code1] : null;
+    return german ?? entry.name;
   }
 }

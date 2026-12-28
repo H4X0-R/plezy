@@ -10,7 +10,7 @@ import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/media/media_file_info.dart';
 import 'package:plezy/media/media_item.dart';
 import 'package:plezy/media/media_server_client.dart';
-import 'package:plezy/models/audio_channel_limit.dart';
+import 'package:plezy/media/media_version.dart';
 import 'package:plezy/mpv/models.dart';
 import 'package:plezy/mpv/player/player.dart';
 import 'package:plezy/mpv/player/player_native.dart';
@@ -67,7 +67,7 @@ void main() {
     // throws when the block is missing entirely, so the guard fails loudly instead.
     await tester.scrollUntilVisible(find.text('Normalize Loudness'), 300, scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
-    expect(find.text('Audio Channels'), findsOneWidget);
+    expect(find.text('Normalize Loudness'), findsOneWidget);
 
     expect(find.text('Audio Passthrough'), findsNothing);
   });
@@ -114,36 +114,57 @@ void main() {
     expect(SettingsService.instance.read(SettingsService.defaultPlaybackSpeed), 8.0);
   });
 
-  testWidgets('applies a picked audio channel limit to the player and stores it', (tester) async {
-    await SettingsService.instance.write(SettingsService.downmixCenterBoost, 4);
-    await SettingsService.instance.write(SettingsService.audioDownmixNormalize, false);
-    final applied = <(AudioChannelLimit, int, bool)>[];
-    final player = _FakeSettingsPlayer(
-      onSetAudioChannelLimit: (limit, centerBoostDb, normalize) async {
-        applied.add((limit, centerBoostDb, normalize));
-      },
+  // Custom fork: these rows are left out, see [extraPlayerSettingsEnabled].
+  testWidgets('leaves out audio output, audio channels, quality and file info', (tester) async {
+    await _pumpSheet(
+      tester,
+      height: 4000,
+      state: TrackControlsState(serverSupportsTranscoding: true, onSwitchQualityPreset: (_) {}),
     );
-    await _pumpSheetViaOverlayRoute(tester, player);
 
-    await tester.scrollUntilVisible(find.text('Audio Channels'), 300, scrollable: find.byType(Scrollable).first);
-    await tester.tap(find.text('Audio Channels'));
-    await tester.pumpAndSettle();
-    for (final label in ['Original', 'Up to 5.1', 'Stereo']) {
-      expect(find.text(label), findsOneWidget);
+    expect(find.text('Debug'), findsOneWidget);
+    for (final title in [
+      'Audio Output',
+      'Audio Channels',
+      t.mediaMenu.fileInfo,
+      t.videoControls.qualityColumnHeader,
+      t.videoControls.versionQualityButton,
+    ]) {
+      expect(find.text(title), findsNothing, reason: title);
     }
-    expect(_tickOn('Original'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-    await tester.tap(find.text('Up to 5.1'));
+  testWidgets('offers the version alone where a title has several files', (tester) async {
+    final picked = <int>[];
+    await _pumpSheet(
+      tester,
+      height: 4000,
+      withSheetHost: true,
+      state: TrackControlsState(
+        serverSupportsTranscoding: true,
+        availableVersions: const [
+          MediaVersion(id: '1', videoResolution: '4k'),
+          MediaVersion(id: '2', videoResolution: '1080'),
+        ],
+        onSwitchVersion: picked.add,
+        onSwitchQualityPreset: (_) {},
+      ),
+    );
+
+    await tester.tap(find.text(t.videoControls.versionColumnHeader));
     await tester.pumpAndSettle();
+    expect(find.text(t.videoControls.qualityColumnHeader), findsNothing);
+    expect(find.byType(ListTile), findsNWidgets(2));
 
-    expect(applied, [(AudioChannelLimit.surround51, 4, false)]);
-    expect(SettingsService.instance.read(SettingsService.audioChannelLimit), AudioChannelLimit.surround51);
-    expect(find.byType(VideoSettingsSheet), findsNothing);
+    await tester.tap(find.byType(ListTile).last);
+    expect(picked, [1]);
   });
 
   // #2744: the pick has to outlive this player, or every new video starts back
   // on "Autoselect device". The Audio Output row is a desktop/TV control.
   testWidgets('remembers a picked audio output for later players', (tester) async {
+    // Custom fork: the row is only there to get back from an earlier pick.
+    await SettingsService.instance.write(SettingsService.audioOutputDevice, 'pulse');
     final applied = <String>[];
     final player = _FakeSettingsPlayer(
       state: const PlayerState(
@@ -504,42 +525,6 @@ void main() {
   });
 
   group('File Info', () {
-    testWidgets('opens the playing item as a nested page whose back button returns to the menu', (tester) async {
-      final client = _FileInfoClient();
-      final item = testMediaItem(title: 'Inception', serverId: client.serverId.value);
-      await _pumpFileInfoSheet(tester, client, TrackControlsState(metadata: item, serverId: item.serverId));
-
-      await tester.tap(find.text(t.mediaMenu.fileInfo));
-      await tester.pump();
-      expect(client.requested, [item]);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
-
-      client.response.complete(const MediaFileInfo(versions: [MediaFileVersion(container: 'mkv')]));
-      await tester.pumpAndSettle();
-      expect(find.byType(CircularProgressIndicator), findsNothing);
-      expect(find.text('Inception'), findsOneWidget);
-      expect(find.text('MKV'), findsWidgets);
-
-      await tester.tapAt(tester.getCenter(find.byIcon(Symbols.arrow_back_rounded)));
-      await tester.pumpAndSettle();
-      expect(find.text('MKV'), findsNothing);
-      // Custom fork: the "Performance Overlay" switch is called "Debug".
-      expect(find.text('Debug'), findsOneWidget);
-    });
-
-    testWidgets('says so when the server has no file info for the item', (tester) async {
-      final client = _FileInfoClient();
-      final item = testMediaItem(serverId: client.serverId.value);
-      await _pumpFileInfoSheet(tester, client, TrackControlsState(metadata: item, serverId: item.serverId));
-
-      await tester.tap(find.text(t.mediaMenu.fileInfo));
-      client.response.complete(null);
-      await tester.pumpAndSettle();
-
-      expect(find.byType(CircularProgressIndicator), findsNothing);
-      expect(find.text(t.messages.fileInfoNotAvailable), findsOneWidget);
-    });
-
     testWidgets('is not offered for live TV, which has no file', (tester) async {
       final client = _FileInfoClient();
       final item = testMediaItem(serverId: client.serverId.value);
@@ -639,14 +624,20 @@ Future<void> _pumpSheet(
   // row present without dragging to it pass a taller sheet, which builds all of
   // them.
   double height = 700,
+  TrackControlsState? state,
 }) async {
+  if (height > 700) {
+    tester.view.physicalSize = Size(1200, height);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+  }
   final sheet = SizedBox(
     width: 900,
     height: height,
     child: VideoSettingsSheet(
       player: player ?? _FakeSettingsPlayer(),
       supportsHdrControl: supportsHdrControl,
-      trackControlsState: TrackControlsState(canControl: canControl),
+      trackControlsState: state ?? TrackControlsState(canControl: canControl),
     ),
   );
   await tester.pumpWidget(
@@ -689,7 +680,6 @@ class _FakeSettingsPlayer implements Player {
   _FakeSettingsPlayer({
     this.onSetProperty,
     this.onSetRate,
-    this.onSetAudioChannelLimit,
     this.onSetAudioDevice,
     this.state = const PlayerState(),
     this.hdrOutputSupported = false,
@@ -710,7 +700,6 @@ class _FakeSettingsPlayer implements Player {
 
   final Future<void> Function(String name, String value)? onSetProperty;
   final Future<void> Function(double rate)? onSetRate;
-  final Future<void> Function(AudioChannelLimit limit, int centerBoostDb, bool normalize)? onSetAudioChannelLimit;
   final Future<void> Function(AudioDevice device)? onSetAudioDevice;
   bool hdrOutputSupported;
   int probeCount = 0;
@@ -741,11 +730,6 @@ class _FakeSettingsPlayer implements Player {
   @override
   Future<void> setRate(double rate) {
     return onSetRate?.call(rate) ?? Future<void>.value();
-  }
-
-  @override
-  Future<void> setAudioChannelLimit(AudioChannelLimit limit, {required int centerBoostDb, required bool normalize}) {
-    return onSetAudioChannelLimit?.call(limit, centerBoostDb, normalize) ?? Future<void>.value();
   }
 
   @override

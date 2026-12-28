@@ -145,6 +145,13 @@ nach dem Einrasten durch FancyZones ein neues Bild zeichnet
 - **Leistungsoverlay automatisch ausblenden** und **Videoplayer-Navigation**
   sind immer an und haben keinen Schalter mehr. Am PC spulen Pfeil links/rechts
   trotzdem immer, statt durch die Steuerung zu wandern.
+- **Wiedergabeeinstellungen im Player** (`extraPlayerSettingsEnabled`): ohne
+  Audioausgabe, Audiokanäle, Dateiinfo und Qualität. Audiokanäle und Qualität
+  gibt es weiter in den Einstellungen der App. Hat ein Titel mehrere Dateien,
+  bleibt „Version“ zur Auswahl. Die Audioausgabe erscheint nur noch, wenn früher
+  eine andere als die automatische gewählt wurde, damit man zurück kann. Shader
+  fehlen nur am Fernseher: Dort geht das Bild vom Decoder direkt auf den Schirm,
+  ein Shader kann daran nichts ändern.
 
 ## Debug-Schalter
 
@@ -382,6 +389,35 @@ ersten Bild (`_loadCastSoon`), damit kein Start darauf wartet. Code:
 
 In der Warteschlange steht mit Fernbedienung und am PC „S2 E3“ vor dem Titel, am
 Handy weiter hinter der Serie.
+
+## Kurze Menüs im Player
+
+**Audio und Untertitel** (`short_track_sheet.dart`, `short_track_list.dart`)
+zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
+„Untertitel suchen“.
+- **Audio**: je Sprache eine Zeile. Kommentar- und Hörfilmspuren stehen nie für
+  ihre Sprache. „Weitere“ zeigt alle Spuren mit Format (`TrackSheet`).
+- **Untertitel**: die Sprache der App und Englisch, beide aus dem Internet: die
+  schon geladene Datei, sonst der beste Treffer (`OnlineSubtitles`: passt genau
+  zur Datei, dann Bewertung, dann ohne Hörgeschädigten-Text; nie „erzwungen“).
+  Gesucht wird beim Öffnen des Menüs, das Ergebnis gilt 30 Minuten.
+- **Schalter neben „Untertitel“**: Aus schaltet sie ab, An wieder den, der in
+  diesem Video zuletzt lief, sonst die erste Sprache, für die es einen gibt.
+- **Untertitel suchen**: darüber stehen die aus der Datei, passend zur gewählten
+  Sprache. Kann der Server nicht suchen, stehen sie im Menü selbst für ihre
+  Sprache, der Rest hinter „Weitere“.
+- Geladen wird im Hintergrund, mehrere nacheinander (`_downloadSubtitle`).
+- Sprachnamen sind in der deutschen App deutsch (`german_language_names.dart`).
+
+**Wiedergabeeinstellungen** sehen genauso aus (`lean_sheet.dart`): 440 breit,
+Überschrift statt Titelleiste, Zeilen ohne Symbole.
+
+Mit Fernbedienung steht die Markierung in jedem Menü zuerst auf dem obersten
+Eintrag (`_focusFirstDescendant` in `overlay_sheet.dart`), vorher bei Listen mit
+Knöpfen darunter auf dem ersten Knopf.
+
+Wann das Video endet, steht am PC und Fernseher oben hinter der Länge
+(„43 min (endet 18:36)“) statt unten neben den Knöpfen.
 
 ## Einzelbilder (PC)
 

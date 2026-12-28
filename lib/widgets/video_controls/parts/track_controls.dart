@@ -212,6 +212,7 @@ extension _PlexVideoControlsTrackMethods on _PlexVideoControlsState {
       ratingKey: widget.metadata.id,
       mediaTitle: widget.metadata.title,
       onSubtitleDownloaded: _onSubtitleDownloaded,
+      onDownloadSubtitle: _downloadSubtitle,
       // Plex proxies OpenSubtitles via its server-side plugin; Jellyfin
       // doesn't expose an equivalent so the Search Subtitles tile is hidden
       // for Jellyfin items. The check uses the registered client type for

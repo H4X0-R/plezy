@@ -517,12 +517,11 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
   }
 
   void _focusFirstDescendant() {
-    final descendants = _sheetFocusScopeNode.traversalDescendants.toList();
-    if (descendants.isNotEmpty) {
-      descendants.first.requestFocus();
-    } else {
-      _sheetFocusScopeNode.requestFocus();
-    }
+    // Custom fork: the first on screen, not in the tree, where the rows of a
+    // list come after the buttons below it.
+    (ReadingOrderTraversalPolicy().findFirstFocus(_sheetFocusScopeNode, ignoreCurrentFocus: true) ??
+            _sheetFocusScopeNode)
+        .requestFocus();
   }
 
   void _handleBack() {

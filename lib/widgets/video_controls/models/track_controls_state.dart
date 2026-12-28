@@ -3,12 +3,19 @@ import 'package:flutter/material.dart';
 import '../../../media/media_item.dart';
 import '../../../media/media_version.dart';
 import '../../../media/media_source_info.dart';
+import '../../../models/plex/plex_subtitle_search_result.dart';
 import '../../../models/transcode_quality_preset.dart';
 import '../../../mpv/mpv.dart';
 import '../../../services/playback_initialization_types.dart';
 import '../../../services/playback_subtitle_resolver.dart';
 import '../../../services/shader_service.dart';
 import '../helpers/track_filter_helper.dart';
+
+/// Custom fork: fetches the subtitle [wanted] names from the internet and turns
+/// it on, while the menu it was picked in is long closed. The same [id] is not
+/// fetched twice at once.
+typedef SubtitleDownloader =
+    void Function(Future<PlexSubtitleSearchResult?> wanted, {required String languageCode, required String id});
 
 enum SubtitleDownloadApplyOutcome { applied, timedOut, busy, superseded, unavailable, failed }
 
@@ -78,6 +85,9 @@ class TrackControlsState {
   final Future<SubtitleDownloadApplyOutcome> Function({required String serverId, required String ratingKey})?
   onSubtitleDownloaded;
 
+  /// Custom fork: see [SubtitleDownloader].
+  final SubtitleDownloader? onDownloadSubtitle;
+
   /// Whether OpenSubtitles search is reachable for this server. The Plex
   /// server proxies the OpenSubtitles plugin; Jellyfin doesn't expose an
   /// equivalent. The track sheet hides the "Search subtitles" tile when
@@ -137,6 +147,7 @@ class TrackControlsState {
     this.ratingKey = '',
     this.mediaTitle,
     this.onSubtitleDownloaded,
+    this.onDownloadSubtitle,
     this.subtitleSearchSupported = true,
   });
 

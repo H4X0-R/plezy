@@ -201,11 +201,12 @@ class PlaybackSettingsScreen extends StatelessWidget {
         icon: Symbols.speed_rounded,
         title: t.settings.scopePlaybackSpeed,
       ),
-      _playerScopeTile(
-        pref: SettingsService.shaderPresetScope,
-        icon: Symbols.auto_fix_high_rounded,
-        title: t.settings.scopeShaderPreset,
-      ),
+      if (!PlatformDetector.isTV())
+        _playerScopeTile(
+          pref: SettingsService.shaderPresetScope,
+          icon: Symbols.auto_fix_high_rounded,
+          title: t.settings.scopeShaderPreset,
+        ),
       _playerScopeTile(
         pref: SettingsService.boxFitScope,
         icon: Symbols.aspect_ratio_rounded,

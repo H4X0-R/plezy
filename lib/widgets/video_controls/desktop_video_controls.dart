@@ -17,7 +17,6 @@ import '../../services/scrub_preview_source.dart';
 import '../../services/video_volume_controller.dart';
 import '../../utils/desktop_window_padding.dart';
 import '../../utils/platform_detector.dart';
-import '../../utils/formatters.dart';
 import '../../i18n/strings.g.dart';
 import '../../models/livetv_capture_buffer.dart';
 import 'models/track_controls_state.dart';
@@ -26,7 +25,6 @@ import 'widgets/content_strip.dart';
 import 'widgets/content_strip_panel.dart';
 import 'widgets/live_timeline_bar.dart';
 import 'widgets/first_frame_guard.dart';
-import 'widgets/finish_time_builder.dart';
 import 'widgets/play_pause_stream_builder.dart';
 import 'widgets/video_controls_header.dart';
 import 'widgets/video_timeline_bar.dart';
@@ -709,6 +707,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
               onBack: widget.onBack,
               onCancelAutoHide: widget.onCancelAutoHide,
               onStartAutoHide: widget.onStartAutoHide,
+              player: _isLive ? null : widget.player,
             ),
           ),
           if (_isLive && (widget.captureBuffer == null || widget.isAtLiveEdge)) ...[
@@ -886,7 +885,8 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
                 // a tooltip never shows under D-pad focus. It takes the slot
                 // VOD gives the finish time, so a long translation ellipsizes
                 // instead of overflowing the row.
-                // VOD: finish time, faded when too narrow.
+                // Custom fork: VOD leaves the slot empty; the finish time stands in
+                // the header.
                 if (_isLive)
                   Expanded(
                     child: widget.captureBuffer != null && !widget.isAtLiveEdge && widget.onJumpToLive != null
@@ -905,24 +905,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
                         : const SizedBox.shrink(),
                   )
                 else
-                  Expanded(
-                    child: FinishTimeBuilder(
-                      player: widget.player,
-                      builder: (context, finishTime) {
-                        if (finishTime == null) return const SizedBox.shrink();
-
-                        final text = t.videoControls.endsAt(
-                          time: formatClockTime(finishTime, is24Hour: MediaQuery.alwaysUse24HourFormatOf(context)),
-                        );
-                        const style = TextStyle(color: Colors.white70, fontSize: 13);
-
-                        return Padding(
-                          padding: const EdgeInsets.only(left: 8),
-                          child: Text(text, style: style, maxLines: 1, softWrap: false, overflow: .fade),
-                        );
-                      },
-                    ),
-                  ),
+                  const Spacer(),
                 // Volume control (hidden on TV — hardware handles volume)
                 if (!PlatformDetector.isTV()) ...[
                   VolumeControl(

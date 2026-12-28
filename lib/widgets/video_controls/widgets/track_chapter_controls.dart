@@ -6,6 +6,7 @@ import '../../../focus/dpad_navigator.dart';
 import '../../../mpv/mpv.dart';
 import '../../../media/media_source_info.dart';
 import '../../../services/sleep_timer_service.dart';
+import '../../../utils/custom_fork.dart';
 import '../../../utils/platform_detector.dart';
 import '../../../utils/quality_preset_labels.dart';
 import '../../../i18n/strings.g.dart';
@@ -13,7 +14,7 @@ import '../../../widgets/overlay_sheet.dart';
 import '../models/track_controls_state.dart';
 import '../sheets/chapter_sheet.dart';
 import '../sheets/queue_sheet.dart';
-import '../sheets/track_sheet.dart';
+import '../sheets/short_track_sheet.dart';
 import '../sheets/video_settings_sheet.dart';
 import '../../../utils/track_label_builder.dart';
 import '../video_control_button.dart';
@@ -207,7 +208,7 @@ class TrackChapterControls extends StatelessWidget {
                     state.onCancelAutoHide?.call();
                     OverlaySheetController.of(context)
                         .show(
-                          builder: (_) => TrackSheet(player: player, trackControlsState: state),
+                          builder: (_) => ShortTrackSheet(player: player, trackControlsState: state),
                         )
                         .whenComplete(() => state.onStartAutoHide?.call());
                   },
@@ -385,7 +386,7 @@ class TrackChapterControls extends StatelessWidget {
         values.add(state.availableVersions[index].displayLabel);
       }
     }
-    if (state.serverSupportsTranscoding) {
+    if (extraPlayerSettingsEnabled && state.serverSupportsTranscoding) {
       values.add(qualityPresetLabel(state.selectedQualityPreset));
     }
     return values.isEmpty ? null : values.join(' / ');

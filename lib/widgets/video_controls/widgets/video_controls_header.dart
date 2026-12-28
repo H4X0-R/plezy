@@ -4,11 +4,13 @@ import 'package:plezy/utils/formatters.dart';
 
 import '../../../media/media_item.dart';
 import '../../../i18n/strings.g.dart';
+import '../../../mpv/mpv.dart';
 import '../../../services/playback_start_trace.dart';
 import '../../../watch_together/widgets/watch_together_overlay.dart';
 import '../../../watch_together/providers/watch_together_provider.dart';
 import '../../app_bar_back_button.dart';
 import '../../system_clock.dart';
+import 'finish_time_builder.dart';
 
 /// Header layout style for video controls
 enum VideoHeaderStyle {
@@ -40,6 +42,9 @@ class VideoControlsHeader extends StatelessWidget {
   /// controls.
   final bool showClock;
 
+  /// Custom fork: when given, the length is followed by when it will be over.
+  final Player? player;
+
   static const _clockStyle = TextStyle(color: Colors.white70, fontSize: 14, fontWeight: .w500);
 
   const VideoControlsHeader({
@@ -51,6 +56,7 @@ class VideoControlsHeader extends StatelessWidget {
     this.onCancelAutoHide,
     this.onStartAutoHide,
     this.showClock = true,
+    this.player,
   });
 
   @override
@@ -129,7 +135,11 @@ class VideoControlsHeader extends StatelessWidget {
     }
 
     if (metadata.durationMs != null) {
-      secondLineParts.add(formatDurationTextual(metadata.durationMs!));
+      final length = formatDurationTextual(metadata.durationMs!);
+      // Custom fork: "43 min", not "43Min".
+      secondLineParts.add(
+        length.replaceAllMapped(RegExp(r'(\d)(Std|Min)'), (m) => '${m[1]} ${m[2] == 'Min' ? 'min' : m[2]}'),
+      );
     }
 
     return Column(
@@ -142,13 +152,26 @@ class VideoControlsHeader extends StatelessWidget {
           overflow: .ellipsis,
         ),
         if (secondLineParts.isNotEmpty)
-          Text(
-            toBulletedString(secondLineParts),
-            style: const TextStyle(color: Colors.white70, fontSize: 14),
-            maxLines: 1,
-            overflow: .ellipsis,
-          ),
+          if (player case final player? when metadata.durationMs != null)
+            FinishTimeBuilder(
+              player: player,
+              builder: (context, finishTime) {
+                final line = toBulletedString(secondLineParts);
+                if (finishTime == null) return _secondLine(line);
+                final clock = formatClockTime(finishTime, is24Hour: MediaQuery.alwaysUse24HourFormatOf(context));
+                return _secondLine('$line (endet $clock)');
+              },
+            )
+          else
+            _secondLine(toBulletedString(secondLineParts)),
       ],
     );
   }
+
+  Widget _secondLine(String text) => Text(
+    text,
+    style: const TextStyle(color: Colors.white70, fontSize: 14),
+    maxLines: 1,
+    overflow: .ellipsis,
+  );
 }

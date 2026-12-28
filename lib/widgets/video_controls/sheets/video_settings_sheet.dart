@@ -32,6 +32,7 @@ import '../../../utils/error_message_utils.dart';
 import '../../../utils/formatters.dart';
 import '../../../utils/platform_detector.dart';
 import '../../../utils/audio_channel_limit_labels.dart';
+import '../../../utils/custom_fork.dart';
 import '../../../utils/quality_preset_labels.dart';
 import '../../../utils/latest_async_write.dart';
 import '../../../utils/provider_extensions.dart';
@@ -47,7 +48,7 @@ import '../models/track_controls_state.dart';
 import '../widgets/sync_offset_control.dart';
 import '../widgets/sleep_timer_content.dart';
 import '../../../i18n/strings.g.dart';
-import 'base_video_control_sheet.dart';
+import 'lean_sheet.dart';
 import 'version_quality_sheet.dart';
 
 enum _SettingsView {
@@ -64,6 +65,7 @@ enum _SettingsView {
 }
 
 class _SettingsMenuItem extends StatelessWidget {
+  /// Custom fork: not shown, like that of the switches.
   final IconData icon;
   final String title;
   final String valueText;
@@ -85,20 +87,15 @@ class _SettingsMenuItem extends StatelessWidget {
     final t = tokens(context);
     final valueWidget = Text(
       valueText,
-      style: TextStyle(color: isHighlighted ? Colors.amber : t.textMuted, fontSize: 14),
+      style: TextStyle(color: isHighlighted ? null : t.textMuted, fontSize: 14),
       overflow: allowValueOverflow ? TextOverflow.ellipsis : null,
     );
 
     return FocusableListTile(
-      leading: AppIcon(icon, fill: 1, color: isHighlighted ? Colors.amber : t.textMuted),
       title: Text(title),
       trailing: Row(
         mainAxisSize: .min,
-        children: [
-          if (allowValueOverflow) Flexible(child: valueWidget) else valueWidget,
-          const SizedBox(width: 8),
-          AppIcon(Symbols.chevron_right_rounded, fill: 1, color: t.textMuted),
-        ],
+        children: [if (allowValueOverflow) Flexible(child: valueWidget) else valueWidget],
       ),
       onTap: onTap,
     );
@@ -179,16 +176,9 @@ class _SettingsToggleItem extends StatefulWidget {
   final Pref<bool> pref;
   final IconData icon;
   final String title;
-  final String? subtitle;
   final FutureOr<void> Function(bool value)? onAfterWrite;
 
-  const _SettingsToggleItem({
-    required this.pref,
-    required this.icon,
-    required this.title,
-    this.subtitle,
-    this.onAfterWrite,
-  });
+  const _SettingsToggleItem({required this.pref, required this.icon, required this.title, this.onAfterWrite});
 
   @override
   State<_SettingsToggleItem> createState() => _SettingsToggleItemState();
@@ -259,12 +249,8 @@ class _SettingsToggleItemState extends State<_SettingsToggleItem> {
         final displayedValue = _pendingValue ?? value;
         final isPending = _pendingValue != null;
         return FocusableListTile(
-          leading: AppIcon(widget.icon, fill: 1, color: displayedValue ? Colors.amber : tokens(context).textMuted),
           title: Text(widget.title),
-          subtitle: widget.subtitle == null
-              ? null
-              : Text(widget.subtitle!, style: TextStyle(color: tokens(context).textMuted, fontSize: 12)),
-          trailing: Switch(value: displayedValue, onChanged: isPending ? null : _write, activeThumbColor: Colors.amber),
+          trailing: LeanSwitch(value: displayedValue, onChanged: isPending ? null : _write),
           onTap: isPending ? null : () => _write(!displayedValue),
         );
       },
@@ -680,31 +666,6 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
     }
   }
 
-  IconData _getIcon() {
-    switch (_currentView) {
-      case _SettingsView.menu:
-        return Symbols.tune_rounded;
-      case _SettingsView.speed:
-        return Symbols.speed_rounded;
-      case _SettingsView.zoom:
-        return Symbols.zoom_in_rounded;
-      case _SettingsView.versionQuality:
-        return Symbols.art_track_rounded;
-      case _SettingsView.sleep:
-        return Symbols.bedtime_rounded;
-      case _SettingsView.audioDevice:
-        return Symbols.speaker_rounded;
-      case _SettingsView.shader:
-        return Symbols.auto_fix_high_rounded;
-      case _SettingsView.dvConversion:
-        return Symbols.hdr_strong_rounded;
-      case _SettingsView.hdrToneMapping:
-        return Symbols.tonality_rounded;
-      case _SettingsView.audioChannelLimit:
-        return Symbols.speaker_group_rounded;
-    }
-  }
-
   String _normalizeDvConversionMode(String? mode) {
     return switch (mode?.trim().toLowerCase()) {
       'disabled' || 'native' => 'disabled',
@@ -757,23 +718,24 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
     }
   }
 
+  /// Custom fork: the quality is picked in the app's settings only; here just
+  /// the version is left, for a title that has several files.
+  bool get _showQuality => extraPlayerSettingsEnabled && _state.serverSupportsTranscoding;
+
   bool get _hasVersionQuality {
-    return (_state.availableVersions.length > 1 || _state.serverSupportsTranscoding) &&
+    return (_state.availableVersions.length > 1 || _showQuality) &&
         (_state.onSwitchVersion != null || _state.onSwitchQualityPreset != null);
   }
 
   String _versionQualityTitle() {
-    return versionQualityPickerTitle(
-      showVersions: _state.availableVersions.length > 1,
-      showQuality: _state.serverSupportsTranscoding,
-    );
+    return versionQualityPickerTitle(showVersions: _state.availableVersions.length > 1, showQuality: _showQuality);
   }
 
   String _versionQualityValueText() {
     final showVersions = _state.availableVersions.length > 1;
     final values = <String>[];
     if (showVersions) values.add(_selectedVersionLabel());
-    if (_state.serverSupportsTranscoding) {
+    if (_showQuality) {
       values.add(
         qualityPresetLabel(
           _state.selectedQualityPreset,
@@ -907,7 +869,9 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
           title: t.videoControls.autoPlayNext,
         ),
 
-        if (isDesktop)
+        // Custom fork: only for the way back from an output picked earlier.
+        if (isDesktop &&
+            (extraPlayerSettingsEnabled || SettingsService.instance.read(SettingsService.audioOutputDevice) != 'auto'))
           StreamBuilder<AudioDevice>(
             stream: widget.player.streams.audioDevice,
             initialData: widget.player.state.audioDevice,
@@ -941,24 +905,22 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
           pref: SettingsService.audioNormalization,
           icon: Symbols.graphic_eq_rounded,
           title: t.videoSettings.audioNormalization,
-          // Normalization wins over passthrough; say so where passthrough
-          // exists.
-          subtitle: PlatformDetector.supportsAudioPassthrough()
-              ? t.videoSettings.audioNormalizationDisablesPassthrough
-              : null,
+          // Normalization wins over passthrough.
           onAfterWrite: widget.player.setAudioNormalization,
         ),
 
-        _SettingsMenuItem(
-          icon: Symbols.speaker_group_rounded,
-          title: t.settings.audioChannelLimit,
-          valueText: audioChannelLimitLabel(_displayedAudioChannelLimit),
-          isHighlighted: _displayedAudioChannelLimit != AudioChannelLimit.original,
-          onTap: () => _navigateTo(_SettingsView.audioChannelLimit),
-        ),
+        if (extraPlayerSettingsEnabled)
+          _SettingsMenuItem(
+            icon: Symbols.speaker_group_rounded,
+            title: t.settings.audioChannelLimit,
+            valueText: audioChannelLimitLabel(_displayedAudioChannelLimit),
+            isHighlighted: _displayedAudioChannelLimit != AudioChannelLimit.original,
+            onTap: () => _navigateTo(_SettingsView.audioChannelLimit),
+          ),
 
-        // Shader Preset (MPV only)
-        if (_state.shaderService != null && _state.shaderService!.isSupported)
+        // Shader Preset (MPV only). Custom fork: not on a TV, where the picture
+        // goes from the decoder to the screen past anything a shader could do.
+        if (!PlatformDetector.isTV() && _state.shaderService != null && _state.shaderService!.isSupported)
           _SettingsMenuItem(
             icon: Symbols.auto_fix_high_rounded,
             title: t.shaders.title,
@@ -970,20 +932,8 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
         // Ambient Lighting (MPV only)
         if (_state.onToggleAmbientLighting != null)
           FocusableListTile(
-            leading: AppIcon(
-              Symbols.blur_on_rounded,
-              fill: 1,
-              color: _state.isAmbientLightingEnabled ? Colors.amber : tokens(context).textMuted,
-            ),
             title: Text(t.videoControls.ambientLighting),
-            trailing: Switch(
-              value: _state.isAmbientLightingEnabled,
-              onChanged: (_) {
-                _state.onToggleAmbientLighting?.call();
-                OverlaySheetController.of(context).close();
-              },
-              activeThumbColor: Colors.amber,
-            ),
+            trailing: LeanSwitch(value: _state.isAmbientLightingEnabled, onChanged: (_) {}),
             onTap: () {
               _state.onToggleAmbientLighting?.call();
               OverlaySheetController.of(context).close();
@@ -999,17 +949,18 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
 
         // File Info for the playing item (#2229), the same breakdown as the
         // library's File Info entry. Read-only, so Watch Together guests get it.
-        if (_fileInfoClient() case final client?)
-          _SettingsMenuItem(
-            icon: Symbols.info_rounded,
-            title: t.mediaMenu.fileInfo,
-            valueText: '',
-            onTap: () => unawaited(
-              OverlaySheetController.of(context).push<void>(
-                builder: (_) => _FileInfoPage(client: client, item: _state.metadata!),
+        if (extraPlayerSettingsEnabled)
+          if (_fileInfoClient() case final client?)
+            _SettingsMenuItem(
+              icon: Symbols.info_rounded,
+              title: t.mediaMenu.fileInfo,
+              valueText: '',
+              onTap: () => unawaited(
+                OverlaySheetController.of(context).push<void>(
+                  builder: (_) => _FileInfoPage(client: client, item: _state.metadata!),
+                ),
               ),
             ),
-          ),
 
         // The Watch Together room, as the header's room pill opens it.
         if (context.watch<WatchTogetherProvider?>() case final watchTogether? when watchTogether.isInSession)
@@ -1233,7 +1184,7 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
       availableVersions: _state.availableVersions,
       selectedMediaIndex: _state.selectedMediaIndex,
       selectedQualityPreset: _state.selectedQualityPreset,
-      serverSupportsTranscoding: _state.serverSupportsTranscoding,
+      serverSupportsTranscoding: _showQuality,
       sourceDurationMs: _state.sourceDurationMs,
       onVersionSelected: (index) => _state.onSwitchVersion?.call(index),
       onQualitySelected: (preset) => _state.onSwitchQualityPreset?.call(preset),
@@ -1522,21 +1473,8 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final sleepTimer = SleepTimerService();
-    final isShaderActive = _state.shaderService != null && _state.shaderService!.currentPreset.isEnabled;
-    final isZoomActive = (_zoomScale - 1.0).abs() > 0.0001;
-    final isIconActive =
-        _currentView == _SettingsView.menu &&
-        (sleepTimer.isActive || _audioSyncOffset != 0 || _subtitleSyncOffset != 0 || isShaderActive || isZoomActive);
-
-    return BaseVideoControlSheet(
+    return LeanSheet(
       title: _getTitle(),
-      icon: _getIcon(),
-      iconColor: () {
-        if (isIconActive) return Colors.amber;
-        if (_currentView == _SettingsView.shader && isShaderActive) return Colors.amber;
-        return null;
-      }(),
       onBack: _currentView != _SettingsView.menu ? _navigateBack : null,
       child: () {
         switch (_currentView) {

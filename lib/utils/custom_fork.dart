@@ -25,6 +25,11 @@ const bool libraryExtraTabsEnabled = false;
 /// about and video player navigation (always on instead).
 const bool extraSettingsEnabled = false;
 
+/// Custom fork: the playback settings in the player leave out audio output,
+/// file info, audio channels and quality (the last two are still among the
+/// app's settings).
+const bool extraPlayerSettingsEnabled = false;
+
 /// Custom fork: rows on the home screen (e.g. recently added) show portrait
 /// series posters instead of wide episode images. "Continue watching" keeps
 /// the episode image, and a poster style picked in the settings still wins.

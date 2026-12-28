@@ -11,10 +11,12 @@ import '../../../widgets/app_icon.dart';
 import '../../../widgets/focusable_list_tile.dart';
 import '../../../widgets/overlay_sheet.dart';
 import 'base_video_control_sheet.dart';
+import 'lean_sheet.dart';
 import 'sheet_selection_column.dart';
 import 'sheet_split_columns.dart';
 import 'subtitle_search_sheet.dart';
 import '../models/track_controls_state.dart';
+import '../helpers/short_track_list.dart';
 import '../helpers/track_filter_helper.dart';
 import '../helpers/track_selection_helper.dart';
 
@@ -23,7 +25,19 @@ class TrackSheet extends StatelessWidget {
   final Player player;
   final TrackControlsState trackControlsState;
 
-  const TrackSheet({super.key, required this.player, required this.trackControlsState});
+  /// Custom fork: the page behind "Weitere" lists the tracks of one kind only.
+  final bool audio;
+  final bool subtitles;
+  final VoidCallback? onBack;
+
+  const TrackSheet({
+    super.key,
+    required this.player,
+    required this.trackControlsState,
+    this.audio = true,
+    this.subtitles = true,
+    this.onBack,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -45,8 +59,8 @@ class TrackSheet extends StatelessWidget {
             state.sourceAudioTracks.length > 1 &&
             state.onSwitchAudioStreamId != null;
         final useSourceSubtitles = state.canUseSourceSubtitles;
-        final showAudio = useSourceAudio || playerAudioTracks.length > 1;
-        final showSubtitles = state.hasSubtitleControls(tracks);
+        final showAudio = audio && (useSourceAudio || playerAudioTracks.length > 1);
+        final showSubtitles = subtitles && state.hasSubtitleControls(tracks);
 
         final String title;
         final IconData icon;
@@ -61,73 +75,71 @@ class TrackSheet extends StatelessWidget {
           icon = Symbols.subtitles_rounded;
         }
 
-        return BaseVideoControlSheet(
-          title: title,
-          icon: icon,
-          child: StreamBuilder<TrackSelection>(
-            stream: player.streams.track,
-            initialData: player.state.track,
-            builder: (context, selSnapshot) {
-              final selection = selSnapshot.data ?? player.state.track;
+        final content = StreamBuilder<TrackSelection>(
+          stream: player.streams.track,
+          initialData: player.state.track,
+          builder: (context, selSnapshot) {
+            final selection = selSnapshot.data ?? player.state.track;
 
-              final supportsSecondary = player.supportsSecondarySubtitles;
+            final supportsSecondary = player.supportsSecondarySubtitles;
 
-              Widget audioColumnFor(TrackSelection sel, bool showHeader) {
-                if (useSourceAudio) {
-                  return _SourceAudioColumn(
-                    tracks: state.sourceAudioTracks,
-                    selectedStreamId: state.selectedAudioStreamId,
-                    isTranscoding: state.isTranscoding,
-                    selection: sel,
-                    mpvAudioTracks: tracks?.audio ?? const <AudioTrack>[],
-                    onSelected: state.onSwitchAudioStreamId!,
-                    showHeader: showHeader,
-                  );
-                }
-                return _AudioColumn(
-                  tracks: playerAudioTracks,
+            Widget audioColumnFor(TrackSelection sel, bool showHeader) {
+              if (useSourceAudio) {
+                return _SourceAudioColumn(
+                  tracks: state.sourceAudioTracks,
+                  selectedStreamId: state.selectedAudioStreamId,
+                  isTranscoding: state.isTranscoding,
                   selection: sel,
-                  player: player,
-                  onTrackChanged: state.onAudioTrackChanged,
+                  mpvAudioTracks: tracks?.audio ?? const <AudioTrack>[],
+                  onSelected: state.onSwitchAudioStreamId!,
                   showHeader: showHeader,
                 );
               }
+              return _AudioColumn(
+                tracks: playerAudioTracks,
+                selection: sel,
+                player: player,
+                onTrackChanged: state.onAudioTrackChanged,
+                showHeader: showHeader,
+              );
+            }
 
-              Widget subtitleColumnFor(TrackSelection sel, bool showHeader) {
-                if (useSourceSubtitles) {
-                  return _SourceSubtitleColumn(
-                    tracks: state.sourceSubtitleTracks,
-                    trackControlsState: state,
-                    selection: sel,
-                    showHeader: showHeader,
-                  );
-                }
-                return _SubtitleColumn(
-                  tracks: subtitleTracks,
-                  selection: sel,
-                  player: player,
-                  supportsSecondary: supportsSecondary,
-                  showHeader: showHeader,
+            Widget subtitleColumnFor(TrackSelection sel, bool showHeader) {
+              if (useSourceSubtitles) {
+                return _SourceSubtitleColumn(
+                  tracks: state.sourceSubtitleTracks,
                   trackControlsState: state,
-                  sourceSidecars: state.directPlaySourceSidecars,
+                  selection: sel,
+                  showHeader: showHeader,
                 );
               }
+              return _SubtitleColumn(
+                tracks: subtitleTracks,
+                selection: sel,
+                player: player,
+                supportsSecondary: supportsSecondary,
+                showHeader: showHeader,
+                trackControlsState: state,
+              );
+            }
 
-              if (showAudio && showSubtitles) {
-                return SheetSplitColumns(
-                  start: FocusTraversalGroup(child: audioColumnFor(selection, true)),
-                  end: FocusTraversalGroup(child: subtitleColumnFor(selection, true)),
-                );
-              }
+            if (showAudio && showSubtitles) {
+              return SheetSplitColumns(
+                start: FocusTraversalGroup(child: audioColumnFor(selection, true)),
+                end: FocusTraversalGroup(child: subtitleColumnFor(selection, true)),
+              );
+            }
 
-              if (showAudio) {
-                return audioColumnFor(selection, false);
-              }
+            if (showAudio) {
+              return audioColumnFor(selection, false);
+            }
 
-              return subtitleColumnFor(selection, false);
-            },
-          ),
+            return subtitleColumnFor(selection, false);
+          },
         );
+        // Custom fork: opened from the short menu, it looks like it.
+        if (onBack != null) return LeanSheet(title: title, onBack: onBack, child: content);
+        return BaseVideoControlSheet(title: title, icon: icon, child: content);
       },
     );
   }
@@ -160,7 +172,13 @@ class _SourceAudioColumn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final selectedId = _effectiveSelectedStreamId();
+    final selectedId = playingSourceAudioStreamId(
+      tracks: tracks,
+      selectedStreamId: selectedStreamId,
+      isTranscoding: isTranscoding,
+      selection: selection,
+      mpvAudioTracks: mpvAudioTracks,
+    );
     final selectedIndex = selectedId == null ? null : tracks.indexWhere((t) => t.id == selectedId);
 
     return SheetSelectionColumn(
@@ -179,27 +197,34 @@ class _SourceAudioColumn extends StatelessWidget {
       },
     );
   }
+}
 
-  int? _effectiveSelectedStreamId() {
-    final explicit = selectedStreamId;
-    if (explicit != null && tracks.any((track) => track.id == explicit)) return explicit;
-    // On a transcode the chosen row is baked into the rendition — mpv carries a
-    // single audio track that is no particular source stream — so the server's
-    // `selected` flag is the only answer that exists. On a direct play with
-    // external source audio this column is still used but mpv owns the choice,
-    // and that flag is the server's *request*, free to disagree with `aid`.
-    if (isTranscoding) {
-      for (final track in tracks) {
-        if (track.selected) return track.id;
-      }
-      return null;
+/// The source audio row to tick.
+int? playingSourceAudioStreamId({
+  required List<MediaAudioTrack> tracks,
+  required int? selectedStreamId,
+  required bool isTranscoding,
+  required TrackSelection selection,
+  required List<AudioTrack> mpvAudioTracks,
+}) {
+  final explicit = selectedStreamId;
+  if (explicit != null && tracks.any((track) => track.id == explicit)) return explicit;
+  // On a transcode the chosen row is baked into the rendition — mpv carries a
+  // single audio track that is no particular source stream — so the server's
+  // `selected` flag is the only answer that exists. On a direct play with
+  // external source audio this column is still used but mpv owns the choice,
+  // and that flag is the server's *request*, free to disagree with `aid`.
+  if (isTranscoding) {
+    for (final track in tracks) {
+      if (track.selected) return track.id;
     }
-    return playingSourceAudioTrack(
-      selectedMpvTrack: selection.audio,
-      mpvTracks: mpvAudioTracks,
-      sourceTracks: tracks,
-    )?.id;
+    return null;
   }
+  return playingSourceAudioTrack(
+    selectedMpvTrack: selection.audio,
+    mpvTracks: mpvAudioTracks,
+    sourceTracks: tracks,
+  )?.id;
 }
 
 class _SourceSubtitleColumn extends StatelessWidget {
@@ -220,7 +245,7 @@ class _SourceSubtitleColumn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final selectedChoice = _effectiveSelectedChoice();
+    final selectedChoice = playingSourceSubtitleChoice(trackControlsState, selection);
     final selectedId = selectedChoice.sourceStreamId;
     final selectedIndex = selectedChoice.isOff ? 0 : tracks.indexWhere((t) => t.id == selectedId) + 1;
 
@@ -253,25 +278,25 @@ class _SourceSubtitleColumn extends StatelessWidget {
       },
     );
   }
+}
 
-  /// The row to tick.
-  ///
-  /// A requested source subtitle is not proof of a playing one: when
-  /// [TrackManager] misses its resolve deadline the ladder falls through to off
-  /// while the session keeps naming the track, so the picker claimed subtitles
-  /// were on while mpv held `sid=no`. A source pick therefore only stands when
-  /// the engine confirms it — or when there is nothing for the engine to
-  /// confirm because the server burned the subtitle into the picture.
-  PlaybackSourceSubtitleChoice _effectiveSelectedChoice() {
-    const off = PlaybackSourceSubtitleChoice.off();
-    final explicit = trackControlsState.selectedSubtitleChoice;
-    if (explicit == null) return off;
-    if (explicit.isOff) return explicit;
-    if (!tracks.any((track) => track.id == explicit.sourceStreamId)) return off;
-    if (trackControlsState.burnsSelectedSubtitle) return explicit;
-    final engineSubtitle = selection.subtitle;
-    return engineSubtitle != null && engineSubtitle.id != SubtitleTrack.off.id ? explicit : off;
-  }
+/// The source subtitle row to tick.
+///
+/// A requested source subtitle is not proof of a playing one: when
+/// [TrackManager] misses its resolve deadline the ladder falls through to off
+/// while the session keeps naming the track, so the picker claimed subtitles
+/// were on while mpv held `sid=no`. A source pick therefore only stands when
+/// the engine confirms it — or when there is nothing for the engine to
+/// confirm because the server burned the subtitle into the picture.
+PlaybackSourceSubtitleChoice playingSourceSubtitleChoice(TrackControlsState state, TrackSelection selection) {
+  const off = PlaybackSourceSubtitleChoice.off();
+  final explicit = state.selectedSubtitleChoice;
+  if (explicit == null) return off;
+  if (explicit.isOff) return explicit;
+  if (!state.sourceSubtitleTracks.any((track) => track.id == explicit.sourceStreamId)) return off;
+  if (state.burnsSelectedSubtitle) return explicit;
+  final engineSubtitle = selection.subtitle;
+  return engineSubtitle != null && engineSubtitle.id != SubtitleTrack.off.id ? explicit : off;
 }
 
 class _AudioColumn extends StatelessWidget {
@@ -331,7 +356,6 @@ class _SubtitleColumn extends StatelessWidget {
   final bool supportsSecondary;
   final bool showHeader;
   final TrackControlsState trackControlsState;
-  final List<MediaSubtitleTrack> sourceSidecars;
 
   const _SubtitleColumn({
     required this.tracks,
@@ -340,7 +364,6 @@ class _SubtitleColumn extends StatelessWidget {
     this.supportsSecondary = false,
     required this.showHeader,
     required this.trackControlsState,
-    this.sourceSidecars = const [],
   });
 
   @override
@@ -349,25 +372,7 @@ class _SubtitleColumn extends StatelessWidget {
     final secondarySub = selection.secondarySubtitle;
     final isOffSelected = selectedSub == null || selectedSub.id == 'no';
     final hasSecondary = supportsSecondary && secondarySub != null;
-    final selectedSourceId = trackControlsState.selectedSubtitleChoice?.sourceStreamId;
-    final selectedSecondarySourceId = trackControlsState.selectedSecondarySubtitleStreamId;
-    final attachedSourceSidecarIds = <int>{};
-    for (final sidecar in trackControlsState.sourceSubtitleSidecars) {
-      final sourceStreamId = sidecar.sourceStreamId;
-      final uri = sidecar.track.uri;
-      if (sourceStreamId == null || uri == null) continue;
-      if (tracks.any((track) => track.isExternal && track.uri == uri)) {
-        attachedSourceSidecarIds.add(sourceStreamId);
-      }
-    }
-    final unloadedSourceSidecars = sourceSidecars
-        .where(
-          (track) =>
-              !attachedSourceSidecarIds.contains(track.id) &&
-              track.id != selectedSourceId &&
-              track.id != selectedSecondarySourceId,
-        )
-        .toList(growable: false);
+    final unloadedSourceSidecars = sidecarsNotLoaded(trackControlsState, tracks);
 
     // +1 for "Off". Source sidecars represented by native external tracks,
     // plus active source IDs awaiting native discovery, are not appended.
@@ -490,6 +495,30 @@ class _SubtitleColumn extends StatelessWidget {
   }
 }
 
+/// The server's subtitle files the player has not got: neither as one of its
+/// [tracks], nor chosen and still to be discovered.
+List<MediaSubtitleTrack> sidecarsNotLoaded(TrackControlsState state, List<SubtitleTrack> tracks) {
+  final selectedSourceId = state.selectedSubtitleChoice?.sourceStreamId;
+  final selectedSecondarySourceId = state.selectedSecondarySubtitleStreamId;
+  final attachedSourceSidecarIds = <int>{};
+  for (final sidecar in state.sourceSubtitleSidecars) {
+    final sourceStreamId = sidecar.sourceStreamId;
+    final uri = sidecar.track.uri;
+    if (sourceStreamId == null || uri == null) continue;
+    if (tracks.any((track) => track.isExternal && track.uri == uri)) {
+      attachedSourceSidecarIds.add(sourceStreamId);
+    }
+  }
+  return state.directPlaySourceSidecars
+      .where(
+        (track) =>
+            !attachedSourceSidecarIds.contains(track.id) &&
+            track.id != selectedSourceId &&
+            track.id != selectedSecondarySourceId,
+      )
+      .toList(growable: false);
+}
+
 List<Widget> _buildSubtitleSearchFooter(BuildContext context, TrackControlsState state) {
   if (!state.canSearchSubtitles) return const [];
 
@@ -498,16 +527,21 @@ List<Widget> _buildSubtitleSearchFooter(BuildContext context, TrackControlsState
     FocusableListTile(
       leading: const AppIcon(Symbols.search_rounded),
       title: Text(t.videoControls.searchSubtitles),
-      onTap: () {
-        OverlaySheetController.of(context).push(
-          builder: (_) => SubtitleSearchSheet(
-            ratingKey: state.ratingKey,
-            serverId: state.serverId!,
-            mediaTitle: state.mediaTitle,
-            onSubtitleDownloaded: state.onSubtitleDownloaded,
-          ),
-        );
-      },
+      onTap: () => openSubtitleSearch(context, state),
     ),
   ];
+}
+
+/// Custom fork: [present] are the subtitles there already, to be listed too.
+void openSubtitleSearch(BuildContext context, TrackControlsState state, {List<ShortTrack> present = const []}) {
+  OverlaySheetController.of(context).push(
+    builder: (_) => SubtitleSearchSheet(
+      ratingKey: state.ratingKey,
+      serverId: state.serverId!,
+      mediaTitle: state.mediaTitle,
+      onSubtitleDownloaded: state.onSubtitleDownloaded,
+      onPicked: state.onDownloadSubtitle,
+      present: present,
+    ),
+  );
 }

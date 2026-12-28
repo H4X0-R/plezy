@@ -4,6 +4,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:plezy/media/media_item.dart';
+import 'package:plezy/mpv/mpv.dart';
 import 'package:plezy/services/jellyfin_mappers.dart';
 import 'package:plezy/services/playback_start_trace.dart';
 import 'package:plezy/services/settings_service.dart';
@@ -11,6 +12,7 @@ import 'package:plezy/watch_together/providers/watch_together_provider.dart';
 import 'package:plezy/widgets/video_controls/widgets/video_controls_header.dart';
 import 'package:provider/provider.dart';
 
+import '../test_helpers/player_streams.dart';
 import '../test_helpers/prefs.dart';
 
 void main() {
@@ -104,6 +106,49 @@ void main() {
 
     await tester.pump(const Duration(seconds: 3));
   });
+
+  // Custom fork: it used to stand at the bottom.
+  testWidgets('the length is followed by when it will be over, given a player', (tester) async {
+    final item = _mappedItem({
+      'Id': 'episode',
+      'Type': 'Episode',
+      'Name': 'The Arrival',
+      'SeriesName': 'Mapped Series',
+      'ParentIndexNumber': 1,
+      'IndexNumber': 4,
+      'RunTimeTicks': const Duration(minutes: 43).inMicroseconds * 10,
+    });
+
+    await _pumpHeader(tester, metadata: item, style: .multiLine);
+    expect(find.text('S1 E4 · The Arrival · 43min'), findsOneWidget);
+
+    await _pumpHeader(tester, metadata: item, style: .multiLine, player: _Player());
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Text &&
+            RegExp(r'^S1 E4 · The Arrival · 43min \(endet \d{1,2}:\d{2}(.[AP]M)?\)$').hasMatch(widget.data ?? ''),
+      ),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+
+    await tester.runAsync(() => LocaleSettings.setLocale(AppLocale.de));
+    addTearDown(() => LocaleSettings.setLocaleSync(AppLocale.en));
+    await _pumpHeader(tester, metadata: item, style: .multiLine);
+    expect(find.text('S1 E4 · The Arrival · 43 min'), findsOneWidget);
+  });
+}
+
+class _Player implements Player {
+  @override
+  final PlayerState state = const PlayerState(playing: true, duration: Duration(minutes: 43));
+
+  @override
+  final PlayerStreams streams = emptyPlayerStreams();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 MediaItem _mappedItem(Map<String, dynamic> json) {
@@ -115,7 +160,12 @@ MediaItem _mappedItem(Map<String, dynamic> json) {
   )!;
 }
 
-Future<void> _pumpHeader(WidgetTester tester, {required MediaItem metadata, required VideoHeaderStyle style}) async {
+Future<void> _pumpHeader(
+  WidgetTester tester, {
+  required MediaItem metadata,
+  required VideoHeaderStyle style,
+  Player? player,
+}) async {
   final watchTogether = WatchTogetherProvider();
   addTearDown(watchTogether.dispose);
 
@@ -128,7 +178,7 @@ Future<void> _pumpHeader(WidgetTester tester, {required MediaItem metadata, requ
             backgroundColor: Colors.black,
             body: SizedBox(
               width: 900,
-              child: VideoControlsHeader(metadata: metadata, style: style, onBack: () {}),
+              child: VideoControlsHeader(metadata: metadata, style: style, onBack: () {}, player: player),
             ),
           ),
         ),
