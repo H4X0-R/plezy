@@ -1406,7 +1406,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
   @override
   void initState() {
     super.initState();
-    PlaybackPrewarmer.instance.cancelAll();
+    PlaybackPrewarmer.instance.videoStarts();
     PlaybackCoordinator.instance.registerVideoSession(
       shutdown: _shutdownVideo,
       stopAndExit: _stopVideoAndExit,

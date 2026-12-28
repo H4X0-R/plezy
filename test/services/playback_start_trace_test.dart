@@ -87,4 +87,20 @@ void main() {
     expect(text, isNot(contains('later on')));
     expect(text, isNot(contains('volume')));
   });
+
+  test('a Dolby output is heard later than it is started, and the report says so', () {
+    final trace = PlaybackStartTrace.instance;
+    trace.begin('Start', clock: Stopwatch()..start());
+    trace.finish();
+    trace.importPlayerLog(trace.run, """
+[   1.000][v][cplayer] Set property: log-file="x" -> 1
+[   1.300][v][cplayer] first video frame after restart shown
+[   1.300][v][cplayer] playback restart complete @ 0.000000, audio=syncing, video=playing
+[   1.900][v][cplayer] audio joins the video at 0.600000, skipped 192 ms, +2 ms off, to be heard in 450 ms
+[   2.900][v][ao/audiotrack] the first audio of a new track was heard after 470 ms, expected 450 ms; the head moved after 480 ms
+""", setAt: Duration.zero);
+
+    expect(trace.facts, contains(('Ton bereit nach', '1,35 s')));
+    expect(trace.report(heading: 'Test'), contains('1900 ao/audiotrack: the first audio of a new track'));
+  });
 }

@@ -26,7 +26,7 @@
  };
  
  struct ao_device_desc {
-@@ -102,6 +105,10 @@
+@@ -102,6 +105,11 @@
  double ao_get_delay(struct ao *ao);
  void ao_reset(struct ao *ao);
  void ao_start(struct ao *ao);
@@ -34,12 +34,186 @@
 +bool ao_can_start_device(struct ao *ao);
 +void ao_start_device(struct ao *ao);
 +double ao_skip(struct ao *ao, double seconds);
++double ao_start_hold(struct ao *ao, bool expect);
  void ao_set_paused(struct ao *ao, bool paused, bool eof);
  void ao_drain(struct ao *ao);
  bool ao_is_playing(struct ao *ao);
 --- a/audio/out/ao_audiotrack.c
 +++ b/audio/out/ao_audiotrack.c
-@@ -4416,6 +4416,12 @@
+@@ -74,6 +74,25 @@
+ // AudioTrackPositionTracker samples at the same interval.
+ #define HEAD_SAMPLE_NS MP_TIME_MS_TO_NS(30)
+ 
++// A raw track's head stands still while the sink locks onto the bitstream, and
++// what was written waits for that. Nothing says how long it takes, so each
++// start is measured (AudioTrack_measureHold), and the next one of the same
++// format is expected to take as long. It only matters to audio that joins a
++// video already playing (start_hold). The first Dolby track of a process gets
++// what a Fire TV Stick (AFTKRT) needed; what one needs after a flush was not
++// seen yet.
++#define HOLD_DOLBY_MS 450
++#define HOLD_MAX_MS 800
++// Past the expected hold, how long the head may stand still before the clock
++// does as well.
++#define HOLD_OVERDUE_NS MP_TIME_MS_TO_NS(500)
++// The head jumps ahead at first, as the HAL fills its own buffers.
++#define HOLD_SETTLE_NS MP_TIME_MS_TO_NS(300)
++#define HOLD_SAMPLES 10
++enum { HOLD_NONE, HOLD_NEW, HOLD_FLUSHED, HOLD_KINDS };
++static atomic_int hold_ms_ac3[HOLD_KINDS] = {0, HOLD_DOLBY_MS, 0};
++static atomic_int hold_ms_eac3[HOLD_KINDS] = {0, HOLD_DOLBY_MS, 0};
++
+ // android.os.Process.THREAD_PRIORITY_AUDIO: the niceness of the platform's
+ // own audio client threads.
+ #define THREAD_PRIORITY_AUDIO (-16)
+@@ -300,6 +319,14 @@
+     int64_t smooth_reported;  // last returned estimate, unwrapped
+     int64_t smooth_reported_ns;
+     double smooth_head_offset; // smooth_head - clock at the head's read, frames
++
++    // The head's standstill at the start of a raw track
++    atomic_int hold_expected_ms; // what the core reckons with; 0: nothing
++    atomic_int hold_kind;     // HOLD_*, HOLD_NONE: not at a start, or not known
++    int64_t hold_since;       // the first write
++    int64_t hold_moved;       // when the head was first seen moving
++    double hold_sum;          // how far the head trails the clock, in seconds
++    int hold_count;
+     // The head this pass handed to the smoother was read for it, not reused
+     // (AudioTrack_getPlaybackHeadPosition).
+     bool head_fresh;
+@@ -1150,6 +1177,28 @@
+     p->step_resets++;
+ }
+ 
++// The current start is no measure for another one, and what the core expected
++// of it is void.
++static void AudioTrack_forgetHold(struct priv *p)
++{
++    atomic_store(&p->hold_kind, HOLD_NONE);
++    atomic_store(&p->hold_expected_ms, 0);
++}
++
++// What is known of a start like the one the track is at, or NULL.
++static atomic_int *AudioTrack_knownHold(struct ao *ao)
++{
++    struct priv *p = ao->priv;
++    const int kind = atomic_load(&p->hold_kind);
++    if (kind == HOLD_NONE || !p->raw_passthrough || p->ka_enabled)
++        return NULL;
++    switch (ao->format) {
++    case AF_FORMAT_S_AC3:  return &hold_ms_ac3[kind];
++    case AF_FORMAT_S_EAC3: return &hold_ms_eac3[kind];
++    default:               return NULL;
++    }
++}
++
+ // Forget a raw TrueHD track's unit reassembly (AudioTrack_thdMatWord).
+ static void AudioTrack_thdReset(struct priv *p)
+ {
+@@ -1180,6 +1229,9 @@
+ static void AudioTrack_resetClock(struct priv *p)
+ {
+     p->write_generation++;
++    AudioTrack_forgetHold(p);
++    p->hold_since = p->hold_moved = 0;
++    p->hold_sum = p->hold_count = 0;
+     p->written_frames = 0;
+     p->head_offset = 0;
+     p->last_head_raw = 0;
+@@ -1257,6 +1309,46 @@
+     return ret;
+ }
+ 
++// Where the head should be by the hold the core reckons with, in
++// ao->samplerate frames; negative during the hold.
++static bool AudioTrack_expectedHead(struct ao *ao, int64_t now, double *head)
++{
++    struct priv *p = ao->priv;
++    const int64_t hold = MP_TIME_MS_TO_NS((int64_t)atomic_load(&p->hold_expected_ms));
++    const int64_t since = p->hold_since ? now - p->hold_since : 0;
++    if (!hold || since > hold + HOLD_OVERDUE_NS)
++        return false;
++    *head = MP_TIME_NS_TO_S(since - hold) * ao->samplerate;
++    return true;
++}
++
++// Learn how long a raw track plays nothing at first. head is the one just read.
++static void AudioTrack_measureHold(struct ao *ao, uint32_t head, int64_t now)
++{
++    struct priv *p = ao->priv;
++    atomic_int *known = AudioTrack_knownHold(ao);
++    if (!known || !head || !p->head_fresh || !p->hold_since)
++        return;
++    if (!p->hold_moved)
++        p->hold_moved = now;
++    if (now - p->hold_moved < HOLD_SETTLE_NS)
++        return;
++    p->hold_sum += MP_TIME_NS_TO_S(now - p->hold_since) -
++                   head / (double)ao->samplerate;
++    if (++p->hold_count < HOLD_SAMPLES)
++        return;
++    const int hold = lrint(p->hold_sum / p->hold_count * 1000);
++    MP_VERBOSE(ao, "the first audio %s was heard after %d ms, expected %d ms; "
++               "the head moved after %d ms\n",
++               atomic_load(&p->hold_kind) == HOLD_NEW ? "of a new track"
++                                                      : "after a flush",
++               hold, atomic_load(known),
++               (int)((p->hold_moved - p->hold_since) / 1000000));
++    atomic_store(&p->hold_kind, HOLD_NONE);
++    if (hold >= 0 && hold <= HOLD_MAX_MS)
++        atomic_store(known, hold);
++}
++
+ // A direct/offload track's playback head advances in HAL-period steps (8192
+ // frames at 192 kHz), larger than a 24p frame. Like media3's
+ // AudioTrackPositionTracker: average the last (head - clock) offsets, one
+@@ -1294,6 +1386,15 @@
+         sum += p->smooth_offset[n];
+     int64_t est = llround(clock + sum / p->smooth_count);
+ 
++    // Take over from the expected clock without a jump if it was about right.
++    double expected_head;
++    if (!p->smooth_reported_ns && AudioTrack_expectedHead(ao, now, &expected_head) &&
++        fabs(est - expected_head) < ao->samplerate * 0.1)
++    {
++        p->smooth_reported = llround(expected_head);
++        p->smooth_reported_ns = now;
++    }
++
+     if (p->smooth_reported_ns) {
+         double elapsed = MP_TIME_NS_TO_S(now - p->smooth_reported_ns) *
+                          ao->samplerate;
+@@ -1605,6 +1706,12 @@
+                              p->raw_passthrough;
+     uint32_t playhead = AudioTrack_getPlaybackHeadPosition(ao, sample_time);
+     if (passthrough) {
++        AudioTrack_measureHold(ao, playhead, *sample_time);
++        double expected;
++        if (!playhead && AudioTrack_expectedHead(ao, *sample_time, &expected)) {
++            // Not a sound yet, as expected.
++            return MPCLAMP((p->written_frames - expected) / ao->samplerate, 0.0, 2.0);
++        }
+         playhead = AudioTrack_smoothPlayhead(ao, playhead, sample_time);
+         AudioTrack_observePlayheadStep(ao, playhead);
+     }
+@@ -3814,6 +3921,8 @@
+                     atomic_store(&p->write_progress_ns, mp_time_ns());
+                     atomic_store(&p->write_outstanding, true);
+                 }
++                if (!p->hold_since)
++                    p->hold_since = mp_time_ns();
+                 ret = AudioTrack_write(ao, len);
+                 // The first audio is in the track: start it, primed. A track
+                 // replaced during the write starts with the next write.
+@@ -4142,6 +4251,7 @@
+         return -1;
+ 
+     p->raw_rate_mult = 1;
++    atomic_store(&p->hold_kind, HOLD_NEW);
+ 
+     const bool spdif = af_fmt_is_spdif(ao->format);
+ 
+@@ -4416,6 +4526,12 @@
      }
  
      AudioTrack_raisePriority(ao);
@@ -52,7 +226,18 @@
  
      if (mp_thread_create(&p->thread, ao_thread, ao)) {
          MP_ERR(ao, "pthread creation failed\n");
-@@ -4504,6 +4510,18 @@
+@@ -4462,7 +4578,10 @@
+ 
+     // Interrupt first, then reset without waiting for a late write to return.
+     mp_mutex_lock(&p->lock);
++    // A track nothing was written to is as good as new.
++    const int hold_kind = p->hold_since ? HOLD_FLUSHED : atomic_load(&p->hold_kind);
+     AudioTrack_resetClock(p);
++    atomic_store(&p->hold_kind, hold_kind);
+     // flush() may not reset the position counters on this HAL; each source
+     // anchors itself on its first read of the new epoch.
+     p->head_reset_pending = true;
+@@ -4504,6 +4623,30 @@
      mp_cond_signal(&p->wakeup);
  }
  
@@ -68,15 +253,36 @@
 +    mp_cond_signal(&p->wakeup);
 +}
 +
++static double start_hold(struct ao *ao, bool expect)
++{
++    struct priv *p = ao->priv;
++    atomic_int *known = AudioTrack_knownHold(ao);
++    if (!known)
++        return 0;
++    const int hold = atomic_load(known);
++    if (expect)
++        atomic_store(&p->hold_expected_ms, hold);
++    return hold / 1000.0;
++}
++
  // The current track's playback head, read as the monitor does; false when
  // there is no track to read (its replacement is pending).
  static bool AudioTrack_readHead(struct ao *ao, uint32_t *head)
-@@ -4625,6 +4643,8 @@
+@@ -4588,6 +4731,7 @@
+     // Nothing is due from the track: the monitor stands by, and a
+     // replacement made meanwhile is made paused (AudioTrack_Recreate).
+     atomic_store(&p->play_requested, false);
++    AudioTrack_forgetHold(p);
+ 
+     JNIEnv *env = MP_JNI_GET_ENV(ao);
+     mp_mutex_lock(&p->track_lock);
+@@ -4625,6 +4769,9 @@
      .uninit    = uninit,
      .reset     = stop,
      .start     = start,
 +    .adopt     = adopt,
 +    .audio_ready = audio_ready,
++    .start_hold = start_hold,
      .set_pause = set_pause,
      .priv_size = sizeof(struct priv),
      .priv_defaults = &(const OPT_BASE_STRUCT) {
@@ -103,7 +309,7 @@
      p->playing = true;
  
      if (!ao->driver->write && !p->paused && !p->streaming) {
-@@ -379,10 +383,89 @@
+@@ -379,10 +383,105 @@
      // Pull AOs might call ao_read_data() so do this outside the lock.
      if (do_start)
          ao->driver->start(ao);
@@ -190,12 +396,28 @@
 +    return done / (double)ao->samplerate;
 +}
 +
++// How long the device is going to play nothing after the first audio it gets,
++// in seconds. With expect set, the caller has lined up the audio accordingly,
++// and calls ao_start() next: the delay then includes what is left of it.
++double ao_start_hold(struct ao *ao, bool expect)
++{
++    struct buffer_state *p = ao->buffer_state;
++
++    double hold = ao->driver->start_hold ? ao->driver->start_hold(ao, expect) : 0;
++    if (expect && hold > 0) {
++        mp_mutex_lock(&p->lock);
++        p->end_time_ns = mp_time_ns() + MP_TIME_S_TO_NS(hold);
++        mp_mutex_unlock(&p->lock);
++    }
++    return hold;
++}
++
  void ao_set_paused(struct ao *ao, bool paused, bool eof)
  {
      struct buffer_state *p = ao->buffer_state;
 --- a/audio/out/internal.h
 +++ b/audio/out/internal.h
-@@ -163,6 +163,12 @@
+@@ -163,6 +163,14 @@
      //             (including underruns or device removal)
      //             must set mp_pcm_state.playing; unset on error/underrun/end
      void (*start)(struct ao *ao);
@@ -205,6 +427,8 @@
 +    // pull based, optional: ao_start_device() started the device ahead of the
 +    // audio, which is there now. May not block.
 +    void (*audio_ready)(struct ao *ao);
++    // pull based, optional: see ao_start_hold(). May not block.
++    double (*start_hold)(struct ao *ao, bool expect);
      // push based: queue new data. This won't try to write more data than the
      // reported free space (samples <= mp_pcm_state.free_samples).
      // This must NOT start playback. start() does that, and write() may be
@@ -438,7 +662,7 @@
      ao_reset(mpctx->ao);
      uninit_audio_out(mpctx);
      reinit_audio_filters(mpctx); // mostly to issue refresh seek
-@@ -831,6 +975,66 @@
+@@ -831,6 +975,72 @@
      return true;
  }
  
@@ -468,8 +692,11 @@
 +    if (apts == MP_NOPTS_VALUE || vpts == MP_NOPTS_VALUE)
 +        return true;
 +
-+    // How far the video is past the start of the queued audio.
-+    double late = (vpts - mpctx->opts->audio_delay - apts) / mpctx->audio_speed;
++    // How far the video will be past the start of the queued audio by the time
++    // the device plays it.
++    double hold = ao_start_hold(ao_c->ao, false);
++    double late = (vpts - mpctx->opts->audio_delay - apts) / mpctx->audio_speed
++                  + hold;
 +
 +    if (late < -0.002 && !mpctx->paused) {
 +        mp_set_timeout(mpctx, -late);
@@ -494,18 +721,21 @@
 +    mpctx->delay = written_audio_pts(mpctx) + mpctx->opts->audio_delay - next;
 +    mpctx->audio_joining = true;
 +    mpctx->audio_join_time = mp_time_sec();
++    mpctx->audio_join_hold = hold;
 +    mpctx->audio_join_change = 0;
 +    mpctx->audio_join_off = 0;
++    ao_start_hold(ao_c->ao, true);
 +
-+    MP_VERBOSE(mpctx, "audio joins the video at %f, skipped %.0f ms, %+.0f ms off\n",
-+               vpts, skipped * 1000, (late - skipped) * 1000);
++    MP_VERBOSE(mpctx, "audio joins the video at %f, skipped %.0f ms, %+.0f ms off, "
++               "to be heard in %.0f ms\n",
++               vpts, skipped * 1000, (late - skipped) * 1000, hold * 1000);
 +    return true;
 +}
 +
  // Look whether audio can be started yet - if audio has to start some time
  // after video.
  // Caller needs to ensure mpctx->restart_complete is OK
-@@ -839,6 +1043,25 @@
+@@ -839,6 +1049,25 @@
      struct ao_chain *ao_c = mpctx->ao_chain;
      if (!ao_c || !ao_c->ao || mpctx->audio_status != STATUS_READY)
          return;
@@ -531,7 +761,7 @@
      double pts = MP_NOPTS_VALUE;
      if (!get_sync_pts(mpctx, &pts))
          return;
-@@ -858,10 +1081,12 @@
+@@ -858,10 +1087,12 @@
          return;
      }
  
@@ -544,7 +774,19 @@
      if (ao_c->out_eof) {
          mpctx->audio_status = STATUS_DRAINING;
          MP_VERBOSE(mpctx, "audio draining\n");
-@@ -1004,6 +1229,7 @@
+@@ -919,6 +1150,11 @@
+         double pts;
+         bool ok = get_sync_pts(mpctx, &pts);
+ 
++        // Audio that is to join the playing video is heard after that long.
++        if (ok && pts != MP_NOPTS_VALUE && ao_c->ao &&
++            mpctx->video_status == STATUS_PLAYING && can_start_beside_video(mpctx))
++            pts += ao_start_hold(ao_c->ao, false) * mpctx->audio_speed;
++
+         // If the AO is still playing from the previous file (due to gapless),
+         // but if video is active, this may not work if audio starts later than
+         // video, and gapless has no advantages anyway. So block doing anything
+@@ -1004,6 +1240,7 @@
  // Drop data queued for output, or which the AO is currently outputting.
  void clear_audio_output_buffers(struct MPContext *mpctx)
  {
@@ -554,7 +796,7 @@
  }
 --- a/player/core.h
 +++ b/player/core.h
-@@ -327,6 +327,15 @@
+@@ -327,6 +327,16 @@
  
      struct ao *ao;
      struct mp_aframe *ao_filter_fmt; // for weak gapless audio check
@@ -565,12 +807,13 @@
 +    // moves towards the audio clock instead of jumping to it (video.c).
 +    bool audio_joining;
 +    double audio_join_time;     // when it did (mp_time_sec())
++    double audio_join_hold;     // how long after that it was to be heard
 +    double audio_join_change;   // what this changed about the next frame's time
 +    double audio_join_off;      // how far the video was off at most
      struct ao_chain *ao_chain;
  
      struct vo_chain *vo_chain;
-@@ -515,6 +524,8 @@
+@@ -515,6 +525,8 @@
  void audio_update_volume(struct MPContext *mpctx);
  void reload_audio_output(struct MPContext *mpctx);
  void audio_start_ao(struct MPContext *mpctx);
@@ -621,7 +864,7 @@
      if (mpctx->ao_chain && !mpctx->ao_chain->delaying_audio_start)
          mpctx->delay -= frame_time;
      if (mpctx->video_status >= STATUS_PLAYING)
-@@ -630,6 +631,39 @@
+@@ -630,6 +631,41 @@
      return forced_eof;
  }
  
@@ -641,11 +884,13 @@
 +        duration = 1 / 25.0;
 +    double step = MPCLAMP(duration * 0.15 / mpctx->video_speed, 0.001, 0.010);
 +    double age = mp_time_sec() - mpctx->audio_join_time;
++    // The audio clock tells nothing before the audio is heard.
++    double settle = mpctx->audio_join_hold + 1;
 +
 +    if (fabs(diff) > fabs(mpctx->audio_join_off))
 +        mpctx->audio_join_off = diff;
 +
-+    if (fabs(diff) > 1.5 || age > 15 || (age > 1 && fabs(diff) <= step)) {
++    if (fabs(diff) > 1.5 || age > 15 || (age > settle && fabs(diff) <= step)) {
 +        MP_VERBOSE(mpctx, "video follows the audio clock after %.0f ms "
 +                   "(%+.1f ms), was up to %+.0f ms off\n", age * 1000,
 +                   diff * 1000, mpctx->audio_join_off * 1000);
@@ -661,7 +906,7 @@
  /* Update avsync before a new video frame is displayed. Actually, this can be
   * called arbitrarily often before the actual display.
   * This adjusts the time of the next video frame */
-@@ -664,7 +698,9 @@
+@@ -664,7 +700,9 @@
              buffered_audio = predicted + difference / opts->autosync;
          }
  

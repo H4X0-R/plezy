@@ -562,7 +562,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
           // line for itself now.
           _episode.prewarmTimer?.cancel();
           trace.note('Vorgewärmt', PlaybackPrewarmer.instance.describe(metadata));
-          PlaybackPrewarmer.instance.cancelAll();
+          PlaybackPrewarmer.instance.videoStarts();
           noteStartCircumstances(context, trace);
         }
 

@@ -273,6 +273,18 @@ Fernseher.
   Abschalten: Einstellungen → Fire TV → „Bild zuerst, Ton dazu“ (Pref
   `picture_before_sound`) oder eine eigene mpv-Zeile. „Ton bereit nach“ im
   Starttext ist dann der Moment, ab dem Ton läuft.
+  AC3 und E-AC3 gibt der Fire TV erst rund 0,45 s nach dem Einsetzen aus. Der
+  Kern überspringt so viel Ton mehr, damit er dann zum Bild passt, misst jeden
+  Start nach und rechnet beim nächsten mit dem gemessenen Wert. Im Protokoll:
+  „the first audio … was heard after … ms, expected … ms“.
+- **4K-HDR-Bild vorab (Fernseher)**: Der Decoder besorgt sich den Speicher für
+  4K-HDR-Bilder erst, wenn er eines sieht. Beim ersten Film nach dem App-Öffnen
+  dauerte das 1,6 s statt 0,2 s. `PictureWarmUp.kt` (nur im Fernseher-Build)
+  dekodiert deshalb nach dem Vorladen vier winzige schwarze Bilder
+  (`res/raw/warm_up_picture.h265`, 2 KB) und zeigt sie nicht. Startet ein Video,
+  bricht das sofort ab (`videoStarts`), und das Video wartet, bis der Decoder
+  wieder frei ist. Frühestens nach 30 Minuten noch einmal, nie neben einem Video.
+  Im Starttext unter „Player vorgeladen“: „4K-Bild … ms vor … min“.
 - **Dolby-Ausgang vorwärmen (Fernseher)**: Den Ausgang für durchgeleitetes AC3
   zu öffnen dauerte auf einem Fire TV beim ersten Mal 460 ms, und mpv zeigt
   solange kein Bild. `warmUpPlayer` öffnet ihn beim App-Start zweimal kurz und

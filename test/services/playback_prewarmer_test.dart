@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:plezy/database/app_database.dart';
@@ -15,6 +15,7 @@ import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/services/playback_prewarmer.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/settings_service.dart';
+import 'package:plezy/utils/device_channel.dart';
 import 'package:plezy/utils/platform_detector.dart';
 import 'package:provider/provider.dart';
 
@@ -252,5 +253,113 @@ void main() {
     server.holdData[item.id]!.complete();
     await until(tester, () => isDone(item));
     expect(prewarmer.describe(item), contains('Daten erst nach 0,'));
+  });
+
+  group('a tiny 4K HDR picture is decoded ahead', () {
+    const pictures = MethodChannel('plezy/tv_warm_up');
+    late List<String> calls;
+    late Completer<int?> decoded;
+
+    void answer(MethodChannel channel, Future<Object?> Function(MethodCall call)? handler) =>
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, handler);
+
+    /// An answer takes several turns to come through.
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 5; i++) {
+        await tester.pump();
+      }
+    }
+
+    setUp(() {
+      calls = [];
+      prewarmer.debugForgetWarmUp();
+      answer(deviceChannel, (call) async {
+        if (call.method != 'warmUpPlayer') return null;
+        calls.add('player');
+        return {'total': 794, 'decoder': 134};
+      });
+      answer(pictures, (call) async {
+        calls.add(call.method);
+        if (call.method == 'start') return (decoded = Completer()).future;
+        decoded.complete(null);
+        return null;
+      });
+    });
+    tearDown(() {
+      answer(deviceChannel, null);
+      answer(pictures, null);
+      prewarmer.debugForgetWarmUp();
+    });
+
+    testWidgets('after the player, once, on a TV', (tester) async {
+      TvDetectionService.debugSetAppleTVOverride(true);
+      final context = await page(tester);
+      prewarmer.start(context, owner: 'home', items: const []);
+      await settle(tester);
+      expect(calls, ['player', 'start']);
+      expect(prewarmer.playerWarmUp, '794 ms (Decoder 134 ms), 4K-Bild lief noch');
+      decoded.complete(1480);
+      await settle(tester);
+      expect(prewarmer.playerWarmUp, '794 ms (Decoder 134 ms), 4K-Bild 1480 ms vor 0 min');
+      prewarmer.start(context, owner: 'home', items: const []);
+      await settle(tester);
+      expect(calls, ['player', 'start']);
+    });
+
+    testWidgets('a video stops it, waits for that, and it is made up for later', (tester) async {
+      TvDetectionService.debugSetAppleTVOverride(true);
+      final context = await page(tester);
+      prewarmer.start(context, owner: 'home', items: const []);
+      await settle(tester);
+      var ready = false;
+      unawaited(prewarmer.untilPlayerLoaded().then((_) => ready = true));
+      await settle(tester);
+      expect(ready, isFalse);
+      prewarmer.videoStarts();
+      await settle(tester);
+      expect(calls, ['player', 'start', 'stop']);
+      expect(ready, isTrue);
+      expect(prewarmer.playerWarmUp, '794 ms (Decoder 134 ms), 4K-Bild abgebrochen');
+
+      prewarmer.start(context, owner: 'home', items: const []);
+      await settle(tester);
+      expect(calls, ['player', 'start', 'stop', 'start']);
+      decoded.complete(300);
+      await settle(tester);
+    });
+
+    testWidgets('leaving a page does not stop it', (tester) async {
+      TvDetectionService.debugSetAppleTVOverride(true);
+      final context = await page(tester);
+      prewarmer.start(context, owner: 'home', items: const []);
+      await settle(tester);
+      prewarmer.cancel('home');
+      await settle(tester);
+      expect(calls, ['player', 'start']);
+      decoded.complete(300);
+      await settle(tester);
+    });
+
+    testWidgets('never on a phone', (tester) async {
+      final context = await page(tester);
+      prewarmer.start(context, owner: 'home', items: const []);
+      await settle(tester);
+      prewarmer.videoStarts();
+      await settle(tester);
+      expect(calls, ['player']);
+    });
+
+    test('and only the TV build carries it', () {
+      const name = 'res/raw/warm_up_picture.h265';
+      final data = File('android/app/src/tv/$name').readAsBytesSync();
+      final units = [
+        for (var i = 0; i + 4 < data.length; i++)
+          if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 0 && data[i + 3] == 1) (data[i + 4] >> 1) & 0x3F,
+      ];
+      // Parameter sets, notes on the light, a whole picture and three that repeat it.
+      expect(units, [32, 33, 34, 39, 39, 20, 1, 1, 1]);
+      expect(File('android/app/src/main/$name').existsSync(), isFalse);
+      expect(File('android/app/src/phone/$name').existsSync(), isFalse);
+    });
   });
 }

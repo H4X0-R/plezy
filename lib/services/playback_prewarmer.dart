@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 
@@ -22,6 +23,7 @@ import '../utils/platform_http_client_stub.dart' if (dart.library.io) '../utils/
 import '../utils/provider_extensions.dart';
 import '../utils/video_player_navigation.dart';
 import 'media_file_warmer.dart';
+import 'playback_coordinator.dart';
 import 'playback_start_trace.dart';
 import 'plex_client.dart';
 import 'scoped_player_prefs.dart';
@@ -272,7 +274,8 @@ class PlaybackPrewarmer {
       final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
       SparePlayer.instance.prepare(size: view?.physicalSize, devicePixelRatio: view?.devicePixelRatio);
     }
-    if (_playerWarmed || kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (_playerWarmed) return _warmUpPicture();
     _playerWarmed = true;
     _playerWarming = () async {
       try {
@@ -283,23 +286,82 @@ class PlaybackPrewarmer {
           if (times['dolbyFirst'] case final first?) 'Dolby $first/${times['dolbySecond']} ms',
           if (_onTv) 'Decoder ${times['decoder']} ms',
         ];
-        playerWarmUp = '${times['total']} ms${details.isEmpty ? '' : ' (${details.join(', ')})'}';
+        _playerTook = '${times['total']} ms${details.isEmpty ? '' : ' (${details.join(', ')})'}';
       } catch (e) {
         appLogger.d('Player warm-up not available', error: e);
       }
     }();
+    _warmUpPicture();
   }
 
   Future<void>? _playerWarming;
 
+  static const _pictureChannel = MethodChannel('plezy/tv_warm_up');
+
+  /// What a 4K HDR picture prepared may be taken away again in the meantime.
+  static const _pictureLasts = Duration(minutes: 30);
+
+  /// A TV gets hold of the memory for 4K HDR pictures with the first film that
+  /// needs it, which took 1.6 s. A tiny one goes ahead of it, unseen.
+  void _warmUpPicture() {
+    final last = _pictureAt;
+    // Not beside a playing video, whose decoder it could take away.
+    if (!_onTv || _pictureWarming != null || PlaybackCoordinator.instance.hasVideoSession) return;
+    if (last != null && DateTime.now().difference(last) < _pictureLasts) return;
+    final videos = _videosStarted;
+    _pictureWarming = () async {
+      String? result;
+      try {
+        await _playerWarming;
+        final took = videos == _videosStarted ? await _pictureChannel.invokeMethod<int>('start') : null;
+        final stopped = took == null && videos != _videosStarted;
+        result = stopped ? 'abgebrochen' : (took == null ? 'ohne Ergebnis' : '$took ms');
+        // One that was stopped is made up for after the video.
+        _pictureAt = stopped ? null : DateTime.now();
+      } catch (e) {
+        appLogger.d('No picture decoded ahead', error: e);
+        _pictureAt = DateTime.now();
+      }
+      _pictureTook = result;
+      _pictureWarming = null;
+    }();
+  }
+
+  Future<void>? _pictureWarming;
+  DateTime? _pictureAt;
+  String? _pictureTook;
+  int _videosStarted = 0;
+
   /// Completes once the player is no longer being loaded ahead. Meanwhile a
   /// TV's only output for undecoded sound may be taken, and a video would have
   /// to do without it.
-  Future<void> untilPlayerLoaded() async =>
-      await _playerWarming?.timeout(const Duration(milliseconds: 1500), onTimeout: () {});
+  /// The same goes for its decoder.
+  Future<void> untilPlayerLoaded() async {
+    await Future.wait([
+      ?_playerWarming,
+      ?_pictureWarming,
+    ]).timeout(const Duration(milliseconds: 1500), onTimeout: () => const []);
+  }
 
   /// How long loading the player ahead took; null while it has not happened.
-  String? playerWarmUp;
+  String? get playerWarmUp {
+    final player = _playerTook;
+    final picture = _pictureTook;
+    if (player != null && _pictureWarming != null) return '$player, 4K-Bild lief noch';
+    if (player == null || picture == null) return player;
+    final at = _pictureAt;
+    return '$player, 4K-Bild $picture${at == null ? '' : ' vor ${DateTime.now().difference(at).inMinutes} min'}';
+  }
+
+  String? _playerTook;
+
+  @visibleForTesting
+  void debugForgetWarmUp() {
+    _playerWarmed = false;
+    _playerWarming = _pictureWarming = null;
+    _playerTook = _pictureTook = null;
+    _pictureAt = null;
+  }
 
   /// Stops the reading [owner] started, e.g. when its page is left.
   void cancel(Object owner) {
@@ -323,7 +385,14 @@ class PlaybackPrewarmer {
       ..waiting.clear();
   }
 
-  /// Stops everything at once: a starting video needs the line for itself.
+  /// A video starts, and needs the line and the decoder for itself.
+  void videoStarts() {
+    _videosStarted++;
+    if (_pictureWarming != null) unawaited(_pictureChannel.invokeMethod<void>('stop').catchError((_) {}));
+    cancelAll();
+  }
+
+  /// Stops all reading at once.
   void cancelAll() {
     _stops++;
     _stopResting();

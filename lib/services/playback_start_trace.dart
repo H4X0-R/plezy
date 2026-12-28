@@ -259,7 +259,10 @@ class PlaybackStartTrace extends ChangeNotifier {
           picture = at(line.micros);
         }
         if (sound == null && line.text.startsWith('audio ready')) sound = at(line.micros);
-        if (joined == null && line.text.startsWith('audio joins the video')) joined = at(line.micros);
+        if (joined == null && line.text.startsWith('audio joins the video')) {
+          final hold = int.tryParse(_heardIn.firstMatch(line.text)?.group(1) ?? '') ?? 0;
+          joined = at(line.micros) + Duration(milliseconds: hold);
+        }
       }
       if (settled != null && line.micros > settled) {
         if (_tellsOfSound(line.prefix, line.text)) kept.add(i);
@@ -372,6 +375,9 @@ class PlaybackStartTrace extends ChangeNotifier {
   static bool _tellsOfSound(String prefix, String text) => prefix.startsWith('ao')
       ? !text.startsWith('  ')
       : prefix == 'cplayer' && (_soundWords.any(text.contains)) && !_isNoise(prefix, text);
+
+  /// A Dolby output plays nothing at first, which the player reckons with.
+  static final _heardIn = RegExp(r'to be heard in (\d+) ms');
   static const _soundWords = ['audio', 'AO:', 'Audio'];
 
   /// Lines that say nothing about where the time went. Lists are indented.

@@ -19,6 +19,7 @@ object FlavorHooks {
   fun configure(engine: FlutterEngine, activity: Activity) {
     val context = activity.applicationContext
     registerLifecycle(activity.application)
+    PictureWarmUp.configure(engine, context)
 
     MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
       when (call.method) {

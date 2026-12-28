@@ -16,14 +16,20 @@ Neue Option `audio-open-async`:
   schon hinter sich hat, und setzt an der richtigen Stelle ein.
 - `after-video`: ebenso, aber erst nach dem ersten Bild.
 
-Gibt der Ausgang nach dem Start noch kurz nichts aus (Dolby), liefe der Ton
-hinterher. Das Bild holt das nicht ruckartig auf, sondern läuft höchstens 15 %
-langsamer oder schneller, bis beide zusammen sind. Spulen nach dem Start, Pause
-und Spurwechsel laufen wie im Original.
+AC3 und E-AC3, unverändert durchgeleitet, gibt der Fernseher nach dem ersten
+Schreiben noch eine Weile nicht aus. `ao_audiotrack.c` misst das bei jedem Start
+(`AudioTrack_measureHold`), der nächste rechnet damit und überspringt so viel Ton
+mehr. Für den ersten Start nach dem App-Öffnen gelten 450 ms, gemessen an einem
+Fire TV Stick (AFTKRT).
+
+Bleibt trotzdem ein Abstand, holt das Bild ihn nicht ruckartig auf, sondern läuft
+höchstens 15 % langsamer oder schneller, bis beide zusammen sind. Spulen nach dem
+Start, Pause und Spurwechsel laufen wie im Original.
 
 Im mpv-Protokoll: „audio joins the video at …“ (ab da ist Ton da) und „video
 follows the audio clock after …“ (ab da sind beide genau zusammen, dahinter der
-größte Abstand bis dahin).
+größte Abstand bis dahin). Bei Dolby dazu „the first audio of a new track was heard
+after … ms, expected … ms“.
 
 ## Neu bauen (bei neuem mpv-build-Stand)
 
