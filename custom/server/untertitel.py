@@ -656,31 +656,54 @@ LANGUAGES = {"de": "Deutsch", "en": "Englisch"}
 RESULTS = {"geladen": "geladen", "schon da": "war schon da", "keiner": "nichts gefunden", "limit": "Tageslimit erreicht",
            "bazarr": "Bazarr antwortet nicht", "kennt-ich-nicht": "Video nicht erkannt"}
 
-STYLE = """*{box-sizing:border-box}body{font:16px/1.4 system-ui,sans-serif;background:#111;color:#eee;max-width:900px;margin:0 auto;padding:16px}
-h1{font-size:26px;margin:4px 0 14px}h3{font-size:15px;color:#aaa;margin:16px 0 4px}p{margin:10px 0;color:#bbb}
-button{font:inherit;color:#fff;background:#2b5fd9;border:0;border-radius:10px;padding:10px 16px;cursor:pointer}
-select,input{font:inherit;font-size:15px;color:#fff;background:#333;border:0;border-radius:8px;padding:7px 10px;max-width:100%}input{width:100%;margin:8px 0}
-.kacheln{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.kacheln div{background:#1c1c1c;border-radius:12px;padding:12px 14px}
-.kacheln b{display:block;font-size:20px}.kacheln span,small{color:#999;font-size:13px}.leiste{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:14px 0}
-details{background:#1c1c1c;border-radius:12px;margin:10px 0;padding:0 14px}summary{cursor:pointer;padding:12px 0;font-weight:600}
-summary i{font-style:normal;font-weight:400;color:#999;margin-left:6px}.inhalt{padding-bottom:12px}details details{background:#262626;margin:6px 0}
-details details details{background:#303030}.z{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:7px 0;border-top:1px solid #333}
-.z small{display:block}.r{text-align:right;flex:none;max-width:55%}.m{display:inline-block;font-size:12px;border-radius:6px;padding:2px 7px;margin:1px 0 1px 4px;background:#2b5fd9;color:#fff}
-.m.e{background:none;box-shadow:inset 0 0 0 1px #777;color:#ccc}.m.n{background:#5a2a2a}.weg{display:none}"""
+STYLE = """:root{--grund:#0d0f14;--karte:#161a22;--innen:#1e232d;--rand:#262c38;--text:#eceff4;--leise:#939cad;--blau:#4c82f7;--gruen:#35c07f;--rot:#e0787e}
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#39414f transparent}
+body{font:15px/1.4 system-ui,sans-serif;background:var(--grund);color:var(--text);margin:0;padding:18px;overflow-wrap:anywhere}
+h1{font-size:24px;margin:0 0 16px;letter-spacing:-.01em}h2{font-size:17px;margin:0}h3{font-size:13px;color:var(--leise);margin:20px 0 6px;font-weight:600}
+p{margin:10px 0;color:var(--leise);font-size:14px}p b{color:var(--text)}
+main{display:grid;gap:16px;align-items:start}main>*{min-width:0}
+.karte{background:var(--karte);border:1px solid var(--rand);border-radius:16px;padding:16px}
+.kopf{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:8px}
+button{font:inherit;font-weight:600;color:#fff;background:#2d63dd;border:0;border-radius:10px;padding:10px 16px;cursor:pointer}button:hover{background:#3b72ee}
+select,input{font:inherit;font-size:14px;color:var(--text);background:var(--innen);border:1px solid var(--rand);border-radius:9px;padding:7px 10px;max-width:100%}
+input{width:100%;margin:4px 0 0;padding:9px 12px}:focus-visible{outline:2px solid var(--blau);outline-offset:2px}
+.kacheln{display:grid;grid-template-columns:1fr 1fr;gap:10px}.kacheln div{background:var(--innen);border-radius:12px;padding:11px 14px}
+.kacheln b{display:block;font-size:20px}.kacheln span,small{color:var(--leise);font-size:13px}
+.leiste{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-top:14px}
+#laeuft{background:#173526;border-radius:10px;padding:9px 12px}#laeuft b{color:#7fe0b0}
+details{border-radius:12px}#mitte>details{background:var(--karte);border:1px solid var(--rand);border-radius:16px;margin-top:12px;padding:0 16px}
+summary{cursor:pointer;padding:11px 0;font-weight:600;display:flex;align-items:center;gap:8px;list-style:none}summary::-webkit-details-marker{display:none}
+summary::before{content:"";flex:none;width:7px;height:7px;border:solid var(--leise);border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s}
+details[open]>summary::before{transform:rotate(45deg)}#mitte>details>summary{padding:14px 0;font-size:16px}
+summary i{font-style:normal;font-weight:400;font-size:13px;color:var(--leise);margin-left:auto;text-align:right;flex:none}
+.inhalt{padding-bottom:10px}details details{background:var(--innen);margin:6px 0;padding:0 12px}
+.z{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--rand)}.z:first-child{border-top:0}
+.z small{display:block}.r{text-align:right;flex:none;max-width:60%}details .z{font-size:14px}
+.m{display:inline-block;font-size:11px;font-weight:700;line-height:18px;border:1px solid var(--gruen);border-radius:6px;padding:0 6px;margin-left:4px;background:var(--gruen);color:#06291a;font-variant-numeric:tabular-nums}
+.m.e{background:none;color:var(--gruen)}.m.n{background:none;border:1px dashed #6d4448;color:var(--rot)}.m.w{background:#2d63dd;border-color:#2d63dd;color:#fff}
+.legende{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--leise);margin:10px 0 0}.legende .m{margin:0 5px 0 0}
+.serie{background:var(--innen);margin:6px 0;padding:0 12px}.serie details{background:#272d39}.serie .z{border-color:#363e4d}
+.serie>summary{flex-wrap:wrap}.serie>summary>span{flex:1;min-width:0}.serie>summary i{margin:0}.balken{flex:0 0 100%;height:4px;border-radius:4px;background:#333b49;overflow:hidden}
+.balken u{display:block;height:100%;background:var(--gruen)}.fehlt{color:var(--rot)}.fertig{color:var(--gruen)}.weg{display:none}
+@media(min-width:800px){main{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#mitte{grid-column:1}#links{grid-column:1}#rechts{grid-column:2;grid-row:1/span 2}}
+@media(min-width:1200px){body{height:100vh;display:flex;flex-direction:column;padding:20px 24px 0}
+main{flex:1;min-height:0;width:100%;max-width:1900px;margin:0 auto;grid-template-columns:minmax(0,4fr) minmax(0,5fr) minmax(0,5fr)}h1{width:100%;max-width:1900px;margin:0 auto 16px}
+main>*{grid-row:1!important;max-height:100%;overflow-y:auto;padding-bottom:20px}#links{grid-column:1}#mitte{grid-column:2}#rechts{grid-column:3}}"""
 
-SCRIPT = """const $=(s,e=document)=>e.querySelector(s),merk=()=>JSON.parse(sessionStorage.offen||'[]');
+SCRIPT = """const $=(s,e=document)=>e.querySelector(s),merk=()=>JSON.parse(sessionStorage.offen||(innerWidth<800?'[]':'["geladen"]'));
 async function holen(u){const a=await fetch(u);if(!a.ok)throw 0;return a.text()}
+async function fuellen(i,u){try{i.innerHTML=await holen(u);return 1}catch{i.textContent='Ging nicht. Seite neu laden.'}}
 document.addEventListener('toggle',async e=>{const d=e.target;
  if(d.id){const m=merk().filter(x=>x!=d.id);if(d.open)m.push(d.id);sessionStorage.offen=JSON.stringify(m)}
  if(!d.open||!d.dataset.url||d.dataset.da)return;d.dataset.da=1;const i=$('.inhalt',d);i.textContent='Wird geladen …';
- try{i.innerHTML=await holen(d.dataset.url)}catch{i.textContent='Ging nicht. Zu- und wieder aufklappen.';delete d.dataset.da}},true);
+ if(!await fuellen(i,d.dataset.url))delete d.dataset.da},true);
 async function wahl(s){s.disabled=true;let ok=false;
  try{ok=(await fetch('/sprache',{method:'POST',body:new URLSearchParams({serie:s.dataset.serie,sprache:s.value})})).ok}catch{}
  s.disabled=false;if(!ok)alert('Nicht gespeichert');else document.querySelectorAll('select[data-serie=\"'+s.dataset.serie+'\"]').forEach(x=>x.value=s.value)}
 function suchen(f){const w=f.value.toLowerCase();document.querySelectorAll('#bestand [data-name]').forEach(x=>x.classList.toggle('weg',!x.dataset.name.includes(w)))}
 let lief=false;async function stand(){try{$('#stand').innerHTML=await holen('/stand')}catch{$('#stand').textContent='Keine Verbindung'}
  const l=!!$('#laeuft');if(lief&&!l)location.reload();lief=l;if(l)setTimeout(stand,5000)}
-stand();merk().forEach(i=>{const d=document.getElementById(i);if(d)d.open=true});"""
+stand();fuellen($('#plan'),'/plan');fuellen($('#bestand'),'/bestand');merk().forEach(i=>{const d=document.getElementById(i);if(d)d.open=true});"""
 
 def e(text):
     return html.escape(str(text), True)
@@ -728,8 +751,13 @@ def marks(kind, row):
     return {code: beside for code, beside in languages_of(kind, row).items() if code in ALWAYS}
 
 def show_marks(found):
-    return "".join("<span class='m%s'>%s</span>" % ("" if beside else " e", e(code.upper())) for code, beside in sorted(found.items())) \
-        or "<span class='m n'>ohne</span>"
+    """Beide Sprachen, auch was fehlt."""
+    return "".join("<span class='m%s'>%s</span>" % ({True: "", False: " e", None: " n"}[found.get(code)], code.upper()) for code in ALWAYS)
+
+def missing(kind, rows):
+    """Wie viele Untertitel noch fehlen, je Sprache. Extras zählen nicht, für die wird nie etwas geladen."""
+    found = [marks(kind, row) for row in rows if kind == "movie" or row["season"]]
+    return {code: sum(code not in some for some in found) for code in ALWAYS}, len(found)
 
 def by_day(entries, why):
     """Verlauf, je Tag zum Aufklappen, der letzte Tag ist offen."""
@@ -739,7 +767,7 @@ def by_day(entries, why):
     names = {time.strftime("%d.%m.", time.localtime(time.time() - 86400 * i)): n for i, n in ((1, "Gestern"), (0, "Heute"))}
     return "".join(fold(names.get(day, day), len(some), "".join(line(
         entry["titel"], "%s Uhr · %s · %s s" % (entry["zeit"][7:], why(entry), str(entry["sekunden"]).replace(".", ",")),
-        "<span class='m%s'>%s</span>" % ("" if entry["ergebnis"] in ("geladen", "schon da") else " n", e(entry["sprache"].upper())))
+        "<span class='m%s'>%s</span>" % (" w" if entry["ergebnis"] in ("geladen", "schon da") else " n", e(entry["sprache"].upper())))
         for entry in some), open_=i == 0) for i, (day, some) in enumerate(days.items())) or "<p>Noch nichts.</p>"
 
 def show_state():
@@ -759,36 +787,53 @@ def show_state():
 
 def show_plan():
     """Die nächsten zwanzig, so viele gehen etwa an einem Tag."""
-    rows = [line("%d. %s" % (i, video.title), why, show_marks({language: True}))
+    rows = [line("%d. %s" % (i, video.title), why, "<span class='m w'>%s</span>" % e(language.upper()))
             for i, (_, video, language, why) in enumerate(itertools.islice(coming_up(read_state()), 20), 1)]
     return "".join(rows) or "<p>Es ist alles geladen.</p>"
 
 def show_library():
-    episodes, series = library(300), sorted(all_series(), key=lambda s: s["title"].lower())
-    movies = sorted(all_movies(), key=lambda m: m.title.lower())
-    def summary(rows):
-        counts = {}
-        for row in rows:
-            for code in marks("episode", row):
-                counts[code] = counts.get(code, 0) + 1
-        return "%d Folgen %s" % (len(rows), "".join("<span class='m e'>%s %d</span>" % (e(c.upper()), n) for c, n in sorted(counts.items())))
-    return ("<p><span class=m>EN</span> als Datei &nbsp; " + ("<span class='m e'>EN</span> im Video. Erzwungene zählen nicht.</p>"
-            if forced_tracks() is not None else "Die im Video zählen noch nicht mit, dafür fehlt der Zugriff auf Bazarrs Datenbank.</p>")
-            + "<input placeholder='Serie oder Film suchen' oninput='suchen(this)'>"
-            + "<h3>Serien (%d)</h3>" % len(series)
-            + "".join(fold(s["title"], summary(episodes.get(s["sonarrSeriesId"], [])), "", url="/bestand?serie=%d" % s["sonarrSeriesId"],
-                           find_by=s["title"]) for s in series)
-            + "<h3>Filme (%d)</h3>" % len(movies)
-            + "".join("<div data-name='%s'>%s</div>" % (e(m.title.lower()), line(m.title, "", show_marks(marks("movie", m.row)))) for m in movies))
+    """Wo am meisten fehlt, steht oben, Fertiges unten."""
+    episodes, left = library(300), lambda counts: sum(counts[0].values())
+    series = [(s, missing("episode", episodes.get(s["sonarrSeriesId"], []))) for s in all_series()]
+    # Ohne Folgen ganz nach unten, da ist nichts auf dem Server.
+    series.sort(key=lambda one: (not one[1][1], -left(one[1]), one[0]["title"].lower()))
+    movies = [(m, missing("movie", [m.row])) for m in all_movies()]
+    movies.sort(key=lambda one: (-left(one[1]), one[0].title.lower()))
+    def row(s, counts):
+        (lacks, number), all_ = counts, len(ALWAYS) * counts[1]
+        if not number:
+            state = "noch keine Folgen"
+        elif not left(counts):
+            state = "<span class=fertig>fertig</span>"
+        else:
+            state = "<span class=fehlt>%s</span>" % " · ".join("%s fehlt %d" % (code.upper(), n) for code, n in lacks.items() if n)
+        return ("<details class=serie data-url='/bestand?serie=%d' data-name='%s'><summary><span>%s</span><i>%s</i>%s</summary><div class=inhalt></div></details>" % (
+            s["sonarrSeriesId"], e(s["title"].lower()), e(s["title"]), state,
+            "<div class=balken><u style='width:%d%%'></u></div>" % (100 * (all_ - left(counts)) // all_) if number else ""))
+    done = lambda some: sum(bool(counts[1]) and not left(counts) for _, counts in some)
+    return ("<input type=search aria-label='Serie oder Film suchen' placeholder='Serie oder Film suchen' oninput='suchen(this)'>"
+            + "<div class=legende><span><span class=m>EN</span>als Datei</span>"
+            + ("<span><span class='m e'>EN</span>im Video</span>" if forced_tracks() is not None else "")
+            + "<span><span class='m n'>EN</span>fehlt</span></div>"
+            + ("" if forced_tracks() is not None else "<p>Die im Video zählen noch nicht mit, dafür fehlt der Zugriff auf Bazarrs Datenbank.</p>")
+            + "<h3>Serien · %d von %d fertig</h3>" % (done(series), sum(bool(counts[1]) for _, counts in series))
+            + "".join(row(*one) for one in series)
+            + "<h3>Filme · %d von %d fertig</h3>" % (done(movies), len(movies))
+            + "".join("<div class=z data-name='%s'><div>%s</div><div class=r>%s</div></div>" % (e(m.title.lower()), e(m.title), show_marks(marks("movie", m.row)))
+                      for m, _ in movies))
 
 def show_series(series_id):
     seasons = {}
     for row in library(300).get(series_id, []):
         seasons.setdefault(row["season"], []).append(row)
+    def state(rows):
+        found = [marks("episode", row) for row in rows]
+        return "".join("<span class='m%s'>%s %d/%d</span>" % (" e" if n == len(rows) else " n", code.upper(), n, len(rows))
+                                                  for code in ALWAYS for n in [sum(code in some for some in found)])
     return ("<div class=z><div>Sprache, wenn angefangen</div><div class=r>%s</div></div>" % language_choice(read_state(), str(series_id))
-            + "".join(fold("Staffel %d" % season if season else "Extras", "%d von %d mit Untertitel" % (sum(bool(marks("episode", row)) for row in rows), len(rows)),
+            + "".join(fold("Staffel %d" % season if season else "Extras", state(rows),
                            "".join(line("%d. %s" % (row["episode"], row["title"]), "", show_marks(marks("episode", row))) for row in rows))
-                      for season, rows in seasons.items()))
+                      for season, rows in sorted(seasons.items(), key=lambda one: one[0] or 10000)))
 
 def show_begun(state):
     where = lambda seen: "S%02dE%02d" % (seen["staffel"], seen["folge"])
@@ -806,17 +851,18 @@ def page():
     reason = lambda entry: "Vorrat" if entry["grund"] == "Abend" else entry["grund"]
     result = lambda entry: RESULTS.get(entry["ergebnis"], entry["ergebnis"])
     return ("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-            "<title>Plezy Untertitel</title><style>" + STYLE + "</style><h1>Plezy Untertitel</h1><div id=stand><p>Wird geladen …</p></div>"
+            "<title>Plezy Untertitel</title><style>" + STYLE + "</style><h1>Plezy Untertitel</h1><main>"
+            "<div id=mitte><section class=karte><div id=stand><p>Wird geladen …</p></div>"
             "<div class=leiste><form method=post action=/abend><button>Jetzt auf Vorrat laden</button></form>"
             "<label>Standardsprache " + language_choice(state, "standard") + "</label></div>"
-            "<p>Die Sprache gilt für Angefangenes und neue Filme. Alles andere kommt nach und nach auf Deutsch und Englisch.</p>"
-            + fold("Angefangen und geschaut", len(state["serien"]) + min(len(state["filme"]), 30), show_begun(state), "angefangen")
-            + fold("Als Nächstes dran", "", "", "plan", "/plan")
+            "<p>Die Sprache gilt für Angefangenes und neue Filme. Alles andere kommt nach und nach auf Deutsch und Englisch.</p></section>"
             + fold("Heruntergeladen", len(loaded), by_day(loaded, reason), "geladen")
+            + fold("Angefangen und geschaut", len(state["serien"]) + min(len(state["filme"]), 30), show_begun(state), "angefangen")
             + fold("Angefragt", len(asked), by_day(asked, result), "angefragt")
             + fold("Auf Vorrat gesucht, nichts gefunden", len(missed), by_day(missed, reason), "leer")
-            + fold("Alles auf dem Server", "", "", "bestand", "/bestand")
-            + "<script>" + SCRIPT + "</script></html>")
+            + "</div><div id=links><section class=karte><div class=kopf><h2>Als Nächstes dran</h2></div><div id=plan><p>Wird geladen …</p></div></section></div>"
+            "<div id=rechts><section class=karte><div class=kopf><h2>Alles auf dem Server</h2></div><div id=bestand><p>Wird geladen …</p></div></section></div>"
+            "</main><script>" + SCRIPT + "</script></html>")
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self, code, body="", kind="text/plain; charset=utf-8", extra=()):
