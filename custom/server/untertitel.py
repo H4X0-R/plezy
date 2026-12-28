@@ -792,17 +792,16 @@ def show_plan():
     return "".join(rows) or "<p>Es ist alles geladen.</p>"
 
 def show_library():
-    """Wo am meisten fehlt, steht oben, Fertiges unten."""
+    """Wo am meisten fehlt, steht oben, Fertiges unten. Serien ohne Folgen nicht."""
     episodes, left = library(300), lambda counts: sum(counts[0].values())
-    series = [(s, missing("episode", episodes.get(s["sonarrSeriesId"], []))) for s in all_series()]
-    # Ohne Folgen ganz nach unten, da ist nichts auf dem Server.
+    series = [(s, missing("episode", episodes[s["sonarrSeriesId"]])) for s in all_series() if episodes.get(s["sonarrSeriesId"])]
     series.sort(key=lambda one: (not one[1][1], -left(one[1]), one[0]["title"].lower()))
     movies = [(m, missing("movie", [m.row])) for m in all_movies()]
     movies.sort(key=lambda one: (-left(one[1]), one[0].title.lower()))
     def row(s, counts):
         (lacks, number), all_ = counts, len(ALWAYS) * counts[1]
         if not number:
-            state = "noch keine Folgen"
+            state = "nur Extras"
         elif not left(counts):
             state = "<span class=fertig>fertig</span>"
         else:
