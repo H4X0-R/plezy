@@ -28,10 +28,11 @@ import 'track_sheet.dart';
 /// Custom fork: the player's menu for sound and subtitles, cut down to the
 /// languages. Every pick closes it at once.
 ///
-/// Where subtitles can be searched for, a language stands for the one from the
-/// internet: the file fetched before, or else the best to be found. What came
-/// with the video is on the search page ([SubtitleSearchSheet]). "Weitere" has
-/// all sound tracks with their details ([TrackSheet]).
+/// A subtitle language stands for the one that came with the video, or else the
+/// file fetched before, or else, for two languages, the best the internet has.
+/// One for the foreign parts only never stands for its language. The others are
+/// on the search page ([SubtitleSearchSheet]). "Weitere" has all sound tracks
+/// with their details ([TrackSheet]).
 class ShortTrackSheet extends StatefulWidget {
   const ShortTrackSheet({super.key, required this.player, required this.trackControlsState});
 
@@ -56,7 +57,7 @@ class _ShortTrackSheetState extends State<ShortTrackSheet> {
   /// The languages offered from the internet, in this order.
   late final List<String> _languages = {LocaleSettings.currentLocale.languageCode, 'en'}.toList();
 
-  /// Those of [_languages] not here as a file that were searched for.
+  /// Those of [_languages] not here yet that were searched for.
   final Set<String> _searched = {};
 
   /// Those of them the internet has nothing for.
@@ -165,12 +166,10 @@ class _ShortTrackSheetState extends State<ShortTrackSheet> {
 
   ({Widget heading, Widget list, Widget? button}) _subtitleColumn(List<ShortTrack> tracks, TrackSelection selection) {
     final searches = _searches;
-    final found = shortTrackList([
-      for (final track in tracks)
-        if (track.external || !searches) track,
-    ], first: _languages);
+    // All of them, for what is left out here is hard to find.
+    final found = shortTrackList(tracks, first: _languages, limit: searches ? null : 4);
     ShortTrack? inLanguage(String code) => found.where((track) => track.languageCode == code).firstOrNull;
-    // Those not there as a file yet, with what picking them does.
+    // Those not there yet, with what picking them does.
     final online = <String, VoidCallback>{
       if (searches)
         for (final language in _languages)
@@ -333,7 +332,7 @@ class _ShortTrackSheetState extends State<ShortTrackSheet> {
         languageCode: _code(track.languageCode) ?? _code(track.language),
         label: label.primary,
         detail: label.secondary,
-        special: track.forced || titleSaysForced(track.title) || titleSaysForced(track.displayTitle),
+        special: track.forced || isForcedSubtitle([track.title, track.displayTitle]),
         external: track.isExternal,
         selected: selected,
         select: () => state.onSwitchSubtitle!(PlaybackSourceSubtitleChoice.source(track.id)),
@@ -362,7 +361,7 @@ class _ShortTrackSheetState extends State<ShortTrackSheet> {
         languageCode: _code(track.language),
         label: label.primary,
         detail: label.secondary,
-        special: track.isForced || titleSaysForced(track.title),
+        special: track.isForced || isForcedSubtitle([track.title]),
         external: track.isExternal,
         selected: track.id == playing,
         select: () {

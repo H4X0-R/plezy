@@ -16,7 +16,7 @@ void main() {
     );
   }
 
-  List<String> labels(List<ShortTrack> tracks, {List<String> first = const ['de', 'en'], int limit = 4}) => [
+  List<String> labels(List<ShortTrack> tracks, {List<String> first = const ['de', 'en'], int? limit = 4}) => [
     for (final row in shortTrackList(tracks, first: first, limit: limit)) row.label,
   ];
 
@@ -38,11 +38,10 @@ void main() {
       expect(labels([track('de', 'one'), track('de', 'two', selected: true)]), ['two']);
     });
 
-    test('else the file added last', () {
-      expect(
-        labels([track('de', 'inside'), track('de', 'older', external: true), track('de', 'newer', external: true)]),
-        ['newer'],
-      );
+    test('else the first that came with the video, then the file added last', () {
+      final files = [track('de', 'older', external: true), track('de', 'newer', external: true)];
+      expect(labels([...files, track('de', 'inside'), track('de', 'second')]), ['inside']);
+      expect(labels([...files, track('de', 'forced', special: true)]), ['newer']);
     });
 
     test('commentaries never stand for a language, even while they play', () {
@@ -56,6 +55,7 @@ void main() {
       ];
       expect(labels(tracks), ['de', 'fr', 'it', 'pl']);
       expect(labels(tracks.sublist(0, 4)), ['fr', 'it', 'es', 'pl']);
+      expect(labels(tracks, limit: null), ['de', 'fr', 'it', 'es', 'pl']);
     });
 
     test('tracks without a language are told apart by their label', () {
@@ -70,6 +70,13 @@ void main() {
     for (final title in [null, 'Deutsch AC3 5.1', 'Adaptation', 'Surround']) {
       expect(isSpecialAudio(title), isFalse, reason: title);
     }
+  });
+
+  test('knows a subtitle for the foreign parts only by its title', () {
+    for (final title in ['forced', 'Deutsch (forced)', 'GER FORCED SRT', 'Deutsch (Erzwungen)']) {
+      expect(isForcedSubtitle([null, title]), isTrue, reason: title);
+    }
+    expect(isForcedSubtitle([null, 'FULL', 'SDH (PGS)', 'unforced']), isFalse);
   });
 
   group('OnlineSubtitles', () {

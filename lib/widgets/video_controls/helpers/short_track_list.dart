@@ -1,4 +1,5 @@
 import '../../../utils/language_codes.dart';
+import '../../../utils/track_label_builder.dart';
 
 /// Custom fork: a track as the short menu sees it.
 class ShortTrack {
@@ -51,10 +52,14 @@ final _specialAudio = RegExp(
   caseSensitive: false,
 );
 
-/// One track for each language, at most [limit]: the languages in [first] at
-/// the top, the others as in the file. The track that plays is always among
-/// them, unless it is a special one.
-List<ShortTrack> shortTrackList(List<ShortTrack> tracks, {List<String> first = const [], int limit = 4}) {
+/// Whether one of [titles] tells of a subtitle for the foreign parts only.
+bool isForcedSubtitle(Iterable<String?> titles) =>
+    titles.any((title) => titleSaysForced(title) || (title ?? '').toLowerCase().contains('erzwungen'));
+
+/// One track for each language, at most [limit] unless null: the languages in
+/// [first] at the top, the others as in the file. The track that plays is
+/// always among them, unless it is a special one.
+List<ShortTrack> shortTrackList(List<ShortTrack> tracks, {List<String> first = const [], int? limit = 4}) {
   final groups = <String, List<ShortTrack>>{};
   for (final track in tracks) {
     if (!track.special) groups.putIfAbsent(track._group, () => []).add(track);
@@ -66,16 +71,16 @@ List<ShortTrack> shortTrackList(List<ShortTrack> tracks, {List<String> first = c
       if (!first.contains(key)) key,
   ];
   final rows = [for (final key in keys) _forLanguage(groups[key]!)];
-  if (rows.length <= limit) return rows;
+  if (limit == null || rows.length <= limit) return rows;
   final playing = rows.indexWhere((track) => track.selected);
   return [...rows.take(playing < limit ? limit : limit - 1), if (playing >= limit) rows[playing]];
 }
 
-/// The one that plays; else the file added last, which is the viewer's latest
-/// choice; else the first.
+/// The one that plays; else the first that came with the video; else the file
+/// added last, which is the viewer's latest choice.
 ShortTrack _forLanguage(List<ShortTrack> tracks) {
   for (final track in tracks) {
     if (track.selected) return track;
   }
-  return tracks.lastWhere((track) => track.external, orElse: () => tracks.first);
+  return tracks.firstWhere((track) => !track.external, orElse: () => tracks.last);
 }

@@ -36,6 +36,7 @@ const _inside = [
   SubtitleTrack(id: '4', language: 'ger', title: 'Deutsch erzwungen', isForced: true),
   SubtitleTrack(id: '5', language: 'eng', title: 'English PGS'),
 ];
+const _secondInside = SubtitleTrack(id: '8', language: 'eng', title: 'English SDH');
 const _downloaded = SubtitleTrack(id: '6', language: 'ger', title: 'Film.srt', isExternal: true);
 const _downloadedLater = SubtitleTrack(id: '7', language: 'ger', title: 'Later.srt', isExternal: true);
 
@@ -174,7 +175,7 @@ void main() {
       expect(tester.getRect(button).bottom, bottom, reason: label);
     }
     expect(isOn(tester), isFalse);
-    expect(searched, ['de', 'en']);
+    expect(searched, ['de'], reason: 'English is in the file, German only for the foreign parts');
     // The languages stand level with those on the left.
     expect(tester.getCenter(find.text('Deutsch').first).dy, tester.getCenter(find.text('Deutsch').last).dy);
   });
@@ -207,13 +208,42 @@ void main() {
   testWidgets('one fetched before is used again, without a search', (tester) async {
     final player = await open(tester, subtitles: [..._inside, _downloaded]);
     expect(column(tester, right: true), ['Untertitel', 'Deutsch', 'Englisch', 'Untertitel suchen']);
-    expect(searched, ['en']);
+    expect(searched, isEmpty);
 
     await tester.tap(find.text('Deutsch').last);
     await tester.pumpAndSettle();
 
     expect(player.pickedSubtitles, ['6']);
     expect(find.byType(ShortTrackSheet), findsNothing);
+  });
+
+  testWidgets('one from the file goes before all others, and none is left out', (tester) async {
+    final wanted = <String>[];
+    final player = await open(
+      tester,
+      controls: state(onDownload: (_, {required languageCode, required id}) => wanted.add(id)),
+      subtitles: [
+        const SubtitleTrack(id: '9', language: 'eng', title: 'Film.en.srt', isExternal: true),
+        ..._inside,
+        for (final (index, code) in ['fre', 'spa', 'ita', 'pol'].indexed)
+          SubtitleTrack(id: '${20 + index}', language: code),
+      ],
+    );
+    expect(column(tester, right: true), [
+      'Untertitel',
+      'Deutsch',
+      'Englisch',
+      'Französisch',
+      'Spanisch',
+      'Italienisch',
+      'Polnisch',
+      'Untertitel suchen',
+    ]);
+
+    await tester.tap(find.text('Englisch').last);
+    await tester.pumpAndSettle();
+    expect(player.pickedSubtitles, ['5']);
+    expect(wanted, isEmpty);
   });
 
   testWidgets('the switch turns them off, and the same one on again', (tester) async {
@@ -240,14 +270,19 @@ void main() {
     online = {'en': online['en']!};
     item++;
     final wanted = <String>[];
-    await open(tester, controls: state(onDownload: (_, {required languageCode, required id}) => wanted.add(id)));
+    Future<void> openForced() => open(
+      tester,
+      controls: state(onDownload: (_, {required languageCode, required id}) => wanted.add(id)),
+      subtitles: [_inside.first],
+    );
+    await openForced();
     await tester.tap(find.text('Untertitel'));
     await tester.pumpAndSettle();
     expect(wanted, ['en']);
 
     online = {};
     item++;
-    await open(tester, controls: state(onDownload: (_, {required languageCode, required id}) => wanted.add(id)));
+    await openForced();
     await tester.tap(find.text('Untertitel'));
     await tester.pumpAndSettle();
     expect(wanted, ['en']);
@@ -257,7 +292,11 @@ void main() {
   testWidgets('says so where the internet has none', (tester) async {
     online = {'de': online['de']!};
     var asked = 0;
-    await open(tester, controls: state(onDownload: (_, {required languageCode, required id}) => asked++));
+    await open(
+      tester,
+      controls: state(onDownload: (_, {required languageCode, required id}) => asked++),
+      subtitles: [_inside.first],
+    );
 
     expect(find.text('Keine gefunden'), findsOneWidget);
     await tester.tap(find.text('Englisch').last);
@@ -281,7 +320,7 @@ void main() {
   });
 
   testWidgets('the search page has the subtitles of the file, by language', (tester) async {
-    final player = await open(tester, subtitles: [..._inside, _downloaded, _downloadedLater]);
+    final player = await open(tester, subtitles: [..._inside, _secondInside, _downloaded, _downloadedLater]);
 
     await tester.tap(find.text('Untertitel suchen'));
     await tester.pumpAndSettle();
@@ -289,17 +328,16 @@ void main() {
     expect(find.text('Aus der Datei'), findsOneWidget);
     expect(find.text('Schon geladen'), findsNothing);
     expect(find.text('Aus dem Internet'), findsOneWidget);
-    expect(find.textContaining('PGS'), findsOneWidget);
+    expect(find.textContaining('SDH'), findsOneWidget);
+    expect(find.textContaining('PGS'), findsNothing, reason: 'stands for English in the menu already');
     expect(find.textContaining('erzwungen'), findsNothing);
 
     await tester.tap(find.text('Englisch').first);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'Deutsch');
-    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, 'Deutsch'));
     await tester.pumpAndSettle();
     expect(find.textContaining('erzwungen'), findsOneWidget);
-    expect(find.textContaining('PGS'), findsNothing);
+    expect(find.textContaining('SDH'), findsNothing);
     // The later one stands for German in the menu already.
     expect(find.text('Schon geladen'), findsOneWidget);
     expect(find.textContaining('Film.srt'), findsOneWidget);
@@ -312,7 +350,7 @@ void main() {
   });
 
   testWidgets('a button is ticked while something behind it plays', (tester) async {
-    await open(tester, audio: _audio.last, subtitle: _inside.last);
+    await open(tester, audio: _audio.last, subtitle: _inside.first);
 
     expect(tick('Weitere'), findsOneWidget);
     expect(tick('Untertitel suchen'), findsOneWidget);

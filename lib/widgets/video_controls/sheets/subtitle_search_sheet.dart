@@ -168,12 +168,14 @@ class _SubtitleSearchSheetState extends State<SubtitleSearchSheet> with Controll
     }
   }
 
-  /// Custom fork: the ones of the language searched for, and those that do not
-  /// say theirs.
+  /// Custom fork: the ones of the language searched for, and those that cannot
+  /// be searched for or do not say theirs.
   List<ShortTrack> get _present => [
     for (final external in [true, false])
       for (final track in widget.present)
-        if (track.external == external && (track.languageCode == null || track.languageCode == _languageCode)) track,
+        if (track.external == external &&
+            (track.languageCode == _languageCode || !_searchLanguages.contains(track.languageCode)))
+          track,
   ];
 
   void _focusFirstRow() => _present.isEmpty ? _focusFirstResult() : _firstPresentFocusNode.requestFocus();
