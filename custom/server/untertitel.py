@@ -816,8 +816,9 @@ LANGUAGES = {"de": "Deutsch", "en": "Englisch"}
 PROVIDERS = {"opensubtitlescom": "OpenSubtitles", "subdl": "SubDL", "subsource": "SubSource"}
 # So viel geben die kostenlosen Konten am Tag her, nur für die Anzeige.
 LIMITS = {"opensubtitlescom": 20, "subdl": 50}
-# Hier zählt jede Anfrage, nicht der Download. Ein Untertitel braucht mehrere.
-REQUESTS = {"subsource": "7.200 Anfragen am Tag"}
+# SubSource zählt Anfragen statt Downloads.
+WINDOWS = (("Minute", 60, 60), ("Stunde", 3600, 1800), ("Tag", 86400, 7200))
+SUBSOURCE_SINCE = "28.12.2026 23:12"
 RESULTS = {"geladen": "geladen", "schon da": "war schon da", "keiner": "nichts gefunden", "limit": "Tageslimit erreicht",
            "pause": "Anbieter machen Pause", "bazarr": "Bazarr antwortet nicht", "kennt-ich-nicht": "Video nicht erkannt"}
 
@@ -861,7 +862,7 @@ summary i{font-style:normal;font-weight:400;font-size:13px;color:var(--leise);ma
 .balken{flex:0 0 100%;height:4px;border-radius:4px;background:#333b49;overflow:hidden}
 .balken u{display:block;height:100%;background:var(--gruen)}.fertig{color:var(--gruen)}.weg{display:none}
 .anbieter{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;background:var(--innen);border-radius:12px;padding:10px 14px;margin:6px 0}.anbieter b{flex:1}
-.anbieter span{font-size:14px}.anbieter .m{font-size:11px;margin:0}.anbieter small{flex:1 1 100%}.voll{background:var(--rot)!important}
+.anbieter span{font-size:14px}.anbieter .m{font-size:11px;margin:0}.fenster{flex:1 1 100%;display:grid;grid-template-columns:repeat(3,1fr);gap:12px;font-size:13px;color:var(--leise)}.fenster span{display:block;color:var(--text);font-variant-numeric:tabular-nums;margin-bottom:5px}.voll{background:var(--rot)!important}
 @media(max-width:1199px){#plan{max-height:70vh;overflow-y:auto}}
 @media(min-width:800px){main{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#links{grid-column:1}#mitte{grid-column:1}#rechts{grid-column:2;grid-row:1/span 2}}
 @media(min-width:1200px){body{height:100vh;display:flex;flex-direction:column;padding:20px 24px 0}
@@ -965,7 +966,40 @@ def by_day(entries, why):
         "<span class='m%s'>%s</span>" % (" w" if entry["ergebnis"] in ("geladen", "schon da") else " n", e(entry["sprache"].upper())))
         for entry in some), open_=i == 0) for i, (day, some) in enumerate(days.items())) or "<p>Noch nichts.</p>"
 
-def show_limits(loaded):
+def moment(when):
+    """Der Zeitpunkt zu 28.12. 23:12. Das Jahr steht nicht dabei, es ist das letzte passende."""
+    year = time.localtime().tm_year
+    try:
+        then = time.mktime(time.strptime("%s %d" % (when, year), "%d.%m. %H:%M %Y"))
+        return then if then < time.time() + 86400 else time.mktime(time.strptime("%s %d" % (when, year - 1), "%d.%m. %H:%M %Y"))
+    except ValueError:
+        return 0
+
+def subsource_requests(entries):
+    """Geschätzt, Bazarr verrät es nicht: je Suche eine Anfrage, je Download noch
+    eine, dazu alle 6 Stunden eine je Staffel oder Film. Als Zeitpunkt und Anzahl."""
+    since, asked, found = time.mktime(time.strptime(SUBSOURCE_SINCE, "%d.%m.%Y %H:%M")), {}, []
+    for entry in reversed(entries):
+        then = moment(entry["zeit"])
+        if then < max(since, time.time() - 86400) or entry["ergebnis"] not in ("geladen", "keiner"):
+            continue
+        number, about = 1 + (entry.get("von") == "subsource"), re.sub(r"E\d+$", "", entry["titel"])
+        if then - asked.get(about, 0) > 6 * 3600:
+            asked[about] = then
+            number += 1
+        found.append((then, number))
+    return found
+
+def show_windows(entries):
+    found, now, bars = subsource_requests(entries), time.time(), []
+    for name, seconds, most in WINDOWS:
+        # Die Liste kennt nur volle Minuten.
+        number = sum(some for then, some in found if then > now - max(seconds, 60))
+        bars.append("<div>%s<span>≈ %s / %s</span><div class=balken><u class='%s' style='width:%d%%'></u></div></div>" % (
+            name, *("{:,}".format(n).replace(",", ".") for n in (number, most)), "voll" if number >= most else "", min(100, 100 * number // most)))
+    return "<div class=fenster>%s</div>" % "".join(bars)
+
+def show_limits(loaded, entries):
     """Je Anbieter, was er heute hergab und ob er noch etwas hergibt."""
     try:
         found = providers()
@@ -983,7 +1017,7 @@ def show_limits(loaded):
             e(PROVIDERS.get(name, name)), "%d von %d" % (number, most) if most else "%d geladen" % number,
             "e" if free is True else "n", "frei" if free is True else "am Limit" if full else "macht Pause",
             "<div class=balken><u class='%s' style='width:%d%%'></u></div>" % ("voll" if full else "", share) if most or full
-            else "<small>%s</small>" % REQUESTS[name] if name in REQUESTS else ""))
+            else show_windows(entries) if name == "subsource" else ""))
     return "<h3>Tageslimit</h3>" + ("".join(rows) or "<p>In Bazarr ist kein Anbieter eingeschaltet.</p>")
 
 def show_state():
@@ -992,7 +1026,7 @@ def show_state():
     asked = sum(entry["grund"] == "Anfrage" for entry in loaded)
     tile = lambda head, text: "<div><span>%s</span><b>%s</b></div>" % (e(head), e(text))
     return ("<div class=kacheln>" + tile("Heute geladen", len(loaded)) + tile("Davon angefragt", asked) + tile("Nächster Lauf", AT) + "</div>"
-            + show_limits(loaded)
+            + show_limits(loaded, state["liste"])
             + ("<div id=laeuft data-offen='%s'><b>Es wird gerade geladen …</b><small>%s</small>%s</div>" % (
                 e(" ".join(wishes)), e("%s · noch %d" % (wish_now["titel"], wish_now["offen"]) if wish_now["titel"] else ""),
                 "<button onclick='stopp(this)'>Abbrechen</button>" if wishes else "") if wishes or evening_lock.locked() else "")
