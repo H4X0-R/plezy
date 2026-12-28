@@ -39,7 +39,7 @@ def read_state():
     except (OSError, ValueError):
         state = {}
     for key, empty in (("serien", {}), ("filme", {}), ("sprachen", {}), ("wahl", {}),
-                       ("nichts", {}), ("liste", []), ("abend", ""), ("plex", "")):
+                       ("nichts", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("plex", "")):
         state.setdefault(key, empty)
     # Bis Ende 2026 stand die Sprache bei der Serie.
     for key, seen in state["serien"].items():
@@ -668,6 +668,84 @@ def run_evening():
         finally:
             evening_lock.release()
 
+# Auf Knopfdruck ------------------------------------------------------
+# Die Knöpfe auf der Übersicht laden alles, was dort auf Deutsch und Englisch
+# fehlt, auch wozu es gestern nichts gab. Ein Auftrag nach dem anderen.
+
+WISH = re.compile(r"(film|serie)-\d+|(staffel|folge)-\d+-\d+")
+wishes, wish_lock, wish_now = [], threading.Lock(), {"titel": "", "offen": 0, "stopp": False}
+
+def videos_of(wish):
+    """Name und Videos zu film-Id, serie-Id, staffel-Id-Nummer oder folge-Id-Folgenid."""
+    kind, first, *more = wish.split("-")
+    if kind == "film":
+        some = [movie for movie in all_movies() if movie.id == int(first)]
+        return some[0].title if some else "", some
+    series = next((one for one in all_series() if one["sonarrSeriesId"] == int(first)), None)
+    if series is None:
+        return "", []
+    rows = library().get(int(first), [])
+    rows = [row for row in rows if (row["season"] > 0 if kind == "serie" else row["season"] == int(more[0]) if kind == "staffel"
+                                    else row["sonarrEpisodeId"] == int(more[0]))]
+    some = [Episode(row, series) for row in rows]
+    if kind == "folge" and some:
+        return some[0].title, some
+    return series["title"] + (" Staffel " + more[0] if kind == "staffel" else ""), some
+
+def fulfil(wish):
+    name, videos = videos_of(wish)
+    jobs = [(video, language) for video in videos for language in ALWAYS if not has(video, language)]
+    loaded, missed, ended = 0, 0, ""
+    if jobs and limit_reached():
+        # Vielleicht ist der neue Tag schon da, wie auf Anfrage.
+        bazarr("providers", {"action": "reset"}, "POST")
+    for i, (video, language) in enumerate(jobs):
+        if wish_now["stopp"]:
+            ended = "abgebrochen"
+            break
+        wish_now.update(titel="%s %s" % (video.title, language.upper()), offen=len(jobs) - i)
+        start, by, problem = time.monotonic(), "", None
+        try:
+            video.again()
+            if has(video, language):
+                continue
+            by, result = load(video, language).get("von", ""), "geladen"
+            loaded += 1
+        except Problem as e:
+            problem, result = e, str(e)
+        note(video.title, language, result, "Knopf", time.monotonic() - start, by)
+        if result == "keiner":
+            missed += 1
+            if problem.sure:
+                key = "%s %s %s" % (video.kind, video.id, language)
+                change_state(lambda s: s["nichts"].__setitem__(key, time.time()))
+        elif problem:
+            ended = RESULTS.get(result, result)
+            break
+    said = ", ".join(["%d geladen" % loaded] + (["%d nicht gefunden" % missed] if missed else []) + ([ended] if ended else []))
+    change_state(lambda s: s.__setitem__("knopf", "%s: %s" % (name or "unbekannt", said if jobs else "fehlt nichts")))
+
+def run_wishes():
+    """Arbeitet ab, was angeklickt wurde. Der Auftrag bleibt bis zum Ende in der Liste."""
+    with wish_lock:
+        while wishes:
+            try:
+                fulfil(wishes[0])
+            except Exception as e:
+                print("Auftrag abgebrochen:", wishes[0], repr(e), flush=True)
+                change_state(lambda s: s.__setitem__("knopf", "Bazarr antwortet nicht"))
+            finally:
+                wishes.pop(0)
+                if wish_now["stopp"]:
+                    wishes.clear()
+                wish_now.update(titel="", offen=0, stopp=False)
+
+def wish_clerk():
+    while True:
+        if wishes:
+            run_wishes()
+        time.sleep(0.3)
+
 def clock():
     done = None
     while True:
@@ -699,7 +777,7 @@ def renew(mine):
             print("Neue Fassung nicht brauchbar, die alte läuft weiter:", repr(e), flush=True)
             mine = now
             continue
-        for lock in (evening_lock, load_lock, heard_lock, state_lock):
+        for lock in (evening_lock, wish_lock, load_lock, heard_lock, state_lock):
             lock.acquire()
         print("Neue Fassung da, Neustart", flush=True)
         time.sleep(1)
@@ -728,7 +806,13 @@ input{width:100%;margin:4px 0 0;padding:9px 12px}:focus-visible{outline:2px soli
 .kacheln{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.kacheln div{background:var(--innen);border-radius:12px;padding:11px 12px}
 .kacheln b{display:block;font-size:20px}.kacheln span,small{color:var(--leise);font-size:13px}
 .leiste{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-top:14px}
-#laeuft{background:#173526;border-radius:10px;padding:9px 12px}#laeuft b{color:#7fe0b0}
+#laeuft{background:#173526;border-radius:12px;padding:10px 14px;margin:12px 0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}#laeuft b{color:#7fe0b0}
+#laeuft small{flex:1 1 100%;order:3;color:#a9cdbb}#laeuft button{margin-left:auto;padding:5px 12px;font-size:13px;background:#2b4a3a}
+.lade{flex:none;width:32px;height:32px;padding:0;border-radius:9px;background:#2d63dd center/18px no-repeat;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11m-5-5 5 5 5-5M5 20h14'/%3E%3C/svg%3E")}
+.lade:hover{background-color:#3b72ee}.lade.da{background-color:transparent;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2335c07f' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 13 4.5 4.5L19 7.5'/%3E%3C/svg%3E")}
+.lade.an{background-image:none;background-color:#26416f;cursor:default;position:relative}.lade.an::after{content:"";position:absolute;inset:8px;border:2px solid #fff;border-right-color:transparent;border-radius:50%;animation:dreh .8s linear infinite}
+@keyframes dreh{to{transform:rotate(1turn)}}summary>.lade{order:-1}.z>.lade+div{flex:1;min-width:0}
+@media(max-width:799px){.karte{padding:12px}.serie,.serie details{padding:0 8px}.serie summary{flex-wrap:wrap}.serie summary>span:not(.lade){flex:1 0 auto;max-width:calc(100% - 60px)}.serie summary i{margin-left:auto}}
 details{border-radius:12px}#links>details{background:var(--karte);border:1px solid var(--rand);border-radius:16px;margin-top:12px;padding:0 16px}
 summary{cursor:pointer;padding:11px 0;font-weight:600;display:flex;align-items:center;gap:8px;list-style:none}summary::-webkit-details-marker{display:none}
 summary::before{content:"";flex:none;width:7px;height:7px;border:solid var(--leise);border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s}
@@ -741,7 +825,7 @@ summary i{font-style:normal;font-weight:400;font-size:13px;color:var(--leise);ma
 .m.e{background:none;color:var(--gruen)}.m.n{background:none;border:1px dashed #6d4448;color:var(--rot)}.m.w{background:#2d63dd;border-color:#2d63dd;color:#fff}
 .legende{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--leise);margin:10px 0 0}.legende .m{margin:0 5px 0 0}
 .serie{background:var(--innen);margin:6px 0;padding:0 12px}.serie details{background:#272d39}.serie .z{border-color:#363e4d}
-.serie>summary{flex-wrap:wrap}.serie>summary>span{flex:1;min-width:0}.serie>summary i{margin:0}.balken{flex:0 0 100%;height:4px;border-radius:4px;background:#333b49;overflow:hidden}
+.serie>summary{flex-wrap:wrap}.serie>summary>span:not(.lade){flex:1;min-width:0}.serie>summary i{margin:0}.balken{flex:0 0 100%;height:4px;border-radius:4px;background:#333b49;overflow:hidden}
 .balken u{display:block;height:100%;background:var(--gruen)}.fehlt{color:var(--rot)}.fertig{color:var(--gruen)}.weg{display:none}
 .anbieter{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;background:var(--innen);border-radius:12px;padding:10px 14px;margin:6px 0}.anbieter b{flex:1}
 .anbieter span{font-size:14px}.anbieter .m{font-size:11px;margin:0}.voll{background:var(--rot)!important}
@@ -757,26 +841,38 @@ async function fuellen(i,u){try{i.innerHTML=await holen(u);return 1}catch{i.text
 document.addEventListener('toggle',async e=>{const d=e.target;
  if(d.id){const m=merk().filter(x=>x!=d.id);if(d.open)m.push(d.id);sessionStorage.offen=JSON.stringify(m)}
  if(!d.open||!d.dataset.url||d.dataset.da)return;d.dataset.da=1;const i=$('.inhalt',d);i.textContent='Wird geladen …';
- if(!await fuellen(i,d.dataset.url))delete d.dataset.da},true);
+ if(!await fuellen(i,d.dataset.url))delete d.dataset.da;warten()},true);
 async function wahl(s){s.disabled=true;let ok=false;
  try{ok=(await fetch('/sprache',{method:'POST',body:new URLSearchParams({serie:s.dataset.serie,sprache:s.value})})).ok}catch{}
  s.disabled=false;if(!ok)alert('Nicht gespeichert');else document.querySelectorAll('select[data-serie=\"'+s.dataset.serie+'\"]').forEach(x=>x.value=s.value)}
 function suchen(f){const w=f.value.toLowerCase();document.querySelectorAll('#bestand [data-name]').forEach(x=>x.classList.toggle('weg',!x.dataset.name.includes(w)))}
-let lief=false;async function stand(){try{$('#stand').innerHTML=await holen('/stand')}catch{$('#stand').textContent='Keine Verbindung'}
- const l=!!$('#laeuft');if(lief&&!l)location.reload();lief=l;if(l)setTimeout(stand,5000)}
-stand();fuellen($('#plan'),'/plan');fuellen($('#bestand'),'/bestand');merk().forEach(i=>{const d=document.getElementById(i);if(d)d.open=true});"""
+const warten=()=>{const o=($('#laeuft')?.dataset.offen||'').split(' ');document.querySelectorAll('.lade[data-was]').forEach(b=>b.classList.toggle('an',o.includes(b.dataset.was)))};
+async function neu(){const r=$('#rechts'),oben=[r.scrollTop,scrollY],such=$('#bestand input')?.value||'',auf={};
+ document.querySelectorAll('#bestand .serie[open]').forEach(d=>auf[d.dataset.url]=[...d.querySelectorAll('details')].map(x=>x.open));
+ try{const s=new DOMParser().parseFromString(await holen('/'),'text/html');
+  document.querySelectorAll('#links>details').forEach(d=>{const n=s.getElementById(d.id);$('.inhalt',d).innerHTML=$('.inhalt',n).innerHTML;$('i',d).innerHTML=$('i',n).innerHTML})}catch{}
+ fuellen($('#plan'),'/plan');const h=document.createElement('div');if(!await fuellen(h,'/bestand'))return;
+ for(const d of h.querySelectorAll('.serie')){const w=auf[d.dataset.url];if(!w)continue;await fuellen($('.inhalt',d),d.dataset.url);d.dataset.da=1;d.open=true;d.querySelectorAll('details').forEach((x,i)=>x.open=w[i])}
+ $('#bestand').replaceChildren(...h.childNodes);const f=$('#bestand input');f.value=such;if(such)suchen(f);r.scrollTop=oben[0];scrollTo(0,oben[1]);warten()}
+let lief=false,uhr;async function stand(){clearTimeout(uhr);try{$('#stand').innerHTML=await holen('/stand')}catch{$('#stand').textContent='Keine Verbindung'}
+ const l=!!$('#laeuft');if(lief&&!l)neu();lief=l;warten();if(l)uhr=setTimeout(stand,2500)}
+async function stopp(b){b.disabled=true;try{await fetch('/stopp',{method:'POST'})}catch{}}
+document.addEventListener('click',async e=>{const b=e.target.closest('.lade');if(!b)return;e.preventDefault();if(!b.dataset.was||b.classList.contains('an'))return;
+ b.classList.add('an');let ok=false;try{ok=(await fetch('/hole',{method:'POST',body:new URLSearchParams({was:b.dataset.was})})).ok}catch{}
+ if(!ok){b.classList.remove('an');alert('Ging nicht')}else{lief=true;stand()}});
+stand();fuellen($('#plan'),'/plan');fuellen($('#bestand'),'/bestand').then(warten);merk().forEach(i=>{const d=document.getElementById(i);if(d)d.open=true});"""
 
 def e(text):
     return html.escape(str(text), True)
 
-def line(title, small="", right=""):
-    return "<div class=z><div>%s%s</div><div class=r>%s</div></div>" % (e(title), "<small>%s</small>" % e(small) if small else "", right)
+def line(title, small="", right="", left=""):
+    return "<div class=z>" + left + "<div>%s%s</div><div class=r>%s</div></div>" % (e(title), "<small>%s</small>" % e(small) if small else "", right)
 
-def fold(title, count, inside, name="", url="", open_=False, find_by=""):
+def fold(title, count, inside, name="", url="", open_=False, left=""):
     """Etwas zum Aufklappen. Mit [url] kommt der Inhalt erst dann."""
-    return "<details%s%s%s%s><summary>%s<i>%s</i></summary><div class=inhalt>%s</div></details>" % (
+    return "<details%s%s%s><summary>%s<span>%s</span><i>%s</i></summary><div class=inhalt>%s</div></details>" % (
         " id='%s'" % e(name) if name else "", " data-url='%s'" % e(url) if url else "", " open" if open_ else "",
-        " data-name='%s'" % e(find_by.lower()) if find_by else "", e(title), count, inside)
+        left, e(title), count, inside)
 
 def language_choice(state, key):
     """Die Sprache der Serie zum Umstellen."""
@@ -803,6 +899,12 @@ def choose_language(form):
 def marks(kind, row):
     """Deutsch und Englisch, sonst nichts: blau als Datei daneben, umrandet im Video."""
     return {code: beside for code, beside in languages_of(kind, row).items() if code in ALWAYS}
+
+def button(wish, lacks):
+    """Lädt, was fehlt. Fehlt nichts, steht da ein Häkchen."""
+    if not lacks:
+        return "<span class='lade da' title='Fertig'></span>"
+    return "<button class=lade data-was='%s' title='Fehlende laden' aria-label='Fehlende Untertitel laden'></button>" % e(wish)
 
 def show_marks(found):
     """Beide Sprachen, auch was fehlt."""
@@ -851,7 +953,10 @@ def show_state():
     tile = lambda head, text: "<div><span>%s</span><b>%s</b></div>" % (e(head), e(text))
     return ("<div class=kacheln>" + tile("Heute geladen", len(loaded)) + tile("Davon angefragt", asked) + tile("Nächster Lauf", AT) + "</div>"
             + show_limits(loaded)
-            + ("<p id=laeuft><b>Es wird gerade geladen …</b></p>" if evening_lock.locked() else "")
+            + ("<div id=laeuft data-offen='%s'><b>Es wird gerade geladen …</b><small>%s</small>%s</div>" % (
+                e(" ".join(wishes)), e("%s · noch %d" % (wish_now["titel"], wish_now["offen"]) if wish_now["titel"] else ""),
+                "<button onclick='stopp(this)'>Abbrechen</button>" if wishes else "") if wishes or evening_lock.locked() else "")
+            + ("<p>Per Knopf: %s</p>" % e(state["knopf"]) if state["knopf"] else "")
             + "<p>Letzter Lauf: %s<br>Letzte Wiedergabe, die Plex gemeldet hat: %s</p>" % (
                 e(state["abend"] or "noch nie"), e(state["plex"] or "noch nie")))
 
@@ -876,8 +981,8 @@ def show_library():
             state = "<span class=fertig>fertig</span>"
         else:
             state = "<span class=fehlt>%s</span>" % " · ".join("%s fehlt %d" % (code.upper(), n) for code, n in lacks.items() if n)
-        return ("<details class=serie data-url='/bestand?serie=%d' data-name='%s'><summary><span>%s</span><i>%s</i>%s</summary><div class=inhalt></div></details>" % (
-            s["sonarrSeriesId"], e(s["title"].lower()), e(s["title"]), state,
+        return ("<details class=serie data-url='/bestand?serie=%d' data-name='%s'><summary>%s<span>%s</span><i>%s</i>%s</summary><div class=inhalt></div></details>" % (
+            s["sonarrSeriesId"], e(s["title"].lower()), button("serie-%d" % s["sonarrSeriesId"], left(counts)) if number else "", e(s["title"]), state,
             "<div class=balken><u style='width:%d%%'></u></div>" % (100 * (all_ - left(counts)) // all_) if number else ""))
     done = lambda some: sum(bool(counts[1]) and not left(counts) for _, counts in some)
     return ("<input type=search aria-label='Serie oder Film suchen' placeholder='Serie oder Film suchen' oninput='suchen(this)'>"
@@ -888,8 +993,8 @@ def show_library():
             + "<h3>Serien · %d von %d fertig</h3>" % (done(series), sum(bool(counts[1]) for _, counts in series))
             + "".join(row(*one) for one in series)
             + "<h3>Filme · %d von %d fertig</h3>" % (done(movies), len(movies))
-            + "".join("<div class=z data-name='%s'><div>%s</div><div class=r>%s</div></div>" % (e(m.title.lower()), e(m.title), show_marks(marks("movie", m.row)))
-                      for m, _ in movies))
+            + "".join("<div class=z data-name='%s'>%s<div>%s</div><div class=r>%s</div></div>" % (e(m.title.lower()), button("film-%d" % m.id, left(counts)), e(m.title), show_marks(marks("movie", m.row)))
+                      for m, counts in movies))
 
 def show_series(series_id):
     seasons = {}
@@ -899,8 +1004,11 @@ def show_series(series_id):
         found = [marks("episode", row) for row in rows]
         return "".join("<span class='m%s'>%s %d/%d</span>" % (" e" if n == len(rows) else " n", code.upper(), n, len(rows))
                                                   for code in ALWAYS for n in [sum(code in some for some in found)])
+    lacks = lambda rows: any(code not in marks("episode", row) for row in rows for code in ALWAYS)
     return "".join(fold("Staffel %d" % season if season else "Extras", state(rows),
-                        "".join(line("%d. %s" % (row["episode"], row["title"]), "", show_marks(marks("episode", row))) for row in rows))
+                        "".join(line("%d. %s" % (row["episode"], row["title"]), "", show_marks(marks("episode", row)),
+                                     button("folge-%d-%d" % (series_id, row["sonarrEpisodeId"]), lacks([row]))) for row in rows),
+                        left=button("staffel-%d-%d" % (series_id, season), lacks(rows)))
                    for season, rows in sorted(seasons.items(), key=lambda one: one[0] or 10000))
 
 def show_begun(state):
@@ -916,7 +1024,7 @@ def page():
     loaded = [entry for entry in state["liste"] if entry["ergebnis"] == "geladen"]
     asked = [entry for entry in state["liste"] if entry["grund"] == "Anfrage"]
     missed = [entry for entry in state["liste"] if entry["grund"] != "Anfrage" and entry["ergebnis"] != "geladen"]
-    reason = lambda entry: "Vorrat" if entry["grund"] == "Abend" else entry["grund"]
+    reason = lambda entry: {"Abend": "Vorrat", "Knopf": "per Knopf"}.get(entry["grund"], entry["grund"])
     result = lambda entry: RESULTS.get(entry["ergebnis"], entry["ergebnis"])
     return ("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
             "<title>Plezy Untertitel</title><style>" + STYLE + "</style><h1>Plezy Untertitel</h1><main>"
@@ -925,7 +1033,7 @@ def page():
             + fold("Heruntergeladen", len(loaded), by_day(loaded, reason), "geladen")
             + fold("Angefangen und geschaut", len(state["serien"]) + min(len(state["filme"]), 30), show_begun(state), "angefangen")
             + fold("Angefragt", len(asked), by_day(asked, result), "angefragt")
-            + fold("Auf Vorrat gesucht, nichts gefunden", len(missed), by_day(missed, reason), "leer")
+            + fold("Gesucht, nichts gefunden", len(missed), by_day(missed, reason), "leer")
             + "</div><div id=mitte><section class=karte><div class=kopf><h2>Als Nächstes dran</h2></div><div id=plan><p>Wird geladen …</p></div></section></div>"
             "<div id=rechts><section class=karte><div class=kopf><h2>Alles auf dem Server</h2></div><div id=bestand><p>Wird geladen …</p></div></section></div>"
             "</main><script>" + SCRIPT + "</script></html>")
@@ -965,6 +1073,16 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/abend":
             threading.Thread(target=run_evening, daemon=True).start()
             return self.reply(303, extra=[("Location", "/")])
+        if self.path == "/hole":
+            wish = parse_qs(body.decode("utf-8", "replace")).get("was", [""])[0]
+            if not WISH.fullmatch(wish):
+                return self.reply(400, "unbekannt")
+            if wish not in wishes:
+                wishes.append(wish)
+            return self.reply(204)
+        if self.path == "/stopp":
+            wish_now["stopp"] = bool(wishes)
+            return self.reply(204)
         if self.path == "/sprache":
             if not choose_language(parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)):
                 return self.reply(400, "unbekannt")
@@ -993,6 +1111,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     threading.Thread(target=clock, daemon=True).start()
+    threading.Thread(target=wish_clerk, daemon=True).start()
     threading.Thread(target=renew, args=(source(),), daemon=True).start()
     print("Untertitel auf Port", PORT, "Bazarr:", BAZARR, "Vorrat um", AT, flush=True)
     ThreadingHTTPServer(("", PORT), Handler).serve_forever()

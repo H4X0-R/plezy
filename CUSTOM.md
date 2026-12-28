@@ -453,7 +453,8 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   und sperrt ihn, und der nächstbeste kommt dran, höchstens zwei.
   Was angefangen ist, meldet ein Plex-Webhook (`/plex`), von zu Hause und
   unterwegs. Die Seite auf Port 8097 zeigt, was als Nächstes dran ist, die
-  Verläufe und alles auf dem Server mit Sprachen. Eine neue Fassung von
+  Verläufe und alles auf dem Server mit Sprachen. Dort laden Knöpfe an
+  Serie, Staffel, Folge und Film alles, was auf Deutsch und Englisch fehlt. Eine neue Fassung von
   `untertitel.py` übernimmt das Programm selbst, ohne Neustart des Containers.
 - Gemerkte Dateiinfos (5 Minuten) gelten nicht mehr, sobald für das Video eine
   andere Spur gewählt wurde (`_streamsChosenAt` in `plex_client.dart`). Sonst
