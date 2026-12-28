@@ -322,7 +322,7 @@ def too_short(video, path):
 
 def refuse(video, language, path, row):
     """Bazarr löscht die gerade geladene Datei und nimmt sie nie wieder."""
-    print("Zu wenig Zeilen, kommt weg:", video.title, language, row.get("provider"), flush=True)
+    print("Kommt weg:", video.title, language, row.get("provider"), flush=True)
     ids = {"radarrid": video.id} if video.kind == "movie" else {"seriesid": video.series["sonarrSeriesId"], "episodeid": video.id}
     bazarr(video.kind + "s/blacklist", {**ids, "provider": row["provider"], "subs_id": row["subs_id"],
                                         "language": language, "subtitles_path": path}, "POST")
@@ -414,11 +414,14 @@ def fit_everything():
 
 def fresh(video, language, path):
     """Löscht die Datei und lädt sie neu, wie sie beim Anbieter liegt."""
+    drop(video, language, path)
+    load(video, language)
+
+def drop(video, language, path):
     ids = {"radarrid": video.id} if video.kind == "movie" else {"seriesid": video.series["sonarrSeriesId"], "episodeid": video.id}
     bazarr(video.kind + "s/subtitles", {**ids, "language": language, "forced": "False", "hi": "False", "path": path}, "DELETE")
     library_kept[0] = 0
     video.again()
-    load(video, language)
 
 def moved_by_sound(video, language, path):
     """Lässt Bazarr die Datei am Ton ausrichten. Um wie viele Sekunden, oder None."""
@@ -798,7 +801,7 @@ def run_evening():
 # Die Knöpfe auf der Übersicht laden alles, was dort auf Deutsch und Englisch
 # fehlt, DE und EN nur die eine Sprache, auch wozu es gestern nichts gab. Ein Auftrag nach dem anderen.
 
-WISH = re.compile(r"((film|serie)-\d+|(staffel|folge)-\d+-\d+)(\.(de|en)(\.ton|\.neu)?)?")
+WISH = re.compile(r"((film|serie)-\d+|(staffel|folge)-\d+-\d+)(\.(de|en)(\.ton|\.neu|\.andere)?)?")
 wishes, wish_lock, wish_now = [], threading.Lock(), {"titel": "", "offen": 0, "stopp": False}
 
 def videos_of(wish):
@@ -845,6 +848,41 @@ def fresh_all(name, videos, language):
                 fresh(video, language, subtitle["path"])
     change_state(lambda s: s.__setitem__("knopf", "%s neu geladen" % name))
 
+def others_all(name, videos, language):
+    """Schreibt auf, welche Fassungen die Anbieter noch haben. Bazarr gibt immer
+    nur die beste heraus, deshalb wird jede kurz gesperrt. Danach ist keine mehr
+    gesperrt und die Datei wieder die alte."""
+    for video in videos:
+        found, path = [], next((s["path"] for s in subtitles(video, language) if origin(video, language, s["path"])), None)
+        try:
+            while path and len(found) < 10 and not wish_now["stopp"]:
+                row = origin(video, language, path)
+                if not row.get("subs_id") or row["subs_id"] in [one["subs_id"] for one in found]:
+                    break
+                wish_now.update(titel="%s %s, Fassung %d" % (video.title, language.upper(), len(found) + 1), offen=1)
+                lines = bazarr("subtitles/contents", {"subtitlePath": path})["data"]
+                found.append({**{key: row.get(key) for key in ("provider", "subs_id", "score", "matches", "dont_matches", "description")},
+                              "zeilen": [[l["start"]["total_seconds"], l["end"]["total_seconds"], l["content"]] for l in lines]})
+                refuse(video, language, path, row)
+                video.again()
+                path = load(video, language)["path"]
+        except Problem as e:
+            print("Keine weitere Fassung:", video.title, language, e, flush=True)
+        finally:
+            for i, one in enumerate(found):
+                bazarr(video.kind + "s/blacklist", {"provider": one["provider"], "subs_id": one["subs_id"]}, "DELETE")
+                if not i:
+                    video.again()
+                    for subtitle in subtitles(video, language) if len(found) > 1 else []:
+                        drop(video, language, subtitle["path"])
+                    try:
+                        load(video, language)
+                    except Problem as e:
+                        print("Alte Fassung kam nicht zurück:", video.title, language, e, flush=True)
+        with open(os.path.join(DATA, "fassungen-%s-%d-%s.json" % (video.kind, video.id, language)), "w", encoding="utf-8") as f:
+            json.dump({"datei": name_of(video.row["path"]), "fassungen": found}, f, ensure_ascii=False)
+    change_state(lambda s: s.__setitem__("knopf", "%s: %d Fassungen gefunden" % (name, len(found)) if videos else "unbekannt"))
+
 def fulfil(wish):
     what, _, only = wish.partition(".")
     only, _, sound = only.partition(".")
@@ -852,7 +890,7 @@ def fulfil(wish):
     if name and only:
         name += " " + only.upper()
     if sound:
-        return (fresh_all if sound == "neu" else match_all)(name, videos, only)
+        return {"neu": fresh_all, "andere": others_all}.get(sound, match_all)(name, videos, only)
     jobs = [(video, language) for video in videos for language in ALWAYS if only in ("", language) and not has(video, language)]
     loaded, missed, ended = 0, 0, ""
     if jobs and limit_reached():
