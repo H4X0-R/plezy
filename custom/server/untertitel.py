@@ -899,10 +899,9 @@ def show_series(series_id):
         found = [marks("episode", row) for row in rows]
         return "".join("<span class='m%s'>%s %d/%d</span>" % (" e" if n == len(rows) else " n", code.upper(), n, len(rows))
                                                   for code in ALWAYS for n in [sum(code in some for some in found)])
-    return ("<div class=z><div>Sprache, wenn angefangen</div><div class=r>%s</div></div>" % language_choice(read_state(), str(series_id))
-            + "".join(fold("Staffel %d" % season if season else "Extras", state(rows),
-                           "".join(line("%d. %s" % (row["episode"], row["title"]), "", show_marks(marks("episode", row))) for row in rows))
-                      for season, rows in sorted(seasons.items(), key=lambda one: one[0] or 10000)))
+    return "".join(fold("Staffel %d" % season if season else "Extras", state(rows),
+                        "".join(line("%d. %s" % (row["episode"], row["title"]), "", show_marks(marks("episode", row))) for row in rows))
+                   for season, rows in sorted(seasons.items(), key=lambda one: one[0] or 10000))
 
 def show_begun(state):
     where = lambda seen: "S%02dE%02d" % (seen["staffel"], seen["folge"])
