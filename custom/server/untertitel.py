@@ -1,6 +1,6 @@
 # Nimmt die Untertitel-Wünsche der App an und reicht sie an Bazarr weiter.
 # Um 23:30 Uhr lädt es mit dem Rest vom Tageslimit auf Vorrat: http://10.1.1.3:8097
-import calendar, datetime, decimal, email, html, io, itertools, json, os, pickle, re, sqlite3, threading, time
+import base64, calendar, concurrent.futures, datetime, decimal, email, html, io, itertools, json, os, pickle, re, sqlite3, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode
@@ -59,11 +59,35 @@ def change_state(change):
             json.dump(state, f, ensure_ascii=False, indent=1)
         os.replace(STATE + ".neu", STATE)
 
+# Was gerade geschieht, für die Übersicht: Titel, Schritt, Prozent, Beginn.
+live, just_done = {"titel": "", "schritt": "", "prozent": None, "seit": 0}, []
+
+def step(text, percent=None, title=None):
+    if title and title != live["titel"]:
+        live.update(titel=title, seit=time.monotonic())
+    live.update(schritt=text, prozent=percent)
+
+def step_of(job):
+    """Der Schritt, den Bazarr zu einem Auftrag nennt. LAPSE meldet dort Prozente."""
+    said, most = str(job.get("progress_message") or ""), job.get("progress_max") or 0
+    share = min(100, 100 * (job.get("progress_value") or 0) // most) if most else None
+    if job.get("status") == "pending":
+        return "Wartet in Bazarr", None
+    return {"Listening to the audio": "Hört die Tonspur ab"}.get(said, "Gleicht mit dem Ton ab"), share
+
+def finished(title, result):
+    """Eine Zeile unter [live], die neueste zuerst. Die Nummer sagt der Seite, dass es Neues gibt."""
+    just_done.insert(0, (just_done[0][0] + 1 if just_done else int(time.time()), time.strftime("%H:%M"), title, result))
+    del just_done[5:]
+    if live["titel"] == title:
+        live.update(titel="", schritt="", prozent=None)
+
 def note(title, language, result, why, seconds, provider=""):
     entry = {"zeit": time.strftime("%d.%m. %H:%M"), "titel": title, "sprache": language,
              "ergebnis": result, "grund": why, "sekunden": round(seconds, 1), "von": provider}
     change_state(lambda s: s["liste"].insert(0, entry) or s["liste"].__delitem__(slice(KEEP, None)))
     print(entry["zeit"], why, language, title, "->", result, entry["sekunden"], "s", flush=True)
+    finished("%s %s" % (title, language.upper()), RESULTS.get(result, result) + (" · " + PROVIDERS.get(provider, provider) if provider else ""))
 
 def usual_language(state):
     """Die am häufigsten angeforderte."""
@@ -304,7 +328,7 @@ def limit_reached():
 def origin(video, language, path):
     """Der Eintrag in Bazarrs Verlauf, mit dem Anbieter."""
     rows = bazarr(video.kind + "s/history", {video.kind + "id" if video.kind == "episode" else "radarrid": video.id, "length": 20})["data"]
-    return next((row for row in rows if row.get("subtitles_path") == path and row.get("provider")
+    return next((row for row in rows if row.get("subtitles_path") == path and row.get("provider") not in (None, "", "manual")
                  and (row.get("language") or {}).get("code2") == language), {})
 
 def minutes_of(video):
@@ -330,6 +354,7 @@ def refuse(video, language, path, row):
 def search(video, language):
     """Lässt Bazarr suchen und speichern und wartet, bis es fertig ist."""
     before = max((job["job_id"] for job in bazarr("system/jobs")["data"]), default=0)
+    step("Sucht bei den Anbietern", title="%s %s" % (video.title, language.upper()))
     video.ask(language)
     until = time.monotonic() + 120
     while time.monotonic() < until:
@@ -355,6 +380,7 @@ def load(video, language):
                 return found[0]
             path = new[0]["path"]
             row = origin(video, language, path)
+            step("Geladen%s, wird geprüft" % (" von " + PROVIDERS.get(row["provider"], row["provider"]) if row.get("provider") else ""))
             if not row.get("subs_id") or not too_short(video, path):
                 try:
                     fit_pace(video, language, path)
@@ -362,12 +388,231 @@ def load(video, language):
                     print("Tempo ungeprüft:", video.title, language, repr(e), flush=True)
                 return {**new[0], "von": row.get("provider") or ""}
             refuse(video, language, path, row)
+            step("Hatte zu wenig Zeilen, sucht den nächsten")
             video.again()
     state = providers()
     problem = Problem(nobody_left(state) or "keiner")
     problem.sure = all(free is True for free in state.values())
     problem.asked = [name for name, free in state.items() if free is True]
     raise problem
+
+def srt(lines):
+    return "\n".join("%d\n%s --> %s\n%s\n" % (i, stamp(round(a * 1000)), stamp(round(b * 1000)), said) for i, (a, b, said) in enumerate(lines, 1))
+
+def ask_lapse(video, track, lines):
+    """Fragt LAPSE selbst nach ein paar Zeilen (von, bis, Text). Was es antwortet,
+    schreibt niemand in eine Datei."""
+    body = json.dumps({"video": video.row["path"], "subtitle": base64.b64encode(srt(lines).encode("utf-8")).decode(), "filename": "stueck.srt",
+                       "audio_track": track, "no_embedded": track is not None})
+    try:
+        request = Request(config("subsync")["lapse_url"].rstrip("/") + "/api/sync", body.encode(), headers={"Content-Type": "application/json"})
+        with urlopen(request, timeout=120) as response:
+            for line in response:
+                told = json.loads(line) if line.strip() else {}
+                if "done" in told or "error" in told:
+                    return told.get("done") or {"error": told["error"]}
+    except (OSError, ValueError, KeyError) as e:
+        return {"error": repr(e)}
+    return {"error": "keine Antwort"}
+
+def lines_of(path):
+    seconds = lambda at: int(at["total_seconds"]) + int(at["microseconds"]) / 1e6
+    return [(seconds(l["start"]), seconds(l["end"]), l["content"]) for l in bazarr("subtitles/contents", {"subtitlePath": path})["data"]]
+
+def pieces_of(lines):
+    """Stücke zum Messen: gleich lange, und welche von Pause zu Pause, denn dort liegen die Schnitte."""
+    end, spans = lines[-1][0] + 1, []
+    for size in (180, 300):
+        spans += [(at, at + size) for at in range(0, int(end), size // 2)]
+    breaks = [0] + [b[0] for a, b in zip(lines, lines[1:]) if b[0] - a[1] >= 9] + [end]
+    for i, at in enumerate(breaks):
+        spans += [(at, to) for to in breaks[i + 1:] if 90 <= to - at <= 240]
+    pieces = [[line for line in lines if at <= line[0] < to] for at, to in spans]
+    return {(piece[0][0], piece[-1][1]): piece for piece in pieces if len(piece) >= 15}
+
+def steps_in(lines, votes):
+    """Der Versatz jeder Zeile und die Stufen dazu mit ihren Stücken, oder None. [votes] sind Stücke: von, bis, Versatz,
+    Stärke. Ein Stück allein kann sich irren, deshalb zählt nur, worin sich zwei
+    einig sind. Zu wechseln kostet etwas, in einer langen Pause weniger."""
+    levels = []
+    for vote in sorted((v for v in votes if abs(v[2]) <= 60), key=lambda v: -v[3]):
+        level = next((level for level in levels if abs(level[0][2] - vote[2]) <= 0.3), None)
+        level.append(vote) if level else levels.append([vote])
+    alone = [(level[0][2], level) for level in levels if len(level) == 1]
+    levels = [level for level in levels if len(level) >= 2]
+    if not levels:
+        return None
+    offsets = [sum(v[2] * v[3] for v in level) / sum(v[3] for v in level) for level in levels]
+    best, ways = [0.0] * len(levels), []
+    for i, (at, _, _) in enumerate(lines):
+        price = 14 - 0.9 * min(max(at - lines[i - 1][1] if i else 0, 0), 12)
+        top = best.index(max(best))
+        ways.append([k if best[k] >= best[top] - price else top for k in range(len(levels))])
+        best = [max(best[k], best[top] - price) + 0.05 * sum(
+            v[3] * max(0, 1 - abs(2 * (at - v[0]) / (v[1] - v[0]) - 1)) for v in level) for k, level in enumerate(levels)]
+    k, chosen = best.index(max(best)), []
+    for way in reversed(ways):
+        chosen.append(offsets[k])
+        k = way[k]
+    return chosen[::-1], list(zip(offsets, levels)) + alone
+
+def shifted(lines, offsets):
+    return [(max(0, a + o), max(0, b + o), text) for (a, b, text), o in zip(lines, offsets)]
+
+def cuts_around(lines, offsets, i):
+    """Wo der Wechsel vor Zeile [i] noch liegen könnte: in den längsten Pausen
+    nahebei. Je Stelle die Zeilen drum herum, so verschoben, als läge er dort."""
+    at, left, right = lines[i][0], offsets[i - 1], offsets[i]
+    near = [k for k in range(1, len(lines)) if abs(lines[k][0] - at) <= 120
+            and all(offsets[j] in (left, right) for j in range(min(i, k) - 1, max(i, k)))]
+    near = sorted(near, key=lambda k: lines[k - 1][1] - lines[k][0])[:7] + near[:1] + near[-1:]
+    around = [j for j in range(len(lines)) if abs(lines[j][0] - at) <= 170 and offsets[j] in (left, right)]
+    return {k: shifted([lines[j] for j in around], [left if j < k else right for j in around]) for k in {i, *near}}
+
+def doubts_in(lines, offsets, levels):
+    """Wo ein Stück etwas anderes sagt als gewählt: Abschnitte zwischen zwei
+    Pausen, die auch auf seiner Stufe liegen könnten. (von, bis, Stufe)."""
+    breaks = [0] + [k for k in range(1, len(lines)) if lines[k][0] - lines[k - 1][1] >= 8] + [len(lines)]
+    found = set()
+    for offset, level in levels:
+        for start, end, _, _ in level:
+            middle = next((k for k in range(len(lines)) if lines[k][0] >= (start + end) / 2), len(lines) - 1)
+            if offsets[middle] == offset:
+                continue
+            for a in breaks:
+                for b in breaks:
+                    if a <= middle < b and b - a >= 10 and lines[a][0] >= start - 30 and lines[b - 1][1] <= end + 30 and lines[b - 1][1] - lines[a][0] >= 45:
+                        found.add((a, b, offset))
+    return sorted(found)
+
+def with_step(lines, offsets, doubt=None, around=None):
+    """Die Zeilen um einen fraglichen Abschnitt, mit seiner Stufe oder wie gewählt."""
+    a, b, offset = doubt or (0, 0, 0)
+    low, high = around
+    keep = [k for k in range(len(lines)) if lines[low][0] - 100 <= lines[k][0] <= lines[high - 1][0] + 100]
+    return shifted([lines[k] for k in keep], [offset if a <= k < b else offsets[k] for k in keep])
+
+def put(video, language, path, lines):
+    """Ersetzt die Datei über Bazarr, wie ein Untertitel, den jemand hochlädt."""
+    hi = next((bool(s.get("hi")) for s in subtitles(video, language) if s["path"] == path), False)
+    ids = {"radarrid": video.id} if video.kind == "movie" else {"seriesid": video.series["sonarrSeriesId"], "episodeid": video.id}
+    mark, body = "plezy" + os.urandom(12).hex(), b""
+    for key, value in {**ids, "language": language, "forced": "false", "hi": str(hi).lower()}.items():
+        body += ("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n" % (mark, key, value)).encode()
+    body += ("--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"plezy.srt\"\r\n\r\n" % mark).encode()
+    body += srt(lines).encode("utf-8") + ("\r\n--%s--\r\n" % mark).encode()
+    request = Request(BAZARR + "/api/%ss/subtitles" % video.kind, body, method="POST", headers={
+        "X-API-KEY": config("auth").get("apikey", ""), "Content-Type": "multipart/form-data; boundary=" + mark})
+    with urlopen(request, timeout=60):
+        pass
+    until = time.monotonic() + 60
+    while time.monotonic() < until:
+        time.sleep(0.5)
+        try:
+            if abs(lines_of(path)[-1][0] - lines[-1][0]) < 0.1:
+                return True
+        except (Problem, IndexError, KeyError, TypeError):
+            pass
+    return False
+
+def match_parts(video, language, path):
+    """Misst mit LAPSE stückweise und verschiebt jeden Abschnitt für sich. In einem
+    Stück gemessen streckt LAPSE lieber die ganze Datei. Geschrieben wird nur, wenn
+    LAPSE das Ergebnis danach im Ganzen bestätigt."""
+    stream = next(iter(own_sound(video, language, path)), "")
+    track, where = int(stream[2:]) if stream else None, ", " + LANGUAGE_OF_SOUND[stream] if stream else ""
+    lines = lines_of(path)
+    if len(lines) < 30:
+        return "zu wenig Zeilen, unverändert"
+    step("Hört die Tonspur ab" + where)
+    before, pieces = ask_lapse(video, track, lines), pieces_of(lines)
+    if before.get("error"):
+        tried_with.append("LAPSE: " + str(before["error"])[:200])
+        return "LAPSE antwortet nicht, unverändert"
+
+    def ask_all(some, text):
+        """Fragt drei zugleich. None, wenn jemand abgebrochen hat."""
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
+            asked, answers = {pool.submit(ask_lapse, video, track, piece): key for key, piece in some.items()}, {}
+            for i, one in enumerate(concurrent.futures.as_completed(asked), 1):
+                step(text + where, 100 * i // len(asked))
+                if wish_now["stopp"]:
+                    pool.shutdown(cancel_futures=True)
+                    return None
+                if one.result().get("sigma"):
+                    answers[asked[one]] = one.result()
+        return answers
+
+    answers = ask_all(pieces, "Misst Abschnitt für Abschnitt")
+    if answers is None:
+        return "abgebrochen, unverändert"
+    votes = [(*span, told["offset_ms"] / 1000, told["sigma"]) for span, told in answers.items()
+             if told.get("ratio") == 1 and told.get("parts") == 1]
+    tried_with.append("Stücke: " + " ".join("%d:%02d-%d:%02d=%+.1f(%.1f)" % (a // 60, a % 60, b // 60, b % 60, o, s) for a, b, o, s in sorted(votes) if abs(o) <= 60))
+    found = steps_in(lines, votes)
+    if not found:
+        return "unsicher, unverändert"
+    offsets, levels = found
+    changes, tries = [i for i in range(1, len(lines)) if offsets[i] != offsets[i - 1]], {}
+    reached = {}
+    for _ in range(3):
+        # Liegt der beste Schnitt woanders, von dort aus noch einmal.
+        tries = {(i, k): piece for i in changes for k, piece in cuts_around(lines, offsets, i).items()}
+        answers = ask_all(tries, "Sucht die genauen Schnitte") if tries else {}
+        if answers is None:
+            return "abgebrochen, unverändert"
+        again = []
+        for i in changes:
+            # Am richtigen Schnitt liegen die meisten Zeilen dort, wo jemand spricht.
+            fits = {k: told["confidence"] for (j, k), told in answers.items() if j == i and abs(told["offset_ms"]) <= 700}
+            if not fits:
+                continue
+            k, left, right = max(fits, key=fits.get), offsets[i - 1], offsets[i]
+            tried_with.append("Schnitt bei %d:%02d: %s" % (lines[k][0] // 60, lines[k][0] % 60, ", ".join(
+                "%d:%02d=%.3f" % (lines[j][0] // 60, lines[j][0] % 60, fits[j]) for j in sorted(fits))))
+            if fits[k] <= reached.get(i, 0):
+                continue
+            reached[k] = fits[k]
+            for j in range(min(i, k), max(i, k)):
+                offsets[j] = left if j < k else right
+            if abs(lines[k][0] - lines[i][0]) > 60:
+                again.append(k)
+        changes = again
+    for _ in range(4):
+        # Kurze Abschnitte gehen zwischen langen unter. Der beste Zweifel gewinnt, dann von vorn.
+        doubts = doubts_in(lines, offsets, levels)[:30]
+        if not doubts:
+            break
+        tries = {(doubt, new): with_step(lines, offsets, doubt if new else None, doubt[:2]) for doubt in doubts for new in (False, True)}
+        answers = ask_all(tries, "Prüft fragliche Abschnitte")
+        if answers is None:
+            return "abgebrochen, unverändert"
+        # Hätte LAPSE es lieber woanders, zählt das nur gegen die neue Stufe.
+        fit = lambda key: answers[key]["confidence"] if key in answers and (not key[1] or abs(answers[key]["offset_ms"]) <= 700) else 0
+        gains = {doubt: (fit((doubt, True)) - fit((doubt, False))) * len(tries[doubt, True]) for doubt in doubts if fit((doubt, True)) and fit((doubt, False))}
+        tried_with.append("Zweifel: " + ", ".join("%d:%02d-%d:%02d %+.1f: %.3f statt %.3f" % (
+            lines[a][0] // 60, lines[a][0] % 60, lines[b - 1][1] // 60, lines[b - 1][1] % 60, o, fit(((a, b, o), True)), fit(((a, b, o), False))) for a, b, o in doubts))
+        a, b, offset = max(gains, key=gains.get) if gains else (0, 0, 0)
+        if not gains or gains[a, b, offset] < 0.8:
+            break
+        offsets[a:b] = [offset] * (b - a)
+    starts = [i for i in range(len(lines)) if not i or offsets[i] != offsets[i - 1]]
+    said = ["ab %d:%02d %+.1f s" % (lines[i][0] // 60, lines[i][0] % 60, offsets[i]) for i in starts]
+    tried_with.append(", ".join(said))
+    if max(map(abs, offsets)) < 0.4:
+        return "passt schon"
+    moved = shifted(lines, offsets)
+    step("Prüft das Ergebnis" + where)
+    after = ask_lapse(video, track, moved)
+    tried_with.append("vorher %s, nachher %s" % tuple(
+        {key: told.get(key) for key in ("mode", "offset_ms", "ratio", "sigma", "verdict", "parts")} for told in (before, after)))
+    if not (after.get("verdict") == "solid" and abs(after["offset_ms"]) <= 600 and abs(after["ratio"] - 1) < 0.001
+            and after["sigma"] > (before.get("sigma") or 0)):
+        return "unsicher, unverändert"
+    step("Speichert")
+    if not put(video, language, path, moved):
+        return "ließ sich nicht speichern"
+    return "%d Abschnitte einzeln verschoben" % len(starts) if len(starts) > 1 else ("%+.1f s" % offsets[0]).replace(".", ",")
 
 def fit_pace(video, language, path):
     """Ein Untertitel für 23,976 Bilder pro Sekunde läuft bei einem Video mit 25
@@ -426,7 +671,33 @@ def drop(video, language, path):
 # In wie viele Abschnitte LAPSE eine Datei zuletzt geteilt hat, jeder rückt für sich.
 parts_of = {}
 
-def moved_by_sound(video, language, path):
+# Womit die Übersicht eine Tonspur nennt.
+LANGUAGE_OF_SOUND = {}
+
+# Womit verglichen wurde und was Bazarr dazu sagte.
+tried_with = []
+
+def own_sound(video, language, path):
+    """Die Tonspuren in der Sprache des Untertitels. Von selbst nimmt Bazarr oft
+    die erste, und eine Synchronfassung spricht nicht genau dann."""
+    known = bazarr("subtitles", {"subtitlesPath": path, "radarrMovieId" if video.kind == "movie" else "sonarrEpisodeId": video.id})["data"]
+    tracks = known.get("audio_tracks") or []
+    tried_with.append("Ton %s, Untertitel im Video %s" % ([track.get("language") for track in tracks],
+                      [track.get("language") for track in known.get("embedded_subtitles_tracks") or [] if not track.get("forced")]))
+    name = {"de": "German", "en": "English"}.get(language)
+    LANGUAGE_OF_SOUND.clear()
+    LANGUAGE_OF_SOUND.update({track["stream"]: {"German": "deutsche Spur", "English": "englische Spur"}.get(track.get("language"), "Spur " + track["stream"][2:]) for track in tracks})
+    return [track["stream"] for track in tracks if track.get("language") == name][:2]
+
+def why_not(path):
+    """Den Grund nennt Bazarr nur im eigenen Protokoll."""
+    for row in bazarr("system/logs")["data"][:50]:
+        said = str(row.get("message"))
+        if "LAPSE" in said and ("not available" in said or name_of(path) in said):
+            return said.replace(path, "").replace("BAZARR ", "")[:250]
+    return ""
+
+def moved_by_sound(video, language, path, track=""):
     """Lässt Bazarr die Datei am Ton ausrichten. Um wie viele Sekunden, oder None."""
     def told():
         rows = bazarr(video.kind + "s/history", {video.kind + "id" if video.kind == "episode" else "radarrid": video.id, "length": 20})["data"]
@@ -435,16 +706,21 @@ def moved_by_sound(video, language, path):
     before = max((job["job_id"] for job in bazarr("system/jobs")["data"]), default=0)
     bazarr("subtitles", {"action": "sync", "language": language, "path": path, "type": video.kind, "id": video.id,
                          "forced": "False", "hi": "False", "gss": "False", "no_fix_framerate": "False",
+                         **({"reference": track} if track else {}),
                          # Mehr als 10 s daneben ist eher ein Irrtum.
                          "quality_max_offset_seconds": "10"}, "PATCH")
-    until = time.monotonic() + 900
+    until, where = time.monotonic() + 900, ", " + LANGUAGE_OF_SOUND.get(track, "") if track in LANGUAGE_OF_SOUND else ""
     while time.monotonic() < until:
         time.sleep(1)
         mine = [job for job in bazarr("system/jobs")["data"] if job["job_id"] > before and str(job["job_name"]).startswith("Sync")]
         if mine and all(job["status"] not in ("pending", "running") for job in mine):
             break
+        if mine:
+            text, share = step_of(mine[-1])
+            step(text + where, share)
     new = told()
     moved = len(new) > old and re.search(r"offset of (-?[\d.]+) seconds", new[0])
+    tried_with.append("%s: %s" % (track or "von selbst", new[0] if moved else why_not(path)))
     if not moved:
         return None
     split = re.search(r"split in (\d+) parts", new[0])
@@ -454,11 +730,17 @@ def moved_by_sound(video, language, path):
 def match_sound(video, language, path):
     """Zweimal, denn Bazarr ist sich auch sicher, wenn es rät: Stimmt das erste
     Ergebnis, bleibt beim zweiten nichts mehr zu tun. Sonst kommt die Datei neu."""
-    first = moved_by_sound(video, language, path)
-    if first is None:
+    tried_with.clear()
+    if config("subsync").get("engine") == "lapse":
+        return match_parts(video, language, path)
+    for track in [""] + own_sound(video, language, path):
+        first = moved_by_sound(video, language, path, track)
+        if first is not None:
+            break
+    else:
         return "unsicher, unverändert"
     parts = parts_of[path]
-    second = moved_by_sound(video, language, path)
+    second = moved_by_sound(video, language, path, track)
     if second is None or abs(second) <= 0.4:
         if parts > 1:
             return "%d Abschnitte einzeln verschoben" % parts
@@ -806,6 +1088,7 @@ def run_evening():
             print("Abend abgebrochen:", repr(e), flush=True)
         finally:
             evening_lock.release()
+            live.update(titel="", schritt="", prozent=None)
 
 # Auf Knopfdruck ------------------------------------------------------
 # Die Knöpfe auf der Übersicht laden alles, was dort auf Deutsch und Englisch
@@ -843,10 +1126,12 @@ def match_all(name, videos, language):
             break
         wish_now.update(titel="%s %s, Abgleich mit dem Ton" % (video.title, language.upper()), offen=len(jobs) - i)
         start = time.monotonic()
+        step("Gleicht mit dem Ton ab", title="%s %s" % (video.title, language.upper()))
         told, done = match_sound(video, language, path), done + 1
         print("Abgleich:", video.title, language, told, round(time.monotonic() - start), "s", flush=True)
-        entry = {"wann": time.strftime("%d.%m. %H:%M"), "ergebnis": told, "sekunden": round(time.monotonic() - start)}
+        entry = {"wann": time.strftime("%d.%m. %H:%M"), "ergebnis": told, "sekunden": round(time.monotonic() - start), "genau": list(tried_with)}
         change_state(lambda s: s["ton"].__setitem__("%s %s" % (video.title, language.upper()), entry))
+        finished("%s %s" % (video.title, language.upper()), "Ton: " + told)
     change_state(lambda s: s.__setitem__("knopf", "%s mit dem Ton abgeglichen: %s" % (
         name, told if len(jobs) == 1 else "%d von %d" % (done, len(jobs)))))
 
@@ -856,6 +1141,7 @@ def fresh_all(name, videos, language):
             if origin(video, language, subtitle["path"]):
                 wish_now.update(titel="%s %s, neu" % (video.title, language.upper()), offen=1)
                 fresh(video, language, subtitle["path"])
+                finished("%s %s" % (video.title, language.upper()), "neu geladen")
     change_state(lambda s: s.__setitem__("knopf", "%s neu geladen" % name))
 
 def others_all(name, videos, language):
@@ -944,6 +1230,7 @@ def run_wishes():
                 if wish_now["stopp"]:
                     wishes.clear()
                 wish_now.update(titel="", offen=0, stopp=False)
+                live.update(titel="", schritt="", prozent=None)
 
 def wish_clerk():
     while True:
@@ -1015,6 +1302,9 @@ input{width:100%;margin:4px 0 0;padding:9px 12px}:focus-visible{outline:2px soli
 .kacheln b{display:block;font-size:20px}.kacheln span,small{color:var(--leise);font-size:13px}
 .leiste{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-top:14px}
 #laeuft{background:#173526;border-radius:12px;padding:10px 14px;margin:12px 0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}#laeuft b{color:#7fe0b0}
+#laeuft .balken{flex:1 1 100%;order:4;overflow:hidden}#laeuft .balken u{transition:width .8s}.weiter u{width:30%;animation:lauf 1.4s ease-in-out infinite alternate}
+@keyframes lauf{from{margin-left:0}to{margin-left:70%}}@media(prefers-reduced-motion:reduce){.weiter u{animation:none}}
+#fertig{list-style:none;margin:10px 0;padding:0}#fertig li{padding:4px 0;font-size:14px}#fertig span{color:var(--leise)}
 #laeuft small{flex:1 1 100%;order:3;color:#a9cdbb}#laeuft button{margin-left:auto;padding:5px 12px;font-size:13px;background:#2b4a3a}
 .lade{flex:none;width:32px;height:32px;padding:0;border-radius:9px;background:#2d63dd center/18px no-repeat;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11m-5-5 5 5 5-5M5 20h14'/%3E%3C/svg%3E")}
 .lade:hover{background-color:#3b72ee}.lade.da{background-color:transparent;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2335c07f' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 13 4.5 4.5L19 7.5'/%3E%3C/svg%3E")}
@@ -1066,12 +1356,19 @@ async function neu(){const r=$('#rechts'),oben=[r.scrollTop,scrollY],such=$('#be
  fuellen($('#plan'),'/plan');const h=document.createElement('div');if(!await fuellen(h,'/bestand'))return;
  for(const d of h.querySelectorAll('.serie')){const w=auf[d.dataset.url];if(!w)continue;await fuellen($('.inhalt',d),d.dataset.url);d.dataset.da=1;d.open=true;d.querySelectorAll('details').forEach((x,i)=>x.open=w[i])}
  $('#bestand').replaceChildren(...h.childNodes);const f=$('#bestand input');f.value=such;if(such)suchen(f);r.scrollTop=oben[0];scrollTo(0,oben[1]);warten()}
-let lief=false,vorher='',uhr;async function stand(){clearTimeout(uhr);try{$('#stand').innerHTML=await holen('/stand')}catch{$('#stand').textContent='Keine Verbindung'}
- const l=!!$('#laeuft'),o=$('#laeuft')?.dataset.offen||'';if(lief&&(!l||vorher.split(' ')[0]!=o.split(' ')[0]&&vorher))neu();lief=l;vorher=o;warten();if(l)uhr=setTimeout(stand,2500)}
+function gleich(a,b){if(a.nodeType!=1){if(a.data!=b.data)a.data=b.data;return}
+ if(a.id!='stand'){for(const x of [...a.attributes])if(!b.hasAttribute(x.name))a.removeAttribute(x.name);for(const x of b.attributes)if(a.getAttribute(x.name)!=x.value)a.setAttribute(x.name,x.value)}
+ const s=[...a.childNodes],n=[...b.childNodes];n.forEach((y,i)=>{const x=s[i];if(!x)a.append(y);else if(x.nodeName!=y.nodeName||x.id!=y.id)x.replaceWith(y);else gleich(x,y)});s.slice(n.length).forEach(x=>x.remove())}
+let nr='',zuletzt=0,offen=false,uhr,alt='';async function stand(){clearTimeout(uhr);let h;try{h=await holen('/stand')}catch{h='Keine Verbindung'}
+if(h!=alt){const n=document.createElement('div');n.innerHTML=h;gleich($('#stand'),n);alt=h}
+ const l=!!$('#laeuft'),n=$('#nr')?.dataset.nr||nr;if(nr&&n!=nr)offen=true;nr=n;warten();
+ if(offen&&(!l||Date.now()-zuletzt>8000)){offen=false;zuletzt=Date.now();neu()}
+ uhr=setTimeout(stand,document.hidden?15000:l?1000:4000)}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)stand()});
 async function stopp(b){b.disabled=true;try{await fetch('/stopp',{method:'POST'})}catch{}}
 document.addEventListener('click',async e=>{const b=e.target.closest('.lade,.k');if(!b)return;e.preventDefault();if(!b.dataset.was||b.classList.contains('an'))return;
  b.classList.add('an');let ok=false;try{ok=(await fetch('/hole',{method:'POST',body:new URLSearchParams({was:b.dataset.was})})).ok}catch{}
- if(!ok){b.classList.remove('an');alert('Ging nicht')}else{lief=true;stand()}});
+ if(!ok){b.classList.remove('an');alert('Ging nicht')}else stand()});
 stand();fuellen($('#plan'),'/plan');fuellen($('#bestand'),'/bestand').then(warten);merk().forEach(i=>{const d=document.getElementById(i);if(d)d.open=true});"""
 
 def e(text):
@@ -1202,6 +1499,26 @@ def show_limits(loaded, entries):
             else show_windows(entries) if name == "subsource" else ""))
     return "<h3>Tageslimit</h3>" + ("".join(rows) or "<p>In Bazarr ist kein Anbieter eingeschaltet.</p>")
 
+def show_live():
+    """Der grüne Kasten, solange gesucht, geladen oder abgeglichen wird."""
+    busy = wishes or evening_lock.locked() or live["titel"]
+    nr = just_done[0][0] if just_done else 0
+    if not busy:
+        return "<div id=nr data-nr='%d' hidden></div>" % nr
+    share, small = live["prozent"], []
+    if live["schritt"]:
+        small.append(live["schritt"] + (" %d %%" % share if share is not None else ""))
+    if live["titel"]:
+        small.append("seit %d s" % (time.monotonic() - live["seit"]))
+    if wish_now["offen"] > 1:
+        small.append("noch %d" % wish_now["offen"])
+    elif len(wishes) > 1:
+        small.append("danach %d %s" % (len(wishes) - 1, "Auftrag" if len(wishes) == 2 else "Aufträge"))
+    return "<div id=laeuft data-offen='%s'><b>%s</b>%s<small>%s</small>%s</div><div id=nr data-nr='%d' hidden></div>" % (
+        e(" ".join(wishes)), e(live["titel"] or wish_now["titel"] or "Es geht gleich los …"),
+        "<button onclick='stopp(this)'>Abbrechen</button>" if wishes else "", e(" · ".join(small)),
+        "<div class=balken><u style='width:%d%%'></u></div>" % share if share is not None else "<div class='balken weiter'><u></u></div>", nr)
+
 def show_state():
     state, today = read_state(), time.strftime("%d.%m.")
     loaded = [entry for entry in state["liste"] if entry["ergebnis"] == "geladen" and entry["zeit"].startswith(today)]
@@ -1209,9 +1526,8 @@ def show_state():
     tile = lambda head, text: "<div><span>%s</span><b>%s</b></div>" % (e(head), e(text))
     return ("<div class=kacheln>" + tile("Heute geladen", len(loaded)) + tile("Davon angefragt", asked) + tile("Nächster Lauf", AT) + "</div>"
             + show_limits(loaded, state["liste"])
-            + ("<div id=laeuft data-offen='%s'><b>Es wird gerade geladen …</b><small>%s</small>%s</div>" % (
-                e(" ".join(wishes)), e("%s · noch %d" % (wish_now["titel"], wish_now["offen"]) if wish_now["titel"] else ""),
-                "<button onclick='stopp(this)'>Abbrechen</button>" if wishes else "") if wishes or evening_lock.locked() else "")
+            + show_live() + ("<ul id=fertig>%s</ul>" % "".join("<li><small>%s</small> %s <span>%s</span></li>" % (e(at), e(title), e(result))
+                                                             for _, at, title, result in just_done) if just_done else "")
             + ("<p>Per Knopf: %s</p>" % e(state["knopf"]) if state["knopf"] else "")
             + ("<p>Tempo der vorhandenen Untertitel (Videos mit 25 Bildern/s): %d geprüft, %d umgerechnet</p>" % (
                 len(state["tempo"]["geprueft"]), len(state["tempo"]["umgerechnet"])) if state["tempo"].get("geprueft") else "")

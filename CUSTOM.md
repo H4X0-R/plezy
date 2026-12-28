@@ -460,9 +460,18 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   Bei Videos mit 25 Bildern/s rechnet Bazarr einen Untertitel für 23,976 um
   (`fit_pace`), erkannt daran, dass er länger ist als das Video. Sonst läuft er
   immer weiter weg, Auto-Sync gleicht das nicht aus.
-  Ein Klick auf ein grünes DE oder EN gleicht die Datei mit dem Ton ab
-  (`match_sound`, Bazarrs ffsubsync), zur Kontrolle zweimal; widerspricht sich
-  das, kommt die Datei neu.
+  Ein Klick auf ein grünes DE oder EN gleicht die Datei mit dem Ton ab. Ist in
+  Bazarr LAPSE eingestellt (`match_parts`), fragt das Programm den Container
+  selbst: Es misst den Versatz in Stücken, immer an der Tonspur in der Sprache
+  des Untertitels, und verschiebt jeden Abschnitt zwischen zwei Schnitten für
+  sich. LAPSE allein streckt eine solche Datei nur gleichmäßig. Gespeichert wird
+  erst, wenn LAPSE das Ergebnis im Ganzen bestätigt. Mit ffsubsync
+  (`match_sound`) gibt es nur einen Versatz für alles, zur Kontrolle zweimal;
+  widerspricht sich das, kommt die Datei neu.
+  `folge-….en.andere` (nur per POST an `/hole`) schreibt alle Fassungen auf, die
+  die Anbieter haben.
+  Der grüne Kasten zeigt live, was gerade geschieht, auch wenn es die App oder
+  der Abendlauf angestoßen hat; darunter die letzten fünf Ergebnisse.
   Was angefangen ist, meldet ein Plex-Webhook (`/plex`), von zu Hause und
   unterwegs. Die Seite auf Port 8097 zeigt, was als Nächstes dran ist, die
   Verläufe und alles auf dem Server mit Sprachen. Dort laden Knöpfe an
