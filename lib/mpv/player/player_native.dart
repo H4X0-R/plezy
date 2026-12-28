@@ -1,4 +1,4 @@
-import 'dart:async' show unawaited;
+import 'dart:async' show Completer, unawaited;
 import 'dart:convert';
 import 'dart:io' show Platform;
 
@@ -12,6 +12,7 @@ import '../../utils/app_logger.dart';
 import '../models.dart';
 import 'audio_rendering_mode.dart';
 import 'player_base.dart';
+import 'running_subtitle_player.dart';
 import 'video_decoder_hold.dart';
 
 typedef _AudioStateRequest = ({
@@ -26,7 +27,7 @@ typedef _AudioStateRequest = ({
 typedef _AudioStateGenerations = ({int passthrough, int normalization, int downmix, int rate});
 
 /// MPV-backed player for platforms where AetherEngine is not the native route.
-class PlayerNative extends PlayerBase {
+class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
   /// Video player on the default mpv channels/core.
   ///
   /// [hardwareDecoding] mirrors the session's hardware-decoding setting so
@@ -878,6 +879,32 @@ class PlayerNative extends PlayerBase {
   Future<void> selectSubtitleTrack(SubtitleTrack track) async {
     if (_nativeCoreUnavailable) return;
     await setProperty('sid', track.id);
+  }
+
+  /// How long the added file may take to show up among the tracks. It lies on
+  /// this device, so only a busy player needs any of this.
+  static const _addedSubtitleTimeout = Duration(seconds: 3);
+
+  @override
+  Future<bool> addSubtitleToRunningVideo(SubtitleTrack subtitle, {required String path}) async {
+    final uri = subtitle.uri;
+    if (audioOnly || uri == null || _nativeCoreUnavailable) return false;
+    bool isListed(Tracks tracks) => tracks.subtitle.any((track) => track.uri == uri);
+    if (isListed(state.tracks)) return true;
+
+    addExternalSubtitleMetadata(path, subtitle);
+    final listed = Completer<bool>();
+    final subscription = streams.tracks.listen((tracks) {
+      if (!listed.isCompleted && isListed(tracks)) listed.complete(true);
+    });
+    try {
+      // `auto` adds without selecting: the caller selects it the way it does
+      // any other track.
+      await command(['sub-add', path, 'auto']);
+      return await listed.future.timeout(_addedSubtitleTimeout, onTimeout: () => false);
+    } finally {
+      unawaited(subscription.cancel());
+    }
   }
 
   @override

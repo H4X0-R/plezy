@@ -31,6 +31,7 @@ import '../models/livetv_capture_buffer.dart';
 import '../models/livetv_channel.dart';
 import '../services/live_seek_accumulator.dart';
 import '../services/plex_client.dart';
+import '../services/added_subtitle_file.dart';
 import '../services/jellyfin_client.dart';
 import '../media/account_preferences.dart';
 import '../media/account_ref.dart';
@@ -1357,11 +1358,13 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     TranscodeQualityPreset? newPreset,
     int? newAudioStreamId,
     PlaybackSourceSubtitleChoice? newSubtitleChoice,
+    MediaSubtitleTrack? addedSubtitle,
   }) => _switchPlaybackSource(
     newMediaIndex: newMediaIndex,
     newPreset: newPreset,
     newAudioStreamId: newAudioStreamId,
     newSubtitleChoice: newSubtitleChoice,
+    addedSubtitle: addedSubtitle,
   );
 
   @visibleForTesting

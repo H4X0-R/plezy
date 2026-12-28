@@ -201,6 +201,25 @@ class PlaybackInitializationResult {
     this.selectedMediaIndex = 0,
     this.selectedMediaSourceId,
   });
+
+  /// The same source with another subtitle catalog.
+  PlaybackInitializationResult withSubtitles({
+    required MediaSourceInfo mediaInfo,
+    required List<PlaybackSubtitleSidecar> subtitleSidecars,
+  }) => PlaybackInitializationResult(
+    availableVersions: availableVersions,
+    videoUrl: videoUrl,
+    mediaInfo: mediaInfo,
+    subtitleSidecars: subtitleSidecars,
+    isOffline: isOffline,
+    isTranscoding: isTranscoding,
+    fallbackReason: fallbackReason,
+    activeAudioStreamId: activeAudioStreamId,
+    playSessionId: playSessionId,
+    playMethod: playMethod,
+    selectedMediaIndex: selectedMediaIndex,
+    selectedMediaSourceId: selectedMediaSourceId,
+  );
 }
 
 /// Stable, payload-free reason for a playback initialization failure.

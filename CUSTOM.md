@@ -285,6 +285,15 @@ Fernseher.
   bricht das sofort ab (`videoStarts`), und das Video wartet, bis der Decoder
   wieder frei ist. Frühestens nach 30 Minuten noch einmal, nie neben einem Video.
   Im Starttext unter „Player vorgeladen“: „4K-Bild … ms vor … min“.
+- **Untertitel in den laufenden Film (mpv)**: Ein im Player heruntergeladener
+  Untertitel startet den Film nicht mehr neu (das dauerte 1,9 s). Die App holt
+  die Datei selbst (`lib/services/added_subtitle_file.dart`, Ordner
+  `added_subtitles` im App-Cache) und gibt sie mit `sub-add` dem laufenden Player
+  (`RunningSubtitlePlayer`, `_addSubtitleToRunningVideo`). In der Spurliste steht
+  sie unter ihrer Plex-Adresse, damit die Auswahl sie wie jede andere findet.
+  Klappt es nicht, wird wie im Original neu geöffnet; ebenso bei ExoPlayer,
+  umgewandelten Filmen und heruntergeladenen Kopien. Nach der neuen Datei fragt
+  die App Plex jetzt zuerst nach 0,5 s statt nach 2 s.
 - **Dolby-Ausgang vorwärmen (Fernseher)**: Den Ausgang für durchgeleitetes AC3
   zu öffnen dauerte auf einem Fire TV beim ersten Mal 460 ms, und mpv zeigt
   solange kein Bild. `warmUpPlayer` öffnet ihn beim App-Start zweimal kurz und

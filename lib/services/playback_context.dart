@@ -23,6 +23,15 @@ class PlaybackContext {
     this.streamHeaders,
   });
 
+  PlaybackContext withResult(PlaybackInitializationResult result) => PlaybackContext(
+    metadata: metadata,
+    result: result,
+    sourceKind: sourceKind,
+    reportingMode: reportingMode,
+    reportingClient: reportingClient,
+    streamHeaders: streamHeaders,
+  );
+
   bool get usesLocalMedia => sourceKind == PlaybackSourceKind.localFile;
   bool get shouldQueueOnReportFailure => reportingMode == PlaybackReportingMode.onlineWithOfflineFallback;
 }

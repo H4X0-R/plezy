@@ -4,6 +4,7 @@ import '../media/media_source_info.dart';
 import '../media/media_version.dart';
 import '../models/transcode_quality_preset.dart';
 import 'playback_context.dart';
+import 'playback_initialization_types.dart';
 import 'playback_subtitle_resolver.dart';
 
 /// Immutable snapshot of everything that describes the item currently loaded
@@ -61,6 +62,24 @@ class PlaybackSession {
       qualityPreset: qualityPreset,
       mediaSourceId: mediaSourceId,
       subtitleSelection: selection,
+    );
+  }
+
+  /// Custom fork: this session once [row] and its file [sidecar] were added to
+  /// the running video. Null without a catalog the row could join.
+  PlaybackSession? withAddedSubtitle(MediaSubtitleTrack row, PlaybackSubtitleSidecar sidecar) {
+    final info = mediaInfo;
+    if (info == null) return null;
+    return PlaybackSession(
+      context: context.withResult(
+        context.result.withSubtitles(
+          mediaInfo: info.copyWith(subtitleTracks: [...info.subtitleTracks, row]),
+          subtitleSidecars: [...context.result.subtitleSidecars, sidecar],
+        ),
+      ),
+      qualityPreset: qualityPreset,
+      mediaSourceId: mediaSourceId,
+      subtitleSelection: subtitleSelection,
     );
   }
 

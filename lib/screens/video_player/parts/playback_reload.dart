@@ -46,11 +46,14 @@ bool _sameSubtitleSource({
 /// instead of pushing a new route. Shared by episode navigation, lifecycle
 /// restore, spurious-EOF recovery, Watch Together, and the companion remote.
 extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
+  /// Custom fork: [addedSubtitle] is the row behind [newSubtitleChoice] when the
+  /// server got it only after this video was opened.
   Future<PlaybackSourceChangeOutcome> _switchPlaybackSource({
     int? newMediaIndex,
     TranscodeQualityPreset? newPreset,
     int? newAudioStreamId,
     PlaybackSourceSubtitleChoice? newSubtitleChoice,
+    MediaSubtitleTrack? addedSubtitle,
   }) async {
     final currentPlayer = player;
     if (!mounted || currentPlayer == null) return PlaybackSourceChangeOutcome.unavailable;
@@ -75,6 +78,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
         newPreset: newPreset,
         newAudioStreamId: newAudioStreamId,
         newSubtitleChoice: newSubtitleChoice,
+        addedSubtitle: addedSubtitle,
       );
     } finally {
       _transitionGate.release(transitionLease);
@@ -88,6 +92,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
     TranscodeQualityPreset? newPreset,
     int? newAudioStreamId,
     PlaybackSourceSubtitleChoice? newSubtitleChoice,
+    MediaSubtitleTrack? addedSubtitle,
   }) async {
     bool isCurrentSourceSwitch() =>
         mounted &&
@@ -130,6 +135,15 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
 
     if (newSubtitleChoice != null && newMediaIndex == null && newPreset == null && newAudioStreamId == null) {
       try {
+        if (addedSubtitle != null && streamSelectClient != null) {
+          await _addSubtitleToRunningVideo(
+            currentPlayer,
+            addedSubtitle,
+            client: streamSelectClient,
+            shouldContinue: isCurrentSourceSwitch,
+          );
+          if (!isCurrentSourceSwitch()) return PlaybackSourceChangeOutcome.superseded;
+        }
         final selected = await _selectSourceSubtitleLocally(
           currentPlayer,
           newSubtitleChoice,
@@ -250,6 +264,54 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
       }
       return PlaybackSourceChangeOutcome.failed;
     }
+  }
+
+  /// Custom fork: hands the file of [row] to the player while the video goes on,
+  /// so that [_selectSourceSubtitleLocally] finds it like any other track.
+  ///
+  /// Where that does not work nothing changes, and the video is opened again
+  /// with the new file: a player that cannot do it, a downloaded copy, or a
+  /// transcode, whose subtitles the server may have to draw.
+  Future<void> _addSubtitleToRunningVideo(
+    Player currentPlayer,
+    MediaSubtitleTrack row, {
+    required PlexClient client,
+    required bool Function() shouldContinue,
+  }) async {
+    final info = _currentMediaInfo;
+    if (currentPlayer is! RunningSubtitlePlayer || info == null || _isTranscoding || _effectiveIsOffline) return;
+    if (info.subtitleTracks.any((known) => known.id == row.id)) return;
+    final sidecar = client.externalSubtitleSidecar(row);
+    final url = sidecar?.track.uri;
+    if (sidecar == null || url == null) return;
+
+    final clock = Stopwatch()..start();
+    try {
+      final path = await AddedSubtitleFile.fetch(
+        streamId: row.id,
+        codec: row.codec,
+        download: (path) => client.downloadExternalSubtitle(url, path),
+      );
+      final fetchedMs = clock.elapsedMilliseconds;
+      if (!shouldContinue()) return;
+      final added = await (currentPlayer as RunningSubtitlePlayer).addSubtitleToRunningVideo(sidecar.track, path: path);
+      appLogger.i(
+        'Subtitle added to the running video: $added (fetched $fetchedMs ms, in ${clock.elapsedMilliseconds} ms)',
+      );
+      if (!added || !shouldContinue()) return;
+    } catch (e, st) {
+      appLogger.w('Could not add the subtitle to the running video', error: e, stackTrace: st);
+      return;
+    }
+
+    // The choice of tracks may have changed meanwhile, the source must not.
+    final session = _playbackSession;
+    if (session == null || !identical(session.mediaInfo, info)) return;
+    final updated = session.withAddedSubtitle(row, sidecar);
+    if (updated == null) return;
+    _playbackSession = updated;
+    _trackManager?.mediaInfo = updated.mediaInfo;
+    _progressTracker?.mediaInfo = updated.mediaInfo;
   }
 
   Future<bool> _selectSourceSubtitleLocally(

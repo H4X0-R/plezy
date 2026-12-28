@@ -557,6 +557,7 @@ typedef PlaybackSourceChangeCallback =
       TranscodeQualityPreset? newPreset,
       int? newAudioStreamId,
       PlaybackSourceSubtitleChoice? newSubtitleChoice,
+      MediaSubtitleTrack? addedSubtitle,
     });
 
 enum PlaybackSourceChangeOutcome { applied, unchanged, busy, unavailable, superseded, failed }

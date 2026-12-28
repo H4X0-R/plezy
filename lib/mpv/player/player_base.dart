@@ -894,7 +894,9 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
             isForced: matchedMetadata?.isForced ?? (track['forced'] == true),
             isExternal: track['external'] == true,
             isContainer: isContainer,
-            uri: externalFilename,
+            // Custom fork: a file added to the running video plays from a copy on
+            // this device, but is known by its address on the server.
+            uri: matchedMetadata?.uri ?? externalFilename,
           ),
         );
       }
@@ -976,6 +978,16 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
       }
     }
     _externalSubtitleMetadataByUri = metadataByUri;
+  }
+
+  /// Custom fork: describes the file at [path], which joins those the video was
+  /// opened with (see [RunningSubtitlePlayer]).
+  @protected
+  void addExternalSubtitleMetadata(String path, SubtitleTrack subtitle) {
+    _externalSubtitleMetadataByUri = {
+      ..._externalSubtitleMetadataByUri,
+      path: [subtitle],
+    };
   }
 
   @protected

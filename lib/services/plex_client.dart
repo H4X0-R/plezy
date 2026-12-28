@@ -4182,33 +4182,12 @@ class PlexClient
 
     for (final plexTrack in externalTracks) {
       try {
-        final url = buildExternalSubtitleUrl(plexTrack);
-        if (url == null) {
+        final sidecar = externalSubtitleSidecar(plexTrack);
+        if (sidecar == null) {
           appLogger.w('Could not build URL for external subtitle ${plexTrack.id}');
           continue;
         }
-
-        externalSubtitles.add(
-          PlaybackSubtitleSidecar(
-            sourceStreamId: plexTrack.id,
-            // Every row here is a real external file: preload it with the
-            // media so the non-selected tracks stay selectable as secondary
-            // subtitles without a reopen (#1860).
-            preload: true,
-            track: SubtitleTrack.uri(
-              url,
-              title:
-                  plexTrack.displayTitle ??
-                  plexTrack.title ??
-                  plexTrack.language ??
-                  t.videoControls.subtitleTrack(n: plexTrack.id),
-              language: plexTrack.languageCode,
-              codec: plexTrack.codec,
-              isDefault: plexTrack.selected,
-              isForced: plexTrack.forced,
-            ),
-          ),
-        );
+        externalSubtitles.add(sidecar);
       } catch (e) {
         appLogger.w('Failed to add external subtitle track ${plexTrack.id}', error: e);
       }
@@ -4216,6 +4195,36 @@ class PlexClient
 
     return externalSubtitles;
   }
+
+  /// The file behind one external subtitle row, as direct play attaches it, or
+  /// null when it has no address of its own.
+  PlaybackSubtitleSidecar? externalSubtitleSidecar(MediaSubtitleTrack plexTrack) {
+    final url = buildExternalSubtitleUrl(plexTrack);
+    if (url == null) return null;
+    return PlaybackSubtitleSidecar(
+      sourceStreamId: plexTrack.id,
+      // Every row here is a real external file: preload it with the
+      // media so the non-selected tracks stay selectable as secondary
+      // subtitles without a reopen (#1860).
+      preload: true,
+      track: SubtitleTrack.uri(
+        url,
+        title:
+            plexTrack.displayTitle ??
+            plexTrack.title ??
+            plexTrack.language ??
+            t.videoControls.subtitleTrack(n: plexTrack.id),
+        language: plexTrack.languageCode,
+        codec: plexTrack.codec,
+        isDefault: plexTrack.selected,
+        isForced: plexTrack.forced,
+      ),
+    );
+  }
+
+  /// Custom fork: stores the subtitle file at [url] under [path].
+  Future<void> downloadExternalSubtitle(String url, String path) =>
+      _http.downloadFile(url, path, timeout: const Duration(seconds: 10));
 
   /// Plex publishes its filterable fields and, per field type, the operators
   /// it can evaluate in `/library/sections/{id}/all?includeMeta=1`. That is

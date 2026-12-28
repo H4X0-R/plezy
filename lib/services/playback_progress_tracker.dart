@@ -59,7 +59,7 @@ class PlaybackProgressTracker {
 
   /// Source-level stream metadata for mapping local player track ids back to
   /// Jellyfin stream indexes in playback-progress reports.
-  final MediaSourceInfo? mediaInfo;
+  MediaSourceInfo? mediaInfo;
 
   /// Invoked once after the item is successfully scrobbled. The player wires
   /// this to mark same-file sibling episodes of a Plex multi-episode file

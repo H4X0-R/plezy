@@ -109,8 +109,11 @@ extension _PlexVideoControlsNavigationMethods on _PlexVideoControlsState {
       final deadline = DateTime.now().add(const Duration(seconds: 15));
       MediaSubtitleTrack? newTrack;
 
+      // Custom fork: ask sooner at first. The file is often there within a second.
+      var wait = const Duration(milliseconds: 500);
       while (mounted && DateTime.now().isBefore(deadline)) {
-        await Future.delayed(const Duration(seconds: 2));
+        await Future.delayed(wait);
+        if (wait < const Duration(seconds: 2)) wait += const Duration(milliseconds: 500);
         if (!mounted) return SubtitleDownloadApplyOutcome.superseded;
 
         try {
@@ -138,7 +141,10 @@ extension _PlexVideoControlsNavigationMethods on _PlexVideoControlsState {
 
       if (!targetIsCurrent()) return SubtitleDownloadApplyOutcome.superseded;
       if (newTrack == null) return SubtitleDownloadApplyOutcome.timedOut;
-      final outcome = await switchSource(newSubtitleChoice: PlaybackSourceSubtitleChoice.source(newTrack.id));
+      final outcome = await switchSource(
+        newSubtitleChoice: PlaybackSourceSubtitleChoice.source(newTrack.id),
+        addedSubtitle: newTrack,
+      );
       return subtitleDownloadApplyOutcomeFor(outcome);
     } catch (e) {
       appLogger.w('Failed to refresh subtitles after download', error: e);
