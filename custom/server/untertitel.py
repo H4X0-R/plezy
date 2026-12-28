@@ -530,17 +530,20 @@ def match_parts(video, language, path):
         tried_with.append("LAPSE: " + str(before["error"])[:200])
         return "LAPSE antwortet nicht, unverändert"
 
+    known = {}
+
     def ask_all(some, text):
-        """Fragt drei zugleich. None, wenn jemand abgebrochen hat."""
+        """Fragt drei zugleich, nichts doppelt. None, wenn jemand abgebrochen hat."""
+        answers = {key: known[tuple(piece)] for key, piece in some.items() if tuple(piece) in known}
         with concurrent.futures.ThreadPoolExecutor(3) as pool:
-            asked, answers = {pool.submit(ask_lapse, video, track, piece): key for key, piece in some.items()}, {}
+            asked = {pool.submit(ask_lapse, video, track, piece): key for key, piece in some.items() if key not in answers}
             for i, one in enumerate(concurrent.futures.as_completed(asked), 1):
                 step(text + where, 100 * i // len(asked))
                 if wish_now["stopp"]:
                     pool.shutdown(cancel_futures=True)
                     return None
                 if one.result().get("sigma"):
-                    answers[asked[one]] = one.result()
+                    answers[asked[one]] = known[tuple(some[asked[one]])] = one.result()
         return answers
 
     answers = ask_all(pieces, "Misst Abschnitt für Abschnitt")
@@ -553,31 +556,39 @@ def match_parts(video, language, path):
     if not found:
         return "unsicher, unverändert"
     offsets, levels = found
-    changes, tries = [i for i in range(1, len(lines)) if offsets[i] != offsets[i - 1]], {}
-    reached = {}
-    for _ in range(3):
-        # Liegt der beste Schnitt woanders, von dort aus noch einmal.
-        tries = {(i, k): piece for i in changes for k, piece in cuts_around(lines, offsets, i).items()}
-        answers = ask_all(tries, "Sucht die genauen Schnitte") if tries else {}
-        if answers is None:
-            return "abgebrochen, unverändert"
-        again = []
-        for i in changes:
-            # Am richtigen Schnitt liegen die meisten Zeilen dort, wo jemand spricht.
-            fits = {k: told["confidence"] for (j, k), told in answers.items() if j == i and abs(told["offset_ms"]) <= 700}
-            if not fits:
-                continue
-            k, left, right = max(fits, key=fits.get), offsets[i - 1], offsets[i]
-            tried_with.append("Schnitt bei %d:%02d: %s" % (lines[k][0] // 60, lines[k][0] % 60, ", ".join(
-                "%d:%02d=%.3f" % (lines[j][0] // 60, lines[j][0] % 60, fits[j]) for j in sorted(fits))))
-            if fits[k] <= reached.get(i, 0):
-                continue
-            reached[k] = fits[k]
-            for j in range(min(i, k), max(i, k)):
-                offsets[j] = left if j < k else right
-            if abs(lines[k][0] - lines[i][0]) > 60:
-                again.append(k)
-        changes = again
+    def settle(changes):
+        """Rückt die Schnitte dorthin, wo es am besten passt. False nach einem Abbruch."""
+        reached = {}
+        for _ in range(3):
+            # Liegt der beste Schnitt weit weg, von dort aus noch einmal.
+            tries = {(i, k): piece for i in changes for k, piece in cuts_around(lines, offsets, i).items()}
+            answers = ask_all(tries, "Sucht die genauen Schnitte")
+            if answers is None:
+                return False
+            again = []
+            for i in changes:
+                # Am richtigen Schnitt liegen die meisten Zeilen dort, wo jemand spricht.
+                fits = {k: told["confidence"] for (j, k), told in answers.items() if j == i and abs(told["offset_ms"]) <= 700}
+                if not fits or offsets[i] == offsets[i - 1]:
+                    continue
+                k, left, right = max(fits, key=fits.get), offsets[i - 1], offsets[i]
+                tried_with.append("Schnitt bei %d:%02d: %s" % (lines[k][0] // 60, lines[k][0] % 60, ", ".join(
+                    "%d:%02d=%.3f" % (lines[j][0] // 60, lines[j][0] % 60, fits[j]) for j in sorted(fits))))
+                if fits[k] <= reached.get(i, 0) or any(offsets[j] not in (left, right) for j in range(min(i, k), max(i, k))):
+                    continue
+                reached[k] = fits[k]
+                for j in range(min(i, k), max(i, k)):
+                    offsets[j] = left if j < k else right
+                if abs(lines[k][0] - lines[i][0]) > 60:
+                    again.append(k)
+            if not again:
+                break
+            changes = again
+        return True
+
+    cuts = lambda: [i for i in range(1, len(lines)) if offsets[i] != offsets[i - 1]]
+    if not settle(cuts()):
+        return "abgebrochen, unverändert"
     for _ in range(4):
         # Kurze Abschnitte gehen zwischen langen unter. Der beste Zweifel gewinnt, dann von vorn.
         doubts = doubts_in(lines, offsets, levels)[:30]
@@ -596,6 +607,8 @@ def match_parts(video, language, path):
         if not gains or gains[a, b, offset] < 0.8:
             break
         offsets[a:b] = [offset] * (b - a)
+        if not settle([i for i in (a, b) if i in cuts()]):
+            return "abgebrochen, unverändert"
     starts = [i for i in range(len(lines)) if not i or offsets[i] != offsets[i - 1]]
     said = ["ab %d:%02d %+.1f s" % (lines[i][0] // 60, lines[i][0] % 60, offsets[i]) for i in starts]
     tried_with.append(", ".join(said))
