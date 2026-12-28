@@ -1,5 +1,6 @@
-# Untertitel für Plezy Custom, ohne den Dienst von Plex. Kommt in den Stack mit
-# Sonarr und Radarr.
+# Untertitel für Plezy Custom, ohne den Dienst von Plex. Die beiden Container
+# gehören in den Stack mit Sonarr und Radarr (gleiches Netz, gleiches Laufwerk
+# „nas“), dort unter "services:".
 #
 # bazarr            sucht Untertitel und legt sie neben das Video
 # plezy-untertitel  nimmt die Anfragen der App an und lädt um 23:30 Uhr mit dem
@@ -8,21 +9,23 @@ services:
   bazarr:
     image: lscr.io/linuxserver/bazarr:latest
     container_name: bazarr
-    restart: unless-stopped
-    ports:
-      - "6767:6767"
     environment:
-      TZ: Europe/Berlin
-      PUID: "1000" # wie bei Sonarr und Radarr
-      PGID: "1000" # wie bei Sonarr und Radarr
+      - PUID=1000
+      - PGID=1000
+      - TZ=Europe/Berlin
     volumes:
       - /appdata/bazarr:/config
-      - /PFAD/WIE/BEI/SONARR:/PFAD/WIE/BEI/SONARR # genau die Zeilen von Sonarr und Radarr
+      - nas:/data
+    ports:
+      - 6767:6767
+    restart: unless-stopped
 
   plezy-untertitel:
     image: python:3-alpine
     container_name: plezy-untertitel
     restart: unless-stopped
+    depends_on:
+      - bazarr
     ports:
       - "8097:8097"
     volumes:
