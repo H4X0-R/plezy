@@ -402,7 +402,8 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   Gesucht wird beim Öffnen des Menüs, das Ergebnis gilt 30 Minuten.
 - **Schalter neben „Untertitel“**: Aus schaltet sie ab, An wieder den, der in
   diesem Video zuletzt lief, sonst die erste Sprache, für die es einen gibt.
-- **Untertitel suchen**: darüber stehen die aus der Datei, passend zur gewählten
+- **Untertitel suchen**: Zur Wahl stehen nur Deutsch und Englisch
+  (`_searchLanguages`). Darüber stehen die aus der Datei, passend zur gewählten
   Sprache. Kann der Server nicht suchen, stehen sie im Menü selbst für ihre
   Sprache, der Rest hinter „Weitere“.
 - Geladen wird im Hintergrund, mehrere nacheinander (`_downloadSubtitle`). Der
@@ -430,8 +431,9 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   weitere Folge. 1 bis 3 in der Sprache der Serie (zuletzt angefragt oder auf
   der Seite gewählt), sonst in der Standardsprache, und ohne schon Geschautes.
   4 bis 6 auf Deutsch und Englisch, auch schon Geschautes. Wozu es nichts gab,
-  ruht 7 Tage und kommt bei 4 bis 6 erst nach allem anderen wieder. Untertitel
-  im Video zählen als vorhanden.
+  ruht 7 Tage und kommt bei 4 bis 6 erst nach allem anderen wieder. Es
+  zählen nur Dateien neben dem Video, nicht die Untertitel im Video selbst: Das
+  sind oft nur die für fremdsprachige Stellen.
   Von den auf Vorrat geladenen erfährt Plex über Bazarr (Settings → Plex).
   Was angefangen ist, meldet ein Plex-Webhook (`/plex`), von zu Hause und
   unterwegs. Die Seite auf Port 8097 zeigt, was als Nächstes dran ist, die

@@ -211,10 +211,11 @@ def find(wanted):
                 return episode
     raise Problem("kennt-ich-nicht")
 
-def subtitles(video, language, files_only=False):
-    """Ohne die nur für fremdsprachige Stellen, die ohne Hörgeschädigten-Text zuerst."""
-    rows = [s for s in video.row.get("subtitles") or [] if s.get("code2") == language and not s.get("forced")]
-    return sorted((s for s in rows if s.get("path") or not files_only), key=lambda s: (not s.get("path"), bool(s.get("hi"))))
+def subtitles(video, language):
+    """Nur Dateien neben dem Video. Die im Video selbst zeigt der Player oft nicht
+    an, sie zählen deshalb nirgends. Die ohne Hörgeschädigten-Text zuerst."""
+    rows = [s for s in video.row.get("subtitles") or [] if s.get("path") and s.get("code2") == language and not s.get("forced")]
+    return sorted(rows, key=lambda s: bool(s.get("hi")))
 
 def limit_reached():
     return any("LimitExceeded" in str(p.get("status")) for p in bazarr("providers")["data"])
@@ -232,7 +233,7 @@ def load(video, language):
             if jobs and all(job["status"] not in ("pending", "running") for job in jobs):
                 break
         video.again()
-    found = subtitles(video, language, files_only=True)
+    found = subtitles(video, language)
     if found:
         library_kept[0] = 0
         return found[0]
@@ -269,7 +270,7 @@ def on_request(wanted):
             state["serien"][key] = {"titel": video.series["title"], "zuletzt": time.time(), "woher": "Anfrage",
                                     "staffel": video.row["season"], "folge": video.row["episode"], "fertig": True}
     change_state(remember)
-    there = subtitles(video, language, files_only=True)
+    there = subtitles(video, language)
     try:
         if there:
             result, subtitle = "schon da", there[0]
@@ -588,8 +589,7 @@ def renew(mine):
 
 # Übersicht ------------------------------------------------------------
 
-LANGUAGES = {"de": "Deutsch", "en": "Englisch", "fr": "Französisch", "es": "Spanisch", "it": "Italienisch",
-             "tr": "Türkisch", "pl": "Polnisch", "ru": "Russisch", "ja": "Japanisch", "ko": "Koreanisch"}
+LANGUAGES = {"de": "Deutsch", "en": "Englisch"}
 RESULTS = {"geladen": "geladen", "schon da": "war schon da", "keiner": "nichts gefunden", "limit": "Tageslimit erreicht",
            "bazarr": "Bazarr antwortet nicht", "kennt-ich-nicht": "Video nicht erkannt"}
 
@@ -661,16 +661,11 @@ def choose_language(form):
     return True
 
 def marks(row):
-    """Die Sprachen eines Videos: blau als Datei daneben, grau im Video selbst."""
-    found = {}
-    for subtitle in row.get("subtitles") or []:
-        if not subtitle.get("forced") and subtitle.get("code2"):
-            found[subtitle["code2"]] = found.get(subtitle["code2"]) or bool(subtitle.get("path"))
-    return found
+    """Die Sprachen der Dateien neben einem Video."""
+    return {s["code2"] for s in row.get("subtitles") or [] if s.get("path") and s.get("code2") and not s.get("forced")}
 
 def show_marks(found):
-    return "".join("<span class='m%s'>%s</span>" % ("" if there else " e", e(code.upper())) for code, there in sorted(found.items())) \
-        or "<span class='m n'>ohne</span>"
+    return "".join("<span class=m>%s</span>" % e(code.upper()) for code in sorted(found)) or "<span class='m n'>ohne</span>"
 
 def by_day(entries, why):
     """Verlauf, je Tag zum Aufklappen, der letzte Tag ist offen."""
@@ -700,7 +695,7 @@ def show_state():
 
 def show_plan():
     """Die nächsten zwanzig, so viele gehen etwa an einem Tag."""
-    rows = [line("%d. %s" % (i, video.title), why, show_marks({language: True}))
+    rows = [line("%d. %s" % (i, video.title), why, show_marks({language}))
             for i, (_, video, language, why) in enumerate(itertools.islice(coming_up(read_state()), 20), 1)]
     return "".join(rows) or "<p>Es ist alles geladen.</p>"
 
@@ -713,7 +708,7 @@ def show_library():
             for code in marks(row):
                 counts[code] = counts.get(code, 0) + 1
         return "%d Folgen %s" % (len(rows), "".join("<span class='m e'>%s %d</span>" % (e(c.upper()), n) for c, n in sorted(counts.items())))
-    return ("<p><span class=m>EN</span> als Datei neben dem Video &nbsp; <span class='m e'>EN</span> im Video enthalten</p>"
+    return ("<p>Es zählen nur Untertitel als Datei neben dem Video, nicht die im Video selbst.</p>"
             "<input placeholder='Serie oder Film suchen' oninput='suchen(this)'>"
             + "<h3>Serien (%d)</h3>" % len(series)
             + "".join(fold(s["title"], summary(episodes.get(s["sonarrSeriesId"], [])), "", url="/bestand?serie=%d" % s["sonarrSeriesId"],
