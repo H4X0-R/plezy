@@ -30,7 +30,7 @@ def read_state():
             state = json.load(f)
     except (OSError, ValueError):
         state = {}
-    for key, empty in (("serien", {}), ("sprachen", {}), ("nichts", {}), ("liste", []), ("abend", "")):
+    for key, empty in (("serien", {}), ("filme", {}), ("sprachen", {}), ("nichts", {}), ("liste", []), ("abend", "")):
         state.setdefault(key, empty)
     return state
 
@@ -240,7 +240,8 @@ def on_request(wanted):
 
 # Unterwegs geschaut --------------------------------------------------
 # Plex meldet jede Wiedergabe hierher (Webhook). Läuft eine Serie unterwegs,
-# kommt sie auf Vorrat dran, ohne dass je ein Untertitel angefragt wurde.
+# kommt sie auf Vorrat dran, ohne dass je ein Untertitel angefragt wurde. Ein
+# Film auch, solange er nicht zu Ende geschaut ist.
 
 heard_lock, heard_last = threading.Lock(), ["noch nie"]
 series_known, series_strange = {}, {}
@@ -255,6 +256,9 @@ def payload_of(kind, body):
         body = next(part.get_payload(decode=True) for part in form.get_payload()
                     if part.get_param("name", header="content-disposition") == "payload")
     return json.loads(body)
+
+def usual_language(state):
+    return max(state["sprachen"], key=state["sprachen"].get, default=None)
 
 def series_of(item):
     """Die Serie bei Sonarr, mit Staffel und Folge dort. Die Nummer bei TheTVDB
@@ -277,18 +281,51 @@ def series_of(item):
     series_strange[here] = time.time()
     return None
 
+def movie_of(item):
+    """Der Film bei Radarr, sonst None."""
+    ids = {str(g.get("id")) for g in item.get("Guid") or []}
+    name, year = plain(item.get("title")), item.get("year")
+    movies = arr("radarr", "movie")
+    for movie in movies:
+        if "tmdb://%s" % movie.get("tmdbId") in ids or "imdb://%s" % movie.get("imdbId") in ids:
+            return movie
+    for movie in movies:
+        titles = [movie["title"], movie.get("originalTitle"), *(t.get("title") for t in movie.get("alternateTitles") or [])]
+        if name and movie.get("year") == year and name in map(plain, titles):
+            return movie
+    return None
+
+def heard_movie(item, event):
+    movie = movie_of(item)
+    if movie is None:
+        print("Unterwegs: Film kennt Radarr nicht", flush=True)
+        return
+
+    def remember(state):
+        films, now = state["filme"], time.time()
+        seen = films.get(str(movie["id"])) or {}
+        # Der Abspann nach einer Pause ist kein neuer Anfang.
+        done = seen.get("fertig", False) and now - seen["zuletzt"] < 21600
+        films[str(movie["id"])] = {"titel": movie["title"], "zuletzt": now, "fertig": event == "media.scrobble" or done}
+        for old in [key for key, film in films.items() if now - film["zuletzt"] > 30 * 86400]:
+            del films[old]
+    change_state(remember)
+    print("Unterwegs: %s %s" % (movie["title"], event), flush=True)
+
 def heard(told):
     event, item, away = told.get("event"), told.get("Metadata") or {}, not (told.get("Player") or {}).get("local")
     if event not in ("media.play", "media.resume", "media.scrobble", "playback.started"):
         return
     heard_last[0] = time.strftime("%d.%m. %H:%M") + (", unterwegs" if away else ", zu Hause")
-    if not away or item.get("type") != "episode":
+    if not away or item.get("type") not in ("episode", "movie"):
         return
     with heard_lock:
         try:
+            if item["type"] == "movie":
+                return heard_movie(item, event)
             found = series_of(item)
         except (OSError, ValueError, KeyError, Problem) as e:
-            print("Unterwegs: Serie nicht nachgesehen:", repr(e), flush=True)
+            print("Unterwegs: nicht nachgesehen:", repr(e), flush=True)
             return
         if found is None:
             print("Unterwegs: Serie kennt Sonarr nicht", flush=True)
@@ -299,7 +336,7 @@ def heard(told):
             seen = state["serien"].get(str(series["sonarrSeriesId"])) or {}
             # Wer im Abspann Pause macht, ist trotzdem fertig.
             done = seen.get("fertig", False) and (seen["staffel"], seen["folge"]) == (season, number)
-            language = seen.get("sprache") or max(state["sprachen"], key=state["sprachen"].get, default=None)
+            language = seen.get("sprache") or usual_language(state)
             if language:
                 state["serien"][str(series["sonarrSeriesId"])] = {
                     "titel": series["title"], "sprache": language, "zuletzt": time.time(), "staffel": season,
@@ -327,12 +364,22 @@ def after_the_last(state):
             if turn < len(queue):
                 yield queue[turn]
 
+def begun_movies(state):
+    """Filme, die unterwegs angefangen und noch nicht zu Ende sind."""
+    begun = {key: film["zuletzt"] for key, film in state["filme"].items() if not film["fertig"]}
+    language = usual_language(state)
+    if not begun or not language:
+        return
+    movies = [Movie(row) for row in bazarr("movies")["data"] if row.get("path") and str(row["radarrId"]) in begun]
+    for movie in sorted(movies, key=lambda m: -begun[str(m.id)]):
+        if not subtitles(movie, language):
+            yield movie, language
+
 def newest_movies(state):
     """Die zuletzt heruntergeladenen Filme zuerst, in der meistgeladenen Sprache."""
-    if not state["sprachen"]:
+    language, added = usual_language(state), {}
+    if not language:
         return
-    language = max(state["sprachen"], key=state["sprachen"].get)
-    added = {}
     try:
         for movie in arr("radarr", "movie"):
             added[movie["id"]] = (movie.get("movieFile") or {}).get("dateAdded") or ""
@@ -340,22 +387,24 @@ def newest_movies(state):
         print("Radarr sagt nicht, wann die Filme kamen:", e, flush=True)
     movies = [Movie(row) for row in bazarr("movies")["data"] if row.get("path")]
     for movie in sorted(movies, key=lambda m: (added.get(m.id, ""), m.id), reverse=True):
-        if not subtitles(movie, language):
+        seen_away = state["filme"].get(str(movie.id), {}).get("fertig")
+        if not seen_away and not subtitles(movie, language):
             yield movie, language
 
 def evening():
-    state, loaded, tries, troubles = read_state(), 0, 0, 0
+    state, loaded, tries, troubles, tried = read_state(), 0, 0, 0, set()
     today = time.time()
     ended = "nichts mehr zu tun"
     try:
-        for source in (after_the_last, newest_movies):
+        for source in (begun_movies, after_the_last, newest_movies):
             for video, language in source(state):
                 key = "%s %s %s" % (video.kind, video.id, language)
-                if today - state["nichts"].get(key, 0) < REST_DAYS * 86400:
+                if key in tried or today - state["nichts"].get(key, 0) < REST_DAYS * 86400:
                     continue
                 if tries >= MAX_TRIES:
                     raise Problem("genug gesucht")
                 tries, start = tries + 1, time.monotonic()
+                tried.add(key)
                 try:
                     load(video, language)
                     result, loaded = "geladen", loaded + 1
@@ -396,6 +445,34 @@ def clock():
             run_evening()
         time.sleep(20)
 
+def source():
+    with open(__file__, "rb") as f:
+        return f.read()
+
+def renew(mine):
+    """Endet, sobald eine neue Fassung dieser Datei daliegt und gerade nichts
+    läuft. start.sh startet dann die neue, der Container bleibt an."""
+    before = mine
+    while True:
+        time.sleep(10)
+        try:
+            now = source()
+            if now == mine or now != before:
+                before = now
+                continue
+            compile(now, __file__, "exec")
+        except OSError:
+            continue
+        except (SyntaxError, ValueError) as e:
+            print("Neue Fassung nicht brauchbar, die alte läuft weiter:", repr(e), flush=True)
+            mine = now
+            continue
+        for lock in (evening_lock, load_lock, heard_lock, state_lock):
+            lock.acquire()
+        print("Neue Fassung da, Neustart", flush=True)
+        time.sleep(1)
+        os._exit(0)
+
 # Übersicht und Anfragen ----------------------------------------------
 
 STYLE = """body{font:16px system-ui,sans-serif;background:#111;color:#eee;max-width:900px;margin:0 auto;padding:16px}
@@ -409,6 +486,7 @@ def table(head, rows):
 def page():
     state = read_state()
     series = sorted(state["serien"].values(), key=lambda s: -s["zuletzt"])
+    films = sorted(state["filme"].values(), key=lambda f: -f["zuletzt"])
     return ("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
         "<title>Plezy Untertitel</title><style>" + STYLE + "</style><h1>Plezy Untertitel</h1>"
         "<p>Lädt jeden Tag um " + html.escape(AT) + " Uhr auf Vorrat. Zuletzt: " + html.escape(state["abend"] or "noch nie")
@@ -416,6 +494,7 @@ def page():
         "<p>Letzte Wiedergabe, die Plex gemeldet hat: " + heard_last[0] + "</p>"
         "<form method=post action=/abend><button>Jetzt auf Vorrat laden</button></form>"
         "<h2>Serien</h2>" + table(["Serie", "Sprache", "Zuletzt", "Wegen"], [[s["titel"], s["sprache"], "S%02dE%02d" % (s["staffel"], s["folge"]), "unterwegs" if s.get("unterwegs") else "Anfrage"] for s in series])
+        + ("<h2>Filme von unterwegs</h2>" + table(["Film", "Stand"], [[f["titel"], "fertig geschaut" if f["fertig"] else "angefangen"] for f in films]) if films else "")
         + "<h2>Verlauf</h2>" + table(["Zeit", "Titel", "Sprache", "Ergebnis", "Grund", "Sekunden"], [[e[k] for k in ("zeit", "titel", "sprache", "ergebnis", "grund", "sekunden")] for e in state["liste"]])
         + "</html>")
 
@@ -471,5 +550,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     threading.Thread(target=clock, daemon=True).start()
+    threading.Thread(target=renew, args=(source(),), daemon=True).start()
     print("Untertitel auf Port", PORT, "Bazarr:", BAZARR, "Vorrat um", AT, flush=True)
     ThreadingHTTPServer(("", PORT), Handler).serve_forever()

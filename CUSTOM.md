@@ -427,6 +427,9 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   schon geladen wurde, in deren Sprache; danach die zuletzt hinzugefügten Filme
   zuerst. Untertitel im Video zählen mit.
   Von den auf Vorrat geladenen erfährt Plex über Bazarr (Settings → Plex).
+  Über einen Plex-Webhook (`/plex`) kommen Serien dazu, die nur unterwegs
+  laufen, und unterwegs angefangene Filme, diese zuerst. Eine neue Fassung von
+  `untertitel.py` übernimmt das Programm selbst, ohne Neustart des Containers.
 - Gemerkte Dateiinfos (5 Minuten) gelten nicht mehr, sobald für das Video eine
   andere Spur gewählt wurde (`_streamsChosenAt` in `plex_client.dart`). Sonst
   fing es beim Wiederöffnen mit der alten an.
