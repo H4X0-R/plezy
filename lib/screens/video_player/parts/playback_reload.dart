@@ -119,7 +119,9 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
       // this covers picks that had to reload, whose resolved outcome never
       // reaches _rememberNativeSubtitleSelectionForSlot.
       final preference = sessionPreferenceForSourceSubtitleChoice(choice, mediaInfo.subtitleTracks);
-      if (preference != null) _sessionSubtitlePreference = preference;
+      if (preference == null) return;
+      _sessionSubtitlePreference = preference;
+      _rememberSubtitlesOnDevice(preference is SubtitleTrackPreference ? preference.track : SubtitleTrack.off);
     }
 
     // Snapshot the backend client before subtitle selection can cross an
@@ -514,11 +516,14 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
       final currentAudioTrack = preserveCurrentTrackSelection
           ? preservedAudioTrack ?? currentPlayer.state.track.audio
           : null;
-      final currentSubtitleTrack =
+      final carriedSubtitleTrack =
           preferredSubtitleTrackOverride ??
           (preserveCurrentTrackSelection
               ? preservedSubtitleTrack ?? SubtitlePreference.trackOrNull(currentPlayer.state.track.subtitle)
               : null);
+      final currentSubtitleTrack = isItemChange
+          ? subtitlePreferenceForNextItem(carriedSubtitleTrack, metadata)
+          : carriedSubtitleTrack;
       final currentSecondarySubtitleTrack = preserveCurrentTrackSelection
           ? preservedSecondarySubtitleTrack ??
                 SubtitlePreference.trackOrNull(currentPlayer.state.track.secondarySubtitle)

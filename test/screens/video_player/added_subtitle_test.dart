@@ -19,6 +19,7 @@ import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/providers/offline_mode_provider.dart';
 import 'package:plezy/providers/playback_state_provider.dart';
 import 'package:plezy/screens/video_player_screen.dart';
+import 'package:plezy/services/device_subtitles.dart';
 import 'package:plezy/services/download_storage_service.dart';
 import 'package:plezy/services/home_subtitles.dart';
 import 'package:plezy/services/music/music_playback_service.dart';
@@ -149,6 +150,7 @@ void main() {
         );
         expect(opened, PlaybackSourceChangeOutcome.applied);
         expect(player.opens, 1);
+        expect(DeviceSubtitles.choice, isNull, reason: 'only a pick of the viewer is remembered');
         client.selected.clear();
         player.selectedSubtitles.clear();
         client.rows = [downloaded];
@@ -177,10 +179,12 @@ void main() {
       client: client,
       afterwards: (state) async {
         // Later picks find it like any other track of this video.
+        expect(DeviceSubtitles.choice, 'de');
         final off = state.debugSwitchPlaybackSourceForTesting(
           newSubtitleChoice: const PlaybackSourceSubtitleChoice.off(),
         );
         expect(await settle(tester, off), PlaybackSourceChangeOutcome.applied);
+        expect(DeviceSubtitles.choice, '');
         final again = state.debugSwitchPlaybackSourceForTesting(newSubtitleChoice: choice);
         expect(await settle(tester, again), PlaybackSourceChangeOutcome.applied);
       },
@@ -192,6 +196,7 @@ void main() {
     expect(player.addedTexts, ['text of ${downloaded.key}'], reason: 'the file lies here before the player gets it');
     expect(player.selectedSubtitles, ['2', 'no', '2']);
     expect(client.selected, [8, 0, 8], reason: 'the server remembers the choice');
+    expect(DeviceSubtitles.choice, 'de', reason: 'and so does the device');
   });
 
   testWidgets('opens the video again when the player does not take the file', (tester) async {
@@ -200,6 +205,7 @@ void main() {
     expect(await run(tester, player: player, client: client), PlaybackSourceChangeOutcome.applied);
     expect(player.addedPaths, hasLength(1));
     expect(player.opens, 2);
+    expect(DeviceSubtitles.choice, 'de');
   });
 
   testWidgets('opens the video again when the file cannot be fetched', (tester) async {

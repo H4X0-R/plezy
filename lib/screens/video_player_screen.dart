@@ -54,6 +54,7 @@ import '../services/fullscreen_state_manager.dart';
 import '../services/home_subtitles.dart';
 import '../services/car_ux_restrictions_service.dart';
 import '../services/driver_distraction.dart';
+import '../services/device_subtitles.dart';
 import '../services/discord_rpc_service.dart';
 import '../services/trackers/tracker_coordinator.dart';
 import '../services/episode_navigation_service.dart';
@@ -296,6 +297,17 @@ SubtitlePreference? subtitlePreferenceForItemChange({
   if (committedPreference != null) return committedPreference;
   return normalize(nativeTrack, preserveOff: false);
 }
+
+/// Custom fork: what of [preference] goes along to the next item on Plex, where
+/// the viewer's choice for this device decides ([DeviceSubtitles.carried]).
+///
+/// Asked last, on what a reload would otherwise carry: a null before that has
+/// it take over the live state of the player, which is off where the item just
+/// left had no subtitle.
+SubtitlePreference? subtitlePreferenceForNextItem(SubtitlePreference? preference, MediaItem next) =>
+    next.backend == MediaBackend.plex
+    ? DeviceSubtitles.carried(SubtitlePreference.demoteToIntent(preference))
+    : preference;
 
 /// Builds the committed [PlaybackSubtitleSelection] for a user's subtitle
 /// pick in one slot, leaving the other slot untouched.
@@ -2994,6 +3006,11 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     _trackManager?.onSecondarySubtitleTrackChanged(track);
   }
 
+  /// Custom fork: a pick of the viewer's holds for this device until the next.
+  void _rememberSubtitlesOnDevice(SubtitleTrack track) {
+    if (_currentMetadata.backend == MediaBackend.plex) DeviceSubtitles.remember(track);
+  }
+
   void _rememberNativeSubtitleSelectionForSlot(
     SubtitleTrack track, {
     required _SubtitleSelectionSlot slot,
@@ -3003,6 +3020,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       switch (slot) {
         case _SubtitleSelectionSlot.primary:
           _sessionSubtitlePreference = const SubtitlePreference.off();
+          _rememberSubtitlesOnDevice(track);
         case _SubtitleSelectionSlot.secondary:
           _sessionSecondarySubtitlePreference = const SubtitlePreference.off();
       }
@@ -3025,7 +3043,10 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     }
 
     final session = _playbackSession;
-    if (session == null) return;
+    if (session == null) {
+      if (slot == _SubtitleSelectionSlot.primary) _rememberSubtitlesOnDevice(track);
+      return;
+    }
     final currentSelection = session.subtitleSelection;
 
     final info = _currentMediaInfo;
@@ -3087,6 +3108,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       switch (slot) {
         case _SubtitleSelectionSlot.primary:
           _sessionSubtitlePreference = SubtitlePreference.track(resolvedTrack);
+          _rememberSubtitlesOnDevice(resolvedTrack);
         case _SubtitleSelectionSlot.secondary:
           _sessionSecondarySubtitlePreference = SubtitlePreference.track(resolvedTrack);
       }

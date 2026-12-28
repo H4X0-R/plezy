@@ -404,6 +404,14 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   Gesucht wird beim Öffnen des Menüs, das Ergebnis gilt 30 Minuten.
 - **Schalter neben „Untertitel“**: Aus schaltet sie ab, An wieder den, der in
   diesem Video zuletzt lief, sonst die erste Sprache, für die es einen gibt.
+- **Das Gerät merkt sich an oder aus und die Sprache** (`DeviceSubtitles`,
+  Einstellung `subtitles_on_device`, nur Plex): Was man selbst wählt, gilt dort
+  für jedes weitere Video, bis man es ändert. Vor der ersten Wahl entscheidet
+  wie bisher der Server. Fehlt die Sprache, kommt Deutsch, sonst Englisch.
+  Beim Wechsel zum nächsten Video geht nur mit, was dazu passt
+  (`subtitlePreferenceForNextItem`). Geladen wird dafür nichts.
+- **Erzwungene gehen nie von selbst an**, auch nicht, wenn der Server oder die
+  Datei sie vorgibt. Selbst gewählt gelten sie nur für dieses Video.
 - **Untertitel suchen**: Zur Wahl stehen nur Deutsch und Englisch
   (`_searchLanguages`). Darüber steht aus der Datei, was im Menü fehlt: erzwungene
   und weitere derselben Sprache. Kann der Server nicht suchen, steht der Rest

@@ -430,6 +430,24 @@ void main() {
       expect(result.track.language, 'fre');
     });
 
+    test('one for the foreign parts only is never turned on for the viewer', () {
+      final tracks = [_sub('1', lang: 'ger', title: 'forced', isDefault: true), _sub('2', lang: 'ger')];
+      final info = _info(
+        subs: [
+          _plexSub(10, languageCode: 'ger', title: 'forced', selected: true),
+          _plexSub(11, languageCode: 'ger'),
+        ],
+      );
+      final chosen = _svc(info: info).selectSubtitleTrack(tracks, null, null)!;
+      expect(chosen.track.id, 'no');
+      expect(chosen.priority, TrackSelectionPriority.serverSelected);
+      // Nor taken because the file marks it.
+      expect(_svc().selectSubtitleTrack(tracks, null, null)!.track.id, 'no');
+
+      final picked = _svc(info: info).selectSubtitleTrack(tracks, SubtitlePreference.track(tracks.first), null)!;
+      expect(picked.track.id, '1');
+    });
+
     test('complete metadata-free direct catalog selects its unique native subtitle', () {
       final sourceTrack = _plexSub(20, codec: 'ass', selected: true);
       final info = _info(subs: [sourceTrack]);

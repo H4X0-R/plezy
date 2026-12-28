@@ -1,5 +1,4 @@
 import '../../../utils/language_codes.dart';
-import '../../../utils/track_label_builder.dart';
 
 /// Custom fork: a track as the short menu sees it.
 class ShortTrack {
@@ -51,10 +50,6 @@ final _specialAudio = RegExp(
   r'comment|kommentar|descri(ption|bed|ptive)|audiodes[ck]|hörfilm|isolated|\bAD\b',
   caseSensitive: false,
 );
-
-/// Whether one of [titles] tells of a subtitle for the foreign parts only.
-bool isForcedSubtitle(Iterable<String?> titles) =>
-    titles.any((title) => titleSaysForced(title) || (title ?? '').toLowerCase().contains('erzwungen'));
 
 /// One track for each language, at most [limit]: the languages in [first] at
 /// the top, the others as in the file. The track that plays is always among

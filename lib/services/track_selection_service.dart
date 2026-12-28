@@ -10,6 +10,7 @@ import '../utils/future_extensions.dart';
 import '../utils/app_logger.dart';
 import '../utils/language_codes.dart';
 import '../utils/subtitle_forced_semantics.dart';
+import 'device_subtitles.dart';
 import 'subtitle_preference.dart';
 
 // These functions match MPV tracks to Plex tracks by properties (language,
@@ -1099,7 +1100,10 @@ class TrackSelectionService {
     // account/show/per-item prefs; MediaBrowser exposes DefaultSubtitleStreamIndex.
     final info = plexMediaInfo;
     if (info != null) {
-      final serverSelectedTrack = info.subtitleTracks.where((track) => track.selected).firstOrNull;
+      // Custom fork: what this device remembers goes before the server's row.
+      final serverSelectedTrack = metadata.backend == MediaBackend.plex
+          ? DeviceSubtitles.rowFor(info.subtitleTracks)
+          : info.subtitleTracks.where((track) => track.selected).firstOrNull;
 
       if (serverSelectedTrack != null) {
         final matchedMpvTrack = findMpvTrackForPlexSubtitle(
@@ -1156,7 +1160,9 @@ class TrackSelectionService {
     if (profileSelectedTrack != null) return profileSelectedTrack;
 
     // Priority 4: Check for default subtitle
-    final defaultTrack = _findDefaultSubtitleTrack(availableTracks);
+    final defaultTrack = metadata.backend == MediaBackend.plex
+        ? DeviceSubtitles.nativeFor(availableTracks)
+        : _findDefaultSubtitleTrack(availableTracks);
     if (defaultTrack != null) {
       return TrackSelectionResult(defaultTrack, TrackSelectionPriority.defaultTrack);
     }

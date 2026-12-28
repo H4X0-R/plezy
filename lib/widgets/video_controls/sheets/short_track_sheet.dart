@@ -12,6 +12,7 @@ import '../../../services/online_subtitles.dart';
 import '../../../services/playback_subtitle_resolver.dart';
 import '../../../utils/language_codes.dart';
 import '../../../utils/provider_extensions.dart';
+import '../../../utils/subtitle_forced_semantics.dart';
 import '../../../utils/track_label_builder.dart';
 import '../../app_icon.dart';
 import '../../focusable_list_tile.dart';
@@ -338,7 +339,7 @@ class _ShortTrackSheetState extends State<ShortTrackSheet> {
         languageCode: _code(track.languageCode) ?? _code(track.language),
         label: label.primary,
         detail: label.secondary,
-        special: track.forced || isForcedSubtitle([track.title, track.displayTitle]),
+        special: track.effectiveForced,
         external: track.isExternal,
         selected: selected,
         select: () => state.onSwitchSubtitle!(PlaybackSourceSubtitleChoice.source(track.id)),
@@ -367,7 +368,7 @@ class _ShortTrackSheetState extends State<ShortTrackSheet> {
         languageCode: _code(track.language),
         label: label.primary,
         detail: label.secondary,
-        special: track.isForced || isForcedSubtitle([track.title]),
+        special: track.effectiveForced,
         external: track.isExternal,
         selected: track.id == playing,
         select: () {

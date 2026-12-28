@@ -71,13 +71,6 @@ void main() {
     }
   });
 
-  test('knows a subtitle for the foreign parts only by its title', () {
-    for (final title in ['forced', 'Deutsch (forced)', 'GER FORCED SRT', 'Deutsch (Erzwungen)']) {
-      expect(isForcedSubtitle([null, title]), isTrue, reason: title);
-    }
-    expect(isForcedSubtitle([null, 'FULL', 'SDH (PGS)', 'unforced']), isFalse);
-  });
-
   group('OnlineSubtitles', () {
     PlexSubtitleSearchResult result(
       String key, {

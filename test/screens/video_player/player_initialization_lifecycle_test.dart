@@ -6,7 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/focus/focusable_button.dart';
 import 'package:plezy/providers/playback_state_provider.dart';
 import 'package:plezy/mpv/mpv.dart';
+import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/media/media_source_info.dart';
+import 'package:plezy/services/device_subtitles.dart';
 import 'package:plezy/services/playback_coordinator.dart';
 import 'package:plezy/services/playback_subtitle_resolver.dart';
 import 'package:plezy/screens/video_player_screen.dart';
@@ -323,6 +325,43 @@ void main() {
     // preference with a fabricated pick.
     final rows = [MediaSubtitleTrack(id: 3, languageCode: 'eng', codec: 'ass', selected: false, forced: false)];
     expect(sessionPreferenceForSourceSubtitleChoice(const PlaybackSourceSubtitleChoice.source(99), rows), isNull);
+  });
+
+  test('on Plex the choice for this device outlasts the next item', () {
+    final next = testMediaItem(backend: MediaBackend.plex);
+    SubtitlePreference? across({SubtitleTrack? committed, SubtitleTrack? native, SubtitlePreference? session}) =>
+        subtitlePreferenceForNextItem(
+          subtitlePreferenceForItemChange(
+            hasCommittedSelection: true,
+            committedTrack: committed,
+            nativeTrack: native,
+            sessionPreference: session,
+          ),
+          next,
+        );
+    const german = SubtitleTrack(id: 'source:4', title: 'Full', language: 'ger', codec: 'srt');
+    const signs = SubtitleTrack(id: 'source:5', title: 'forced', language: 'ger', codec: 'pgs');
+
+    // Nothing chosen yet: as ever, but for those for the foreign parts only.
+    expect(across(committed: SubtitleTrack.off), const SubtitlePreference.off());
+    expect(across(committed: german), isA<SubtitleIntentPreference>());
+    expect(across(committed: signs), isNull);
+    expect(across(session: const SubtitlePreference.track(signs)), isNull);
+
+    DeviceSubtitles.remember(german);
+    // Off for want of one in the video just left, not by choice.
+    expect(across(committed: SubtitleTrack.off, native: SubtitleTrack.off), isNull);
+    expect((across(committed: german)! as SubtitleIntentPreference).intent.title, 'Full');
+    expect(across(session: const SubtitlePreference.track(signs)), isNull);
+
+    DeviceSubtitles.remember(SubtitleTrack.off);
+    expect(across(committed: german), isNull);
+  });
+
+  test('other servers carry the preference as it is', () {
+    DeviceSubtitles.remember(SubtitleTrack.off);
+    const forced = SubtitlePreference.intent(SubtitleIntent(language: 'ger', forced: true));
+    expect(subtitlePreferenceForNextItem(forced, testMediaItem(backend: MediaBackend.jellyfin)), forced);
   });
 
   test('a secondary-only change keeps the primary declined carry alive (#1785)', () {

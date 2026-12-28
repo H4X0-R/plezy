@@ -16,6 +16,7 @@ void main() {
       expect(titleSaysForced('FR Forced [ASS]'), isTrue);
       expect(titleSaysForced('French (Forced)'), isTrue);
       expect(titleSaysForced('forced.eng'), isTrue);
+      expect(titleSaysForced('Deutsch (Erzwungen)'), isTrue);
     });
 
     test('requires a whole token, not a substring', () {

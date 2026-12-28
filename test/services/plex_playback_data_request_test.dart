@@ -1879,6 +1879,18 @@ void main() {
     expect(params.containsKey('subtitleStreamID'), isFalse);
   });
 
+  test('a transcode burns one for the foreign parts only just when it was picked', () {
+    final client = makeClient((_) async => http.Response('not used', 500));
+    addTearDown(client.close);
+    final info = mediaInfoWithSubtitles([
+      MediaSubtitleTrack(id: 401, index: 3, codec: 'pgs', title: 'forced', selected: true, forced: false),
+    ]);
+
+    expect(client.resolveTranscodeSubtitleTrackForTesting(info, null), isNull);
+    const picked = SubtitlePreference.track(SubtitleTrack(id: 'source:401'));
+    expect(client.resolveTranscodeSubtitleTrackForTesting(info, picked)?.id, 401);
+  });
+
   group('playback metadata failure contract', () {
     Map<String, dynamic> playableBody() => {
       'MediaContainer': {

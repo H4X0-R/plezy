@@ -78,6 +78,7 @@ import '../utils/session_identifier.dart' as session_id;
 import '../i18n/strings.g.dart';
 import '../mpv/mpv.dart';
 import 'api_cache.dart';
+import 'device_subtitles.dart';
 import 'plex_api_cache.dart';
 import 'plex_constants.dart';
 import 'plex_lyrics_parser.dart';
@@ -4058,13 +4059,10 @@ class PlexClient
     return tracks.first.id;
   }
 
-  MediaSubtitleTrack? _selectedSubtitleTrack(MediaSourceInfo? info) {
-    if (info == null) return null;
-    for (final track in info.subtitleTracks) {
-      if (track.selected) return track;
-    }
-    return null;
-  }
+  /// Custom fork: with what this device remembers, as in
+  /// `TrackSelectionService.selectSubtitleTrack`.
+  MediaSubtitleTrack? _selectedSubtitleTrack(MediaSourceInfo? info) =>
+      info == null ? null : DeviceSubtitles.rowFor(info.subtitleTracks);
 
   /// Pick the subtitle stream the transcode should carry. An explicit
   /// [preferred] wins; otherwise the server's own selection stands.
