@@ -25,12 +25,14 @@ import 'sheet_column_header.dart';
 import '../../loading_indicator_box.dart';
 import '../models/track_controls_state.dart';
 
+/// Custom fork: the only languages to search in.
+const _searchLanguages = ['de', 'en'];
+
 @visibleForTesting
-String resolveSubtitleSearchLanguageCode({String? savedLanguageCode, required Locale systemLocale}) {
-  return LanguageCodes.getIso6391Code(savedLanguageCode ?? '') ??
-      LanguageCodes.getIso6391Code(systemLocale.languageCode) ??
-      'en';
-}
+String resolveSubtitleSearchLanguageCode({String? savedLanguageCode, required Locale systemLocale}) => [
+  LanguageCodes.getIso6391Code(savedLanguageCode ?? ''),
+  LanguageCodes.getIso6391Code(systemLocale.languageCode),
+].whereType<String>().firstWhere(_searchLanguages.contains, orElse: () => 'en');
 
 class SubtitleSearchSheet extends StatefulWidget {
   final String ratingKey;
@@ -454,7 +456,8 @@ class _SubtitleSearchSheetState extends State<SubtitleSearchSheet> with Controll
   }
 }
 
-class _LanguagePickerView extends StatefulWidget {
+/// Custom fork: two languages need no search field.
+class _LanguagePickerView extends StatelessWidget {
   final String currentCode;
   final void Function(String code, String name) onSelected;
   final VoidCallback onBack;
@@ -462,107 +465,22 @@ class _LanguagePickerView extends StatefulWidget {
   const _LanguagePickerView({required this.currentCode, required this.onSelected, required this.onBack});
 
   @override
-  State<_LanguagePickerView> createState() => _LanguagePickerViewState();
-}
-
-class _LanguagePickerViewState extends State<_LanguagePickerView> with ControllerDisposerMixin {
-  late final _filterController = createTextEditingController();
-  final _filterFocusNode = FocusNode(debugLabel: 'SubtitleLanguage_filter');
-  final _firstLanguageFocusNode = FocusNode(debugLabel: 'SubtitleLanguage_firstResult');
-  late List<({String code, String name})> _allLanguages;
-  List<({String code, String name})> _filteredLanguages = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _allLanguages = LanguageCodes.getAllLanguages();
-    _filteredLanguages = _allLanguages;
-  }
-
-  @override
-  void dispose() {
-    _filterFocusNode.dispose();
-    _firstLanguageFocusNode.dispose();
-    super.dispose();
-  }
-
-  void _focusFirstLanguage() {
-    if (_filteredLanguages.isNotEmpty) {
-      _firstLanguageFocusNode.requestFocus();
-    }
-  }
-
-  void _focusFirstLanguageAfterSubmit() {
-    if (!InputModeTracker.isKeyboardMode(context)) return;
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _focusFirstLanguage();
-    });
-  }
-
-  void _onFilterChanged(String query) {
-    final lower = query.toLowerCase();
-    setState(() {
-      if (lower.isEmpty) {
-        _filteredLanguages = _allLanguages;
-      } else {
-        _filteredLanguages = _allLanguages.where((l) {
-          return l.name.toLowerCase().contains(lower) || l.code.toLowerCase().contains(lower);
-        }).toList();
-      }
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
     return BaseVideoControlSheet(
       title: t.videoControls.language,
       icon: Symbols.language_rounded,
-      onBack: widget.onBack,
-      // Fills the height cap for the same reason as the search body: the filter
-      // field is autofocused and refilters on every keystroke, so a
-      // content-driven height would slide the field the user is typing in.
-      child: Column(
+      onBack: onBack,
+      // Fills the height cap like the search body, so the sheet stays put.
+      child: ListView(
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: FocusableTextField(
-              controller: _filterController,
-              focusNode: _filterFocusNode,
-              tvTextInputPresentation: TvTextInputPresentation.flutterOverlay,
-              autofocus: true,
-              decoration: pillInputDecoration(
-                context,
-                hintText: t.videoControls.searchLanguages,
-                prefixIcon: const AppIcon(Symbols.search_rounded, size: 20),
+          for (final code in _searchLanguages)
+            if (LanguageCodes.getLanguageName(code) case final name?)
+              FocusableListTile(
+                title: Text(name, style: TextStyle(color: code == currentCode ? primary : null)),
+                trailing: code == currentCode ? AppIcon(Symbols.check_rounded, fill: 1, color: primary) : null,
+                onTap: () => onSelected(code, name),
               ),
-              onChanged: _onFilterChanged,
-              onSubmitted: (_) => _focusFirstLanguageAfterSubmit(),
-              onSelect: _focusFirstLanguageAfterSubmit,
-              onNavigateDown: _filteredLanguages.isNotEmpty ? _focusFirstLanguage : null,
-            ),
-          ),
-          Expanded(
-            child: ListView.builder(
-              itemCount: _filteredLanguages.length,
-              itemBuilder: (context, index) {
-                final lang = _filteredLanguages[index];
-                final isSelected = lang.code == widget.currentCode;
-                return FocusableListTile(
-                  focusNode: index == 0 ? _firstLanguageFocusNode : null,
-                  title: Text(
-                    lang.name,
-                    style: TextStyle(color: isSelected ? Theme.of(context).colorScheme.primary : null),
-                  ),
-                  trailing: isSelected
-                      ? AppIcon(Symbols.check_rounded, fill: 1, color: Theme.of(context).colorScheme.primary)
-                      : null,
-                  onTap: () => widget.onSelected(lang.code, lang.name),
-                );
-              },
-            ),
-          ),
         ],
       ),
     );

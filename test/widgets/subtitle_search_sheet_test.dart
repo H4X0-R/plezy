@@ -8,6 +8,7 @@ import 'package:plezy/media/ids.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/utils/platform_detector.dart';
+import 'package:plezy/widgets/focusable_list_tile.dart';
 import 'package:plezy/widgets/overlay_sheet.dart';
 import 'package:plezy/widgets/video_controls/models/track_controls_state.dart';
 import 'package:plezy/widgets/video_controls/sheets/subtitle_search_sheet.dart';
@@ -19,21 +20,28 @@ import '../test_helpers/theme.dart';
 
 void main() {
   group('resolveSubtitleSearchLanguageCode', () {
+    String resolve(String? saved, String system) =>
+        resolveSubtitleSearchLanguageCode(savedLanguageCode: saved, systemLocale: Locale(system));
+
     test('prefers saved language over system language', () {
-      expect(resolveSubtitleSearchLanguageCode(savedLanguageCode: 'fr', systemLocale: const Locale('nl')), 'fr');
+      expect(resolve('en', 'de'), 'en');
+      expect(resolve('de', 'en'), 'de');
     });
 
     test('normalizes saved locale or three-letter language', () {
-      expect(resolveSubtitleSearchLanguageCode(savedLanguageCode: 'pt_BR', systemLocale: const Locale('nl')), 'pt');
-      expect(resolveSubtitleSearchLanguageCode(savedLanguageCode: 'eng', systemLocale: const Locale('nl')), 'en');
+      expect(resolve('de_AT', 'en'), 'de');
+      expect(resolve('eng', 'de'), 'en');
     });
 
-    test('falls back to system language when saved language is invalid', () {
-      expect(resolveSubtitleSearchLanguageCode(savedLanguageCode: 'zz', systemLocale: const Locale('nl')), 'nl');
+    test('falls back to system language when the saved one is not offered', () {
+      expect(resolve('fr', 'de'), 'de');
+      expect(resolve('zz', 'de'), 'de');
+      expect(resolve(null, 'de'), 'de');
     });
 
-    test('falls back to English when saved and system languages are invalid', () {
-      expect(resolveSubtitleSearchLanguageCode(savedLanguageCode: 'zz', systemLocale: const Locale('xx')), 'en');
+    test('falls back to English when neither is offered', () {
+      expect(resolve('fr', 'nl'), 'en');
+      expect(resolve('zz', 'xx'), 'en');
     });
   });
 
@@ -61,20 +69,26 @@ void main() {
       // No MultiServerProvider, so the search resolves to no client and the
       // results area is empty. A shrink-wrapping body would collapse here.
       final emptyHeight = _sheetHeight(tester);
-      final fieldTop = tester.getTopLeft(find.byType(TextField)).dy;
       expect(emptyHeight, 720, reason: 'search surface fills the windowed height ceiling');
 
-      // Switching to the language picker and filtering it down to a couple of
-      // matches must not move the geometry either.
+      // Switching to the language picker must not move the geometry either.
       await tester.tap(find.text('English'));
       await tester.pumpAndSettle();
       expect(_sheetHeight(tester), emptyHeight);
+    });
 
-      await tester.enterText(find.byType(TextField), 'zulu');
+    testWidgets('only German and English can be picked', (tester) async {
+      await _pumpSearchSheet(tester);
+      await tester.tap(find.text('English'));
       await tester.pumpAndSettle();
-      expect(find.text('Zulu'), findsOneWidget);
-      expect(_sheetHeight(tester), emptyHeight, reason: 'per-keystroke match count must not resize the sheet');
-      expect(tester.getTopLeft(find.byType(TextField)).dy, fieldTop);
+      expect(find.byType(FocusableListTile), findsNWidgets(2));
+      expect(find.byType(TextField), findsNothing);
+
+      await tester.tap(find.text('German'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.text('German'), findsOneWidget);
+      expect(find.text('English'), findsNothing);
     });
   });
 
