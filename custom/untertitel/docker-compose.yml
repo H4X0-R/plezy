@@ -2,7 +2,7 @@
 # Sonarr und Radarr.
 #
 # bazarr            sucht Untertitel und legt sie neben das Video
-# plezy-untertitel  nimmt die Anfragen der App an und lädt um 23 Uhr mit dem
+# plezy-untertitel  nimmt die Anfragen der App an und lädt um 23:30 Uhr mit dem
 #                   Rest vom Tageslimit auf Vorrat. Übersicht: http://10.1.1.3:8097
 services:
   bazarr:
@@ -32,7 +32,7 @@ services:
       TZ: "CET-1CEST,M3.5.0,M10.5.0/3"
       PYTHONUNBUFFERED: "1"
       BAZARR: http://bazarr:6767
-      UHRZEIT: "23:00"
+      UHRZEIT: "23:30"
     command:
       - python
       - -c
@@ -46,7 +46,7 @@ services:
         DATA = os.environ.get("DATA", "/data")
         CONFIG = os.environ.get("BAZARR_CONFIG", "/bazarr/config.yaml")
         BAZARR = os.environ.get("BAZARR", "http://bazarr:6767").rstrip("/")
-        AT = os.environ.get("UHRZEIT", "23:00")
+        AT = os.environ.get("UHRZEIT", "23:30")
         PORT = int(os.environ.get("PORT", "8097"))
         # So viele Suchen je Abend, damit nicht die ganze Sammlung durchläuft,
         # und so lange Ruhe für etwas, wozu es nichts gab.

@@ -422,7 +422,7 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   weiter wie oben über Plex. „Untertitel suchen“ fragt weiter nur Plex. Im
   Heimnetz sucht das Menü deshalb nicht mehr im Voraus.
   Bazarr lädt nie von selbst: Der Helfer legt ein Sprachprofil ohne Sprachen an
-  und gibt es nur Videos, für die etwas geladen wird. Um 23 Uhr lädt er mit dem
+  und gibt es nur Videos, für die etwas geladen wird. Um 23:30 Uhr lädt er mit dem
   Rest vom Tageslimit auf Vorrat: reihum die nächste Folge jeder Serie, für die
   schon geladen wurde, in deren Sprache; danach die zuletzt hinzugefügten Filme
   zuerst. Untertitel im Video zählen mit.
