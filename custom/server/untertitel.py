@@ -29,6 +29,8 @@ class Problem(Exception):
     """kennt-ich-nicht, keiner, limit, pause oder bazarr"""
     # Haben alle Anbieter gesucht? Sonst lohnt es sich morgen noch einmal.
     sure = True
+    # Wer gesucht hat, wenn es nicht alle waren.
+    asked = ()
 
 # Gedächtnis ----------------------------------------------------------
 
@@ -39,7 +41,7 @@ def read_state():
     except (OSError, ValueError):
         state = {}
     for key, empty in (("serien", {}), ("filme", {}), ("sprachen", {}), ("wahl", {}),
-                       ("nichts", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("plex", "")):
+                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("plex", "")):
         state.setdefault(key, empty)
     # Bis Ende 2026 stand die Sprache bei der Serie.
     for key, seen in state["serien"].items():
@@ -354,6 +356,7 @@ def load(video, language):
     state = providers()
     problem = Problem(nobody_left(state) or "keiner")
     problem.sure = all(free is True for free in state.values())
+    problem.asked = [name for name, free in state.items() if free is True]
     raise problem
 
 def stamp(ms, comma=","):
@@ -629,11 +632,31 @@ def coming_up(state):
                 yield key, video, language, why
     yield from (one for _, one in sorted(again, key=lambda item: item[0]))
 
+def nothing(key, problem):
+    """Merkt sich, wozu es nichts gab: bei allen, oder nur bei denen, die noch frei waren."""
+    def remember(state):
+        now = time.time()
+        if problem.sure:
+            state["nichts"][key] = now
+            state["gesucht"].pop(key, None)
+        else:
+            state["gesucht"].setdefault(key, {}).update(dict.fromkeys(problem.asked, now))
+    change_state(remember)
+
+def nobody_new(asked):
+    """Haben alle, die jetzt frei sind, hiernach schon gesucht? Dann lohnt es sich
+    erst wieder, wenn ein anderer sein Tageslimit zurückhat."""
+    free = [name for name, state in providers().items() if state is True]
+    return bool(free) and all(time.time() - asked.get(name, 0) < REST_DAYS * 86400 for name in free)
+
 def evening():
     loaded, tries, troubles = 0, 0, 0
     ended = "nichts mehr zu tun"
     try:
-        for key, video, language, why in coming_up(read_state()):
+        state = read_state()
+        for key, video, language, why in coming_up(state):
+            if key in state["gesucht"] and nobody_new(state["gesucht"][key]):
+                continue
             if tries >= MAX_TRIES:
                 raise Problem("genug gesucht")
             tries, start, by = tries + 1, time.monotonic(), ""
@@ -648,8 +671,8 @@ def evening():
                     troubles += 1
                     if troubles >= 3:
                         raise
-                elif e.sure:
-                    change_state(lambda s: s["nichts"].__setitem__(key, time.time()))
+                else:
+                    nothing(key, e)
             note(video.title, language, result, why, time.monotonic() - start, by)
     except Problem as e:
         ended = {"limit": "Tageslimit erreicht", "pause": "Anbieter machen gerade Pause", "bazarr": "Bazarr antwortet nicht"}.get(str(e), str(e))
@@ -722,9 +745,7 @@ def fulfil(wish):
         note(video.title, language, result, "Knopf", time.monotonic() - start, by)
         if result == "keiner":
             missed += 1
-            if problem.sure:
-                key = "%s %s %s" % (video.kind, video.id, language)
-                change_state(lambda s: s["nichts"].__setitem__(key, time.time()))
+            nothing("%s %s %s" % (video.kind, video.id, language), problem)
         elif problem:
             ended = RESULTS.get(result, result)
             break
@@ -795,6 +816,8 @@ LANGUAGES = {"de": "Deutsch", "en": "Englisch"}
 PROVIDERS = {"opensubtitlescom": "OpenSubtitles", "subdl": "SubDL", "subsource": "SubSource"}
 # So viel geben die kostenlosen Konten am Tag her, nur für die Anzeige.
 LIMITS = {"opensubtitlescom": 20, "subdl": 50}
+# Hier zählt jede Anfrage, nicht der Download. Ein Untertitel braucht mehrere.
+REQUESTS = {"subsource": "7.200 Anfragen am Tag"}
 RESULTS = {"geladen": "geladen", "schon da": "war schon da", "keiner": "nichts gefunden", "limit": "Tageslimit erreicht",
            "pause": "Anbieter machen Pause", "bazarr": "Bazarr antwortet nicht", "kennt-ich-nicht": "Video nicht erkannt"}
 
@@ -838,7 +861,7 @@ summary i{font-style:normal;font-weight:400;font-size:13px;color:var(--leise);ma
 .balken{flex:0 0 100%;height:4px;border-radius:4px;background:#333b49;overflow:hidden}
 .balken u{display:block;height:100%;background:var(--gruen)}.fertig{color:var(--gruen)}.weg{display:none}
 .anbieter{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;background:var(--innen);border-radius:12px;padding:10px 14px;margin:6px 0}.anbieter b{flex:1}
-.anbieter span{font-size:14px}.anbieter .m{font-size:11px;margin:0}.voll{background:var(--rot)!important}
+.anbieter span{font-size:14px}.anbieter .m{font-size:11px;margin:0}.anbieter small{flex:1 1 100%}.voll{background:var(--rot)!important}
 @media(max-width:1199px){#plan{max-height:70vh;overflow-y:auto}}
 @media(min-width:800px){main{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#links{grid-column:1}#mitte{grid-column:1}#rechts{grid-column:2;grid-row:1/span 2}}
 @media(min-width:1200px){body{height:100vh;display:flex;flex-direction:column;padding:20px 24px 0}
@@ -956,9 +979,11 @@ def show_limits(loaded):
     for name, free in found.items():
         number, most, full = counts.get(name, 0), LIMITS.get(name), "LimitExceeded" in str(free)
         share = 100 if full else min(100, 100 * number // most) if most else 0
-        rows.append("<div class=anbieter><b>%s</b><span>%s</span><span class='m %s'>%s</span><div class=balken><u class='%s' style='width:%d%%'></u></div></div>" % (
+        rows.append("<div class=anbieter><b>%s</b><span>%s</span><span class='m %s'>%s</span>%s</div>" % (
             e(PROVIDERS.get(name, name)), "%d von %d" % (number, most) if most else "%d geladen" % number,
-            "e" if free is True else "n", "frei" if free is True else "am Limit" if full else "macht Pause", "voll" if full else "", share))
+            "e" if free is True else "n", "frei" if free is True else "am Limit" if full else "macht Pause",
+            "<div class=balken><u class='%s' style='width:%d%%'></u></div>" % ("voll" if full else "", share) if most or full
+            else "<small>%s</small>" % REQUESTS[name] if name in REQUESTS else ""))
     return "<h3>Tageslimit</h3>" + ("".join(rows) or "<p>In Bazarr ist kein Anbieter eingeschaltet.</p>")
 
 def show_state():

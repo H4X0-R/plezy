@@ -454,6 +454,9 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   Anbieter gesucht haben. Hat ein geladener Untertitel weniger als zwei Zeilen in
   drei Minuten, ist er wohl ein nicht gekennzeichneter erzwungener: Bazarr löscht
   und sperrt ihn, und der nächstbeste kommt dran, höchstens zwei.
+  Suchten nur noch einzelne Anbieter, weil andere am Limit sind, merkt sich das
+  Programm welche (`gesucht`). Der Abendlauf überspringt das dann, solange kein
+  anderer frei ist, sonst käme er nicht voran.
   Was angefangen ist, meldet ein Plex-Webhook (`/plex`), von zu Hause und
   unterwegs. Die Seite auf Port 8097 zeigt, was als Nächstes dran ist, die
   Verläufe und alles auf dem Server mit Sprachen. Dort laden Knöpfe an
