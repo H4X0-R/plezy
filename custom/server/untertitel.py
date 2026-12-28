@@ -1126,7 +1126,8 @@ def show_windows(entries):
     found, now, bars = subsource_requests(entries), time.time(), []
     for name, seconds, most in WINDOWS:
         # Die Liste kennt nur volle Minuten.
-        number = sum(some for then, some in found if then > now - max(seconds, 60))
+        # Am 28.12.2026 standen bei SubSource 766, geschätzt waren 743.
+        number = round(sum(some for then, some in found if then > now - max(seconds, 60)) * 766 / 743)
         bars.append("<div>%s<span>≈ %s / %s</span><div class=balken><u class='%s' style='width:%d%%'></u></div></div>" % (
             name, *("{:,}".format(n).replace(",", ".") for n in (number, most)), "voll" if number >= most else "", min(100, 100 * number // most)))
     return "<div class=fenster>%s</div>" % "".join(bars)
