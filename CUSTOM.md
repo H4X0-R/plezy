@@ -420,11 +420,16 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   und wählt die Datei dort aus, sobald Plex sie kennt. Klappt das nicht, geht es
   weiter wie oben über Plex. „Untertitel suchen“ fragt weiter nur Plex. Im
   Heimnetz sucht das Menü deshalb nicht mehr im Voraus.
+  Das Auswählen geht weiter, wenn man das Video vorher schließt.
   Bazarr lädt nie von selbst: Der Helfer legt ein Sprachprofil ohne Sprachen an
   und gibt es nur Videos, für die etwas geladen wird. Um 23:30 Uhr lädt er mit dem
   Rest vom Tageslimit auf Vorrat: reihum die nächste Folge jeder Serie, für die
   schon geladen wurde, in deren Sprache; danach die zuletzt hinzugefügten Filme
   zuerst. Untertitel im Video zählen mit.
+  Von den auf Vorrat geladenen erfährt Plex über Bazarr (Settings → Plex).
+- Gemerkte Dateiinfos (5 Minuten) gelten nicht mehr, sobald für das Video eine
+  andere Spur gewählt wurde (`_streamsChosenAt` in `plex_client.dart`). Sonst
+  fing es beim Wiederöffnen mit der alten an.
 - Sprachnamen sind in der deutschen App deutsch (`german_language_names.dart`).
 
 **Wiedergabeeinstellungen** sehen genauso aus (`lean_sheet.dart`): 440 breit,

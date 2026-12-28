@@ -335,6 +335,26 @@ void main() {
       expect(data.mediaInfo?.subtitleTracks.single.id, 401);
     });
 
+    test('a fresh row from before a track was picked is not used', () async {
+      await PlexApiCache.instance.put(cacheScope, endpoint, richPlaybackPayload());
+      final requests = <Uri>[];
+      final client = makeClient((request) async {
+        requests.add(request.url);
+        if (request.method == 'PUT') return http.Response('', 200);
+        return http.Response(jsonEncode(richPlaybackPayload()), 200, headers: {'content-type': 'application/json'});
+      });
+      addTearDown(client.close);
+
+      // Of another video, which is none of its business.
+      await client.selectStreams(98, subtitleStreamID: 401);
+      await client.getVideoPlaybackData('42');
+      expect(requests, hasLength(1));
+
+      await client.selectStreams(99, subtitleStreamID: 401);
+      await client.getVideoPlaybackData('42');
+      expect(requests.map((url) => url.path), ['/library/parts/98', '/library/parts/99', endpoint]);
+    });
+
     test('fresh but stream-less cached row still fetches from the network', () async {
       // getPlaybackExtras' lean fetch overwrites the shared row without
       // includeStreams/checkFiles; that shape must never satisfy playback.

@@ -321,21 +321,25 @@ extension _PlexVideoControlsNavigationMethods on _PlexVideoControlsState {
 
   /// The file of [track] lies next to the video, only the server of the video
   /// does not know it yet. Has it look, and choose the file as it does with any
-  /// other pick, so that it is on when the video is opened again.
+  /// other pick, so that it is on when the video is opened again. That goes on
+  /// when the player was closed meanwhile.
   Future<void> _letServerFind(PlexClient client, HomeSubtitleTrack track, Set<int> known) async {
     final item = widget.metadata;
     final partId = widget.sourcePartId;
     final mediaIndex = widget.selectedMediaIndex;
     final language = LanguageCodes.getIso6391Code(track.languageCode!);
+    var position = widget.player.state.position;
     try {
       await client.refreshItem(item.id);
       for (final seconds in const [2, 4, 8, 16]) {
         await Future<void>.delayed(Duration(seconds: seconds));
-        if (!mounted || widget.metadata.globalKey != item.globalKey) return;
+        // Closed, [widget] is what was on last.
+        if (widget.metadata.globalKey != item.globalKey) return;
+        if (mounted) position = widget.player.state.position;
         final data = await client.getVideoPlaybackData(
           item.id,
           mediaIndex: mediaIndex,
-          position: widget.player.state.position,
+          position: position,
           forceRefresh: true,
         );
         final row = data.mediaInfo?.subtitleTracks
@@ -344,7 +348,7 @@ extension _PlexVideoControlsNavigationMethods on _PlexVideoControlsState {
             .firstOrNull;
         if (row == null) continue;
         // Unless something else was picked in the meantime.
-        final stillOn = mounted && widget.selectedSubtitleChoice?.sourceStreamId == track.id;
+        final stillOn = widget.selectedSubtitleChoice?.sourceStreamId == track.id;
         if (partId != null && stillOn && await TrackManager.shouldPersistTrackSelections()) {
           await client.selectStreams(partId, subtitleStreamID: row.id);
         }

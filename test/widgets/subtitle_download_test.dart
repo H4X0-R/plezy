@@ -394,6 +394,30 @@ void main() {
     });
   });
 
+  testWidgets('the server is told about the file from home after the player was closed too', (tester) async {
+    homeSays = (200, 'text');
+    await withHome(tester, () async {
+      final download = await pumpControls(tester);
+      download(null, languageCode: 'de', id: 'de');
+      await settle(tester, () => joined.isNotEmpty);
+      await pumpControls(tester, selected: PlaybackSourceSubtitleChoice.source(joined.single.id));
+      await tester.pumpWidget(const SizedBox());
+      await settle(tester, () => requests.length == 2);
+      expect(requests, ['/library/metadata/1/refresh?null', '/library/parts/7?100']);
+
+      // Turned off again before, it stays off.
+      requests.clear();
+      final again = await pumpControls(tester);
+      again(null, languageCode: 'de', id: 'de');
+      await settle(tester, () => joined.length == 2);
+      await pumpControls(tester, selected: const PlaybackSourceSubtitleChoice.off());
+      await tester.pumpWidget(const SizedBox());
+      await settle(tester, () => requests.length == 2);
+      expect(requests, ['/library/metadata/1/refresh?null']);
+      await finish(tester);
+    });
+  });
+
   testWidgets('without one at home, the server of the video is asked', (tester) async {
     found = [file('a')];
     await withHome(tester, () async {

@@ -1448,6 +1448,16 @@ class PlexClient
     );
   }
 
+  /// Custom fork: when the streams of a part were last chosen. What the cache
+  /// holds of it from before still names the old ones.
+  final Map<int, DateTime> _streamsChosenAt = {};
+
+  /// Since when a cached row of these playback data is out of date, if it is.
+  DateTime? _streamsChosenIn(Map<String, dynamic> metadataJson) => [
+    for (final media in flexibleMapList(metadataJson['Media']))
+      for (final part in flexibleMapList(media['Part'])) ?_streamsChosenAt[flexibleInt(part['id'])],
+  ].fold(null, (latest, at) => latest == null || at.isAfter(latest) ? at : latest);
+
   /// Select specific audio and subtitle streams for playback
   /// This updates which streams are "selected" in the media metadata
   /// Uses the part ID from media info for accurate stream selection
@@ -1465,10 +1475,12 @@ class PlexClient
     }
     queryParams['allParts'] = 1;
     // Use PUT request on /library/parts/{partId}
-    return _wrapBoolApiCall(
+    final chosen = await _wrapBoolApiCall(
       () => _http.put('/library/parts/$partId', queryParameters: queryParams),
       'Failed to select streams',
     );
+    if (chosen) _streamsChosenAt[partId] = DateTime.now();
+    return chosen;
   }
 
   /// Search for subtitles from external providers (e.g. OpenSubtitles) via the Plex server.
@@ -2025,11 +2037,19 @@ class PlexClient
     // to the network-first fetch below unchanged.
     final maxAge = _olderPlaybackData.remove(ratingKey) ?? playbackMetadataCacheFreshness;
     if (!forceRefresh) {
-      final freshRow = await cache.getIfFresh(ServerId(cacheServerId), '/library/metadata/$ratingKey', maxAge: maxAge);
+      final endpoint = '/library/metadata/$ratingKey';
+      final freshRow = await cache.getIfFresh(ServerId(cacheServerId), endpoint, maxAge: maxAge);
       if (freshRow != null) {
         try {
           final cachedMetadataJson = _validatedPlaybackMetadataJson(freshRow);
-          if (cachedMetadataJson != null && _plexMetadataHasStreamDetail(cachedMetadataJson)) {
+          // Custom fork: another track was picked since, which opening the
+          // video again within minutes would not know.
+          final chosenAt = cachedMetadataJson == null ? null : _streamsChosenIn(cachedMetadataJson);
+          final isCurrent =
+              chosenAt == null ||
+              await cache.getIfFresh(ServerId(cacheServerId), endpoint, maxAge: DateTime.now().difference(chosenAt)) !=
+                  null;
+          if (isCurrent && cachedMetadataJson != null && _plexMetadataHasStreamDetail(cachedMetadataJson)) {
             return parseVideoPlaybackDataFromJson(
               cachedMetadataJson,
               mediaIndex: mediaIndex,
