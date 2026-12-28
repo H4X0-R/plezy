@@ -1794,6 +1794,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
 
       if (!_canUseDetail) return;
       final base = publish(metadata ?? _metadata, onDeckEpisode: result.onDeckEpisode, onDeckSettled: true);
+      _prewarmPlayTarget(base);
 
       if (base.isShow) {
         unawaited(_loadSeasons());

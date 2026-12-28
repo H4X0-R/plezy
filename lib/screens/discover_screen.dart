@@ -423,7 +423,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
       (_onDeck, _hubs, _hasMoreContinueWatching, _isLoading, _areHubsLoading, _discover.errorMessage);
 
   (List<MediaItem>, List<MediaHub>, bool, bool, bool, String?)? _seenRenderSignature;
-  List<MediaItem>? _seenSettledOnDeck;
+  (List<MediaItem>, bool)? _seenForPrewarm;
 
   void _onDiscoverChanged() {
     if (!mounted) return;
@@ -435,9 +435,11 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     final renderChanged = isNewLoad || heroOutOfBounds || signature != _seenRenderSignature;
     _seenRenderSignature = signature;
 
-    final settledOnDeck = _discover.isLoading || _discover.areHubsLoading ? null : _onDeck;
-    if (settledOnDeck != null && !identical(_seenSettledOnDeck, settledOnDeck)) {
-      _seenSettledOnDeck = settledOnDeck;
+    // On a TV once for the first card, while the rest of the page is loading,
+    // and once for the others.
+    final forPrewarm = (_onDeck, _discover.areHubsLoading);
+    if (!_discover.isLoading && _seenForPrewarm != forPrewarm) {
+      _seenForPrewarm = forPrewarm;
       _prewarmContinueWatching();
     }
 
@@ -530,7 +532,6 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   void dispose() {
     _discover.removeListener(_onDiscoverChanged);
     ContentChanges.instance.removeListener(_onContentChanged);
-    _prewarmFocusTimer?.cancel();
     PlaybackPrewarmer.instance.cancel(this);
     WidgetsBinding.instance.removeObserver(this);
     _autoScrollTimer?.cancel();
@@ -639,8 +640,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   @override
   void onTabHidden() {
     _isTabVisible = false;
-    _prewarmFocusTimer?.cancel();
-    PlaybackPrewarmer.instance.cancel(this);
+    PlaybackPrewarmer.instance.leave(this);
     _pendingTvBrowseRailFocus = false;
     _autoScrollTimer?.cancel();
     _stopIndicatorProgress();
@@ -729,27 +729,22 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   }
 
   /// Custom fork: cards in Continue Watching play without a detail page, so
-  /// the first files are warmed from here, once the page has loaded.
+  /// the first files are warmed from here, once the page has loaded. A TV reads
+  /// the first one as soon as it is known.
   static const int _prewarmCount = 5;
-  static const Duration _prewarmFocusDelay = Duration(milliseconds: 500);
-  Timer? _prewarmFocusTimer;
 
   void _prewarmContinueWatching() {
-    if (!mounted || !_isTabVisible || _onDeck.isEmpty || _discover.isLoading || _discover.areHubsLoading) return;
-    PlaybackPrewarmer.instance.start(context, owner: this, items: _onDeck.take(_prewarmCount).toList());
+    if (!mounted || !_isTabVisible || _onDeck.isEmpty || _discover.isLoading) return;
+    final loading = _discover.areHubsLoading;
+    if (loading && !PlatformDetector.isTV()) return;
+    final count = loading ? 1 : _prewarmCount;
+    PlaybackPrewarmer.instance.start(context, owner: this, items: _onDeck.take(count).toList());
   }
 
-  /// The Continue Watching card under the remote, the keyboard or the mouse
-  /// goes next, wherever it is in the row; null when focus is elsewhere.
+  /// The card under the remote, the keyboard or the mouse goes next, wherever
+  /// it is; null when focus is elsewhere.
   void _onPlayableCardFocused(MediaItem? item) {
-    _prewarmFocusTimer?.cancel();
-    if (item == null) return;
-    _prewarmFocusTimer = Timer(_prewarmFocusDelay, () {
-      if (!mounted || !_isTabVisible) return;
-      // Still loading: look again shortly.
-      if (_discover.isLoading || _discover.areHubsLoading) return _onPlayableCardFocused(item);
-      PlaybackPrewarmer.instance.prioritize(context, owner: this, item: item);
-    });
+    if (mounted && _isTabVisible) PlaybackPrewarmer.instance.focusOn(context, item, owner: this);
   }
 
   DateTime? _lastVisitReload;
@@ -1234,7 +1229,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
       showServerName: showServerName,
       iconForHub: (hub, _) => hubIconFor(hub),
       onFocusedItemChanged: _setSpotlightItem,
-      onFocusedHubItemChanged: (hub, item) => _onPlayableCardFocused(hub.isContinueWatchingHub ? item : null),
+      onFocusedHubItemChanged: (_, item) => _onPlayableCardFocused(item),
       onRefresh: _discover.updateItem,
       onRemoveFromContinueWatching: _discover.refreshContinueWatching,
       isContinueWatchingHub: (hub) => hub.isContinueWatchingHub,

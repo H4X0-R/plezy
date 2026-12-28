@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../providers/offline_mode_provider.dart';
 import '../utils/app_logger.dart';
+import '../utils/device_channel.dart';
 import '../utils/platform_detector.dart';
 import 'playback_start_trace.dart';
 
@@ -66,6 +67,14 @@ void noteStartCircumstances(BuildContext context, PlaybackStartTrace trace) {
               )
               .join(' + '),
   );
+  if (Platform.isAndroid && PlatformDetector.isTV()) {
+    // Decoding 4K takes some hundred megabytes at once. Where they have to be
+    // freed first, the picture waits.
+    trace.note('Freier Speicher', 'unbekannt');
+    _describeMemory().then((memory) {
+      if (memory != null) trace.noteOf(run, 'Freier Speicher', memory);
+    }).ignore();
+  }
   if (_device == null) {
     _describeDevice().then((device) => trace.noteOf(run, 'Gerät', _device = device)).ignore();
   }
@@ -78,6 +87,14 @@ String _deviceType() {
   if (Platform.isAndroid || Platform.isIOS) return 'Handy/Tablet';
   if (Platform.isWindows) return 'Windows-PC';
   return Platform.operatingSystem;
+}
+
+Future<String?> _describeMemory() async {
+  final signals = await deviceChannel.invokeMapMethod<String, Object?>('getPerformanceSignals');
+  final free = signals?['availMemBytes'];
+  final total = signals?['totalMemBytes'];
+  if (free is! int || total is! int) return null;
+  return '${free >> 20} von ${total >> 20} MB${signals?['lowMemory'] == true ? ', knapp' : ''}';
 }
 
 Future<String> _describeDevice() async {

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../focus/focus_theme.dart';
 import '../focus/focusable_wrapper.dart';
 import '../media/media_item.dart';
+import '../services/playback_prewarmer.dart';
 import '../services/settings_service.dart';
 import '../utils/platform_detector.dart';
 import 'media_card.dart';
@@ -126,6 +127,21 @@ class FocusableMediaCard extends StatefulWidget {
 class _FocusableMediaCardState extends State<FocusableMediaCard> {
   final GlobalKey<MediaCardState> _mediaCardKey = GlobalKey();
 
+  /// Custom fork: on a TV, what the focus rests on is read ahead.
+  void _onFocusChange(bool hasFocus) {
+    widget.onFocusChange?.call(hasFocus);
+    if (!hasFocus) return PlaybackPrewarmer.instance.focusLeft(this);
+    if (widget.item case final MediaItem item when !widget.isOffline) {
+      PlaybackPrewarmer.instance.focusOn(context, item, from: this);
+    }
+  }
+
+  @override
+  void dispose() {
+    PlaybackPrewarmer.instance.focusLeft(this);
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     return FocusableWrapper(
@@ -141,7 +157,7 @@ class _FocusableMediaCardState extends State<FocusableMediaCard> {
       onNavigateLeft: widget.onNavigateLeft,
       onNavigateRight: widget.onNavigateRight,
       onBack: widget.onBack,
-      onFocusChange: widget.onFocusChange,
+      onFocusChange: _onFocusChange,
       enableLongPress: true,
       disableScale: widget.disableScale,
       focusScale: widget.fullBleedImage ? FocusTheme.fullCardFocusScale : FocusTheme.focusScale,

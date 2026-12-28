@@ -88,6 +88,9 @@ class NoSyncRulesDownloadProvider extends ChangeNotifier implements DownloadProv
   bool hasSyncRule(String globalKey) => false;
 
   @override
+  bool isDownloaded(String globalKey) => false;
+
+  @override
   String syncRuleKeyForClient(MediaServerClient client, String ratingKey, {ServerId? serverId}) =>
       buildGlobalKey(serverId ?? client.serverId, ratingKey);
 

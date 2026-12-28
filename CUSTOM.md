@@ -172,7 +172,10 @@ Python-Skript ohne eigenes Image) schreibt die letzten 40 nach
 `/appdata/plezy/startzeiten.txt`, einzeln liegen sie in `/appdata/plezy/startzeiten/`.
 Seine Seite zeigt sie zum Kopieren und Herunterladen; am Handy und PC öffnet sie
 auch Einstellungen → Erweitert → „Startzeiten“. Ist der Server nicht erreichbar,
-warten bis zu 20 Texte auf den nächsten Start.
+warten bis zu 20 Texte auf den nächsten Start. „Daten erst nach …“ hinter
+„Vorgewärmt“ heißt: Plex hat sofort geantwortet, kam aber so lange nicht an die
+Datei (schlafende oder beschäftigte Festplatte). „Freier Speicher“ steht nur am
+Fernseher.
 
 ## Schneller Videostart
 
@@ -229,7 +232,7 @@ warten bis zu 20 Texte auf den nächsten Start.
   Beim Wechsel wartet ein Original auch nicht mehr auf die Antwort zum Stopp
   der alten Folge; ein Transcode schon, sonst beendet Plex den neuen mit.
 - **Player auf Vorrat (Fernseher, mpv)**: Derselbe `SparePlayer` startet mpv
-  dort 1,2 s nach dem ersten Vorwärmen und nach jedem Video neu, ohne Generalprobe. Die
+  dort 0,4 s nach dem ersten Vorwärmen und nach jedem Video neu, ohne Generalprobe. Die
   Ansichten bleiben unsichtbar (`visibility: hidden` bei `initialize`), damit
   keine Bildfläche umsonst entsteht. Passt er nicht mehr (Hardware-Decoder,
   Debug-Protokoll, Untertitel-Auflösung, ExoPlayer), macht die Player-Seite
@@ -292,13 +295,18 @@ warten bis zu 20 Texte auf den nächsten Start.
     Anfang, die Fortsetzen-Stelle entfällt.
   - Tests: `test/utils/mp4_index_test.dart`,
     `test/services/media_file_warmer_test.dart`.
-  - Detailseite: der Titel, den „Abspielen“ starten würde. Hängt an der Suche
-    hinter der Ton-/Untertitelzeile neben den Knöpfen; wo die Zeile keinen Platz
-    hat (Handy), stößt `_lookUpPlaybackTarget` sie an.
-  - Startseite, sobald sie geladen ist: nacheinander die ersten 5 Titel in
-    „Weiterschauen“. Fernseher und PC: Die Karte, die 500 ms Fokus hat (am PC
-    auch unter der Maus), kommt sofort dran; der dafür unterbrochene Titel
-    gleich danach.
+  - Detailseite: der Titel, den „Abspielen“ starten würde, sobald die Seite ihn
+    vom Server kennt (`_prewarmPlayTarget`), beim Wechsel der Folge danach über
+    die Suche hinter der Ton-/Untertitelzeile neben den Knöpfen; wo die Zeile
+    keinen Platz hat (Handy), stößt `_lookUpPlaybackTarget` sie an.
+  - Fernseher: jeder Film und jede Folge, auf deren Kachel der Fokus 500 ms
+    ruht (`focusOn`), auf der Startseite, unter „Empfohlen“ und in allen
+    Rastern. Öffnet sich danach die Detailseite, liest sie dort weiter, statt
+    neu anzufangen.
+  - Startseite, sobald sie geladen ist (Fernseher: der erste Titel schon, sobald
+    er bekannt ist): nacheinander die ersten 5 Titel in „Weiterschauen“.
+    Fernseher und PC: Die Karte, die 500 ms Fokus hat (am PC auch unter der
+    Maus), kommt sofort dran; der dafür unterbrochene Titel gleich danach.
   - Nur Plex im Heimnetz und Originalqualität, nicht über Mobilfunk, nicht bei
     Downloads. Dieselbe Datei frühestens nach 30 Minuten wieder, außer Datei
     oder Fortsetzen-Stelle haben sich geändert.
@@ -309,9 +317,15 @@ warten bis zu 20 Texte auf den nächsten Start.
 Im Player steht vor „Kapitel“ und „Warteschlange“ als erste Seite „Besetzung“
 (Bild, Name, Rolle), am Handy nach dem Hochwischen, mit Fernbedienung oder
 Pfeiltasten nach unten. Filme zeigen die Besetzung des Films, Folgen zuerst die
-Personen der Folge, dann die übrigen der Serie. Auswählen tut nichts. Geladen
-wird sie erst 2 s nach dem ersten Bild (`_loadCastSoon`), damit kein Start
-darauf wartet. Code: `lib/services/playback_cast.dart`, `content_strip.dart`.
+Personen der Folge, dann wer sonst noch in dieser Staffel mitspielt. Plex kennt
+nur die Besetzung der ganzen Serie; wer davon in der Staffel ist, sagen deren
+Folgen (bis zu 30, eine Abfrage). Nennen die Folgen nur ihre Gäste, bleibt die
+ganze Serie stehen. Auswählen tut nichts. Geladen wird sie erst 2 s nach dem
+ersten Bild (`_loadCastSoon`), damit kein Start darauf wartet. Code:
+`lib/services/playback_cast.dart`, `content_strip.dart`.
+
+In der Warteschlange steht mit Fernbedienung und am PC „S2 E3“ vor dem Titel, am
+Handy weiter hinter der Serie.
 
 ## Einzelbilder (PC)
 

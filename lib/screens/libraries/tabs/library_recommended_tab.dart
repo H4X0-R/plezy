@@ -13,6 +13,7 @@ import '../../../media/media_server_client.dart';
 import '../../../mixins/deletion_aware.dart';
 import '../../../mixins/item_updatable.dart';
 import '../../../mixins/watch_state_aware.dart';
+import '../../../services/playback_prewarmer.dart';
 import '../../../services/settings_service.dart';
 import '../../../utils/deletion_notifier.dart';
 import '../../../utils/hub_icons.dart';
@@ -55,7 +56,11 @@ class _LibraryRecommendedTabState extends BaseLibraryTabState<MediaHub, LibraryR
   final TvSpotlightController _spotlight = TvSpotlightController();
   HubFocusMemory _hubFocusMemory = HubFocusMemory();
 
-  void _setSpotlightItem(MediaItem item) => _spotlight.select(item);
+  void _setSpotlightItem(MediaItem item) {
+    _spotlight.select(item);
+    // Custom fork: what the focus rests on is read ahead.
+    PlaybackPrewarmer.instance.focusOn(context, item, from: this);
+  }
 
   @override
   void didUpdateWidget(LibraryRecommendedTab oldWidget) {
@@ -68,6 +73,7 @@ class _LibraryRecommendedTabState extends BaseLibraryTabState<MediaHub, LibraryR
 
   @override
   void dispose() {
+    PlaybackPrewarmer.instance.focusLeft(this);
     _spotlight.dispose();
     super.dispose();
   }

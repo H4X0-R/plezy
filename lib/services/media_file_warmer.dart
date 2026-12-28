@@ -81,9 +81,16 @@ class MediaFileWarmer {
   final List<Duration> answers = [];
   Duration _receiving = Duration.zero;
 
+  /// Runs while an answered request has brought no data yet.
+  final Stopwatch _waiting = Stopwatch();
+  Duration _longestWait = Duration.zero;
+
+  /// The longest time between an answer and its first data, counting the one
+  /// going on. A disk that has to wake up shows up here.
+  Duration get longestWait => _waiting.elapsed > _longestWait ? _waiting.elapsed : _longestWait;
+
   /// Mean speed of what was received, in Mbit/s.
-  double? get megabitsPerSecond =>
-      _receiving.inMicroseconds < 1000 ? null : _bytesRead * 8 / _receiving.inMicroseconds;
+  double? get megabitsPerSecond => _receiving.inMicroseconds < 1000 ? null : _bytesRead * 8 / _receiving.inMicroseconds;
 
   bool get isCancelled => _abort.isCompleted;
   int get bytesRead => _bytesRead;
@@ -239,6 +246,9 @@ class MediaFileWarmer {
       final response = await client.send(request);
       answers.add(clock.elapsed);
       clock.reset();
+      _waiting
+        ..reset()
+        ..start();
       final range = _contentRange(response.headers['content-range']);
       if (response.statusCode != 206 || range == null || range.start != at) {
         // Anything else would send the whole file.
@@ -253,14 +263,23 @@ class MediaFileWarmer {
       var received = 0;
       await for (final chunk in response.stream) {
         if (isCancelled) break;
+        if (received == 0) _endWait();
         add(chunk is Uint8List ? chunk : Uint8List.fromList(chunk));
         received += chunk.length;
         _bytesRead += chunk.length;
       }
+      _endWait();
       _receiving += clock.elapsed;
       if (received == 0) return;
       at += received;
     }
+  }
+
+  void _endWait() {
+    _longestWait = longestWait;
+    _waiting
+      ..stop()
+      ..reset();
   }
 
   static ({int start, int size})? _contentRange(String? value) {
@@ -294,7 +313,9 @@ bool _isPrivate(InternetAddress address) {
   final bytes = address.rawAddress;
   if (address.isLoopback || address.isLinkLocal) return true;
   if (address.type == InternetAddressType.IPv4) {
-    return bytes[0] == 10 || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) || (bytes[0] == 192 && bytes[1] == 168);
+    return bytes[0] == 10 ||
+        (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+        (bytes[0] == 192 && bytes[1] == 168);
   }
   return bytes[0] & 0xfe == 0xfc;
 }

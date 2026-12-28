@@ -127,6 +127,13 @@ extension _MediaDetailPlaybackTracksStatus on _MediaDetailScreenState {
     }
   }
 
+  /// Custom fork: what Play starts is read ahead as soon as the page knows it.
+  /// The lookup above comes later, once the page is built and at rest.
+  void _prewarmPlayTarget(MediaItem metadata) {
+    if (widget.isOffline) return;
+    if (_playbackTargetItem(metadata) case final target?) _prewarmPlayback(target);
+  }
+
   /// Custom fork: has the server read what Play is about to need.
   void _prewarmPlayback(MediaItem item) {
     if (!_canUseDetail || !(ModalRoute.of(context)?.isCurrent ?? true)) return;

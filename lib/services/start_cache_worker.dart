@@ -17,7 +17,13 @@ typedef WarmRequest = ({
 });
 
 /// How far reading a file ahead has come.
-typedef WarmProgress = ({int bytes, List<Duration> answers, double? megabitsPerSecond, bool hasResume});
+typedef WarmProgress = ({
+  int bytes,
+  List<Duration> answers,
+  Duration longestWait,
+  double? megabitsPerSecond,
+  bool hasResume,
+});
 
 /// How reading a file ahead ended. [held] names every file the cache holds
 /// now, by [StartCacheWorker.keyOf], with its size in memory: reading this one
@@ -82,6 +88,7 @@ class _LocalWorker implements StartCacheWorker {
   static WarmProgress _progressOf(MediaFileWarmer warmer) => (
     bytes: warmer.bytesRead,
     answers: List.of(warmer.answers),
+    longestWait: warmer.longestWait,
     megabitsPerSecond: warmer.megabitsPerSecond,
     hasResume: warmer.resumeRange != null,
   );
@@ -250,7 +257,13 @@ class _IsolatedWorker implements StartCacheWorker {
     try {
       return await _ask(_What.warm, request, id: request.id) as WarmOutcome? ??
           (
-            progress: (bytes: 0, answers: const <Duration>[], megabitsPerSecond: null, hasResume: false),
+            progress: (
+              bytes: 0,
+              answers: const <Duration>[],
+              longestWait: Duration.zero,
+              megabitsPerSecond: null,
+              hasResume: false,
+            ),
             cancelled: false,
             error: 'start cache isolate not available',
             held: const <String, int>{},

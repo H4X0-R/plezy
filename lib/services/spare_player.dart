@@ -39,9 +39,13 @@ class SparePlayer {
 
   static final SparePlayer instance = SparePlayer._();
 
-  /// Time for the page that asked to finish building.
-  static const _settle = Duration(milliseconds: 1200);
-  static const _maxPostponed = 10;
+  /// Time for the page that asked to finish building. A TV has mpv started off
+  /// the app's own thread, and the next video may come within seconds.
+  static Duration get _settle => Duration(milliseconds: onTv ? 400 : 1200);
+
+  /// How often and how long to look whether the last video has closed.
+  static Duration get _postpone => Duration(milliseconds: onTv ? 200 : 1200);
+  static int get _maxPostponed => onTv ? 60 : 10;
   static const _rehearsalLimit = Duration(seconds: 6);
   static const _patience = Duration(seconds: 3);
 
@@ -100,14 +104,16 @@ class SparePlayer {
     if (_ready != null || _size.isEmpty) return;
     _ready = Completer<bool>();
     _postponed = 0;
-    _schedule(_ready!);
+    _schedule(_ready!, _settle);
   }
 
-  void _schedule(Completer<bool> ready) {
+  void _schedule(Completer<bool> ready, Duration delay) {
     _timer?.cancel();
-    _timer = Timer(_settle, () async {
+    _timer = Timer(delay, () async {
       // The last video may still be closing.
-      if (PlaybackCoordinator.instance.hasVideoSession && _postponed++ < _maxPostponed) return _schedule(ready);
+      if (PlaybackCoordinator.instance.hasVideoSession && _postponed++ < _maxPostponed) {
+        return _schedule(ready, _postpone);
+      }
       final made = !PlaybackCoordinator.instance.hasVideoSession && await _create();
       if (!made && identical(_ready, ready)) _ready = null;
       if (!ready.isCompleted) ready.complete(made);

@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../media/ids.dart';
 import '../media/media_item.dart';
 import '../media/media_kind.dart';
+import '../models/plex/plex_video_playback_data.dart';
 import '../models/shader_preset.dart';
 import '../models/transcode_quality_preset.dart';
 import '../providers/download_provider.dart';
@@ -32,7 +33,8 @@ import 'start_circumstances.dart';
 /// Custom fork: reads the start of the files Play is likely to open next, so
 /// the picture comes up from memory (see [MediaFileWarmer], [StartCacheWorker]): the
 /// title of a detail page, the first cards of Continue Watching, which play
-/// without a detail page, and the episode after the one playing.
+/// without a detail page, on a TV the film or episode the focus rests on, and
+/// the episode after the one playing.
 ///
 /// One file at a time, only from a server in the home network, only files the
 /// player opens as they are. The page asking for it owns the reading: another
@@ -98,8 +100,21 @@ class PlaybackPrewarmer {
   /// of the same [owner] runs, only what is still waiting is replaced.
   void start(BuildContext context, {required Object owner, required List<MediaItem> items}) {
     _warmUpPlayer();
+    // The card with the focus is on a page this one has covered.
+    if (!identical(_resting?.owner, owner)) _stopResting();
     final targets = _targets(context, items);
     final running = _job;
+    // The card's film is being read when its page opens: it goes on, for the
+    // page.
+    if (running != null && !identical(running.owner, owner)) {
+      final reading = running.current;
+      final first = targets.firstOrNull;
+      if (reading != null && first != null && !reading.isInterrupted && reading.covers(first)) {
+        running
+          ..owner = owner
+          ..prioritized = null;
+      }
+    }
     if (running != null && identical(running.owner, owner)) {
       // The card with focus keeps its place in front.
       final first = running.waiting.where((target) => target.item.globalKey == running.prioritized).toList();
@@ -109,7 +124,7 @@ class PlaybackPrewarmer {
         ..addAll(
           targets.where(
             (target) =>
-                target.item.globalKey != running.current?.item.globalKey &&
+                !(running.current?.covers(target) ?? false) &&
                 !first.any((f) => f.item.globalKey == target.item.globalKey),
           ),
         );
@@ -152,20 +167,59 @@ class PlaybackPrewarmer {
     final version = await resolveSavedMediaVersionFor(target.item);
     // The page was left or a video started in the meantime.
     if (stops != _stops || _isWarm(target, version)) return;
+    final itemKey = target.item.globalKey;
     final running = _job;
     if (running == null) {
-      _begin(owner, [target]);
+      _begin(owner, [target], prioritized: itemKey);
       return;
     }
-    final itemKey = target.item.globalKey;
+    if (!identical(running.owner, owner)) return;
+    running.prioritized = itemKey;
     final current = running.current;
-    if (!identical(running.owner, owner) || current?.item.globalKey == itemKey) return;
+    if (current?.item.globalKey == itemKey) return;
     running
-      ..prioritized = itemKey
       ..waiting.removeWhere((waiting) => waiting.item.globalKey == itemKey)
       ..waiting.insertAll(0, [target, ?current?.again()]);
-    current?.interrupted = true;
+    current?.interrupt();
     running.stopReading?.call();
+  }
+
+  /// How long the focus stays on a card that is meant.
+  static const _focusRest = Duration(milliseconds: 500);
+  ({Object owner, Timer timer})? _resting;
+
+  /// Reads [item] once the focus has rested on its card for a moment; null
+  /// when the focus has left. A page with a list of its own in [start] is the
+  /// [owner]. Others name themselves as [from], and only a TV reads for them;
+  /// they have to call [focusLeft] when they go.
+  void focusOn(BuildContext context, MediaItem? item, {Object? owner, Object? from}) {
+    assert((owner == null) != (from == null));
+    _resting?.timer.cancel();
+    _resting = null;
+    if (item == null || (item.kind != MediaKind.movie && item.kind != MediaKind.episode)) return;
+    if (owner == null && !_onTv) return;
+    _resting = (
+      owner: owner ?? from!,
+      timer: Timer(_focusRest, () {
+        _resting = null;
+        if (!context.mounted) return;
+        if (owner == null) {
+          start(context, owner: _FocusedCard(), items: [item]);
+        } else {
+          prioritize(context, owner: owner, item: item);
+        }
+      }),
+    );
+  }
+
+  /// The focus has left [from], or [from] is gone.
+  void focusLeft(Object from) {
+    if (identical(_resting?.owner, from)) _stopResting();
+  }
+
+  void _stopResting() {
+    _resting?.timer.cancel();
+    _resting = null;
   }
 
   /// How far reading [item] ahead has come, for the start times. Has to be
@@ -186,6 +240,8 @@ class PlaybackPrewarmer {
       'in ${seconds(record.took ?? DateTime.now().difference(record.startedAt))}',
       if (progress != null && progress.answers.isNotEmpty)
         'Antworten ${progress.answers.map((answer) => answer.inMilliseconds).join('/')} ms',
+      // The server answers at once and then has to get at the file.
+      if (progress != null && progress.longestWait >= _slowData) 'Daten erst nach ${seconds(progress.longestWait)}',
       if (progress?.megabitsPerSecond case final speed?) '${speed.round()} Mbit/s',
       if (record.page case final page?) 'von $page',
       if (record.position > Duration.zero)
@@ -200,7 +256,14 @@ class PlaybackPrewarmer {
     };
   }
 
-  static String? _pageOf(Object owner) => owner is State ? startPageName(owner.widget) : null;
+  /// Waiting this long for the first bytes is worth a mention.
+  static const _slowData = Duration(milliseconds: 200);
+
+  static String? _pageOf(Object owner) => switch (owner) {
+    State() => startPageName(owner.widget),
+    _FocusedCard() => 'Kachel im Fokus',
+    _ => null,
+  };
 
   /// Android loads libmpv and asks the audio service for the first time when a
   /// video starts. Both can be out of the way before.
@@ -241,12 +304,29 @@ class PlaybackPrewarmer {
   /// Stops the reading [owner] started, e.g. when its page is left.
   void cancel(Object owner) {
     _stops++;
+    focusLeft(owner);
     if (identical(_job?.owner, owner)) cancelAll();
+  }
+
+  /// Another page covers that of [owner]. It may be the one of the card with
+  /// the focus, so that card's file is read to the end.
+  void leave(Object owner) {
+    final job = _job;
+    final reading = job?.current;
+    if (job == null || !identical(job.owner, owner) || reading == null || reading.item.globalKey != job.prioritized) {
+      return cancel(owner);
+    }
+    _stops++;
+    _stopResting();
+    job
+      ..owner = _FocusedCard()
+      ..waiting.clear();
   }
 
   /// Stops everything at once: a starting video needs the line for itself.
   void cancelAll() {
     _stops++;
+    _stopResting();
     final job = _job;
     _job = null;
     job?.cancel();
@@ -319,8 +399,10 @@ class PlaybackPrewarmer {
     }
   }
 
-  void _begin(Object owner, List<_PrewarmTarget> targets) {
-    final job = _job = _PrewarmJob(owner)..waiting.addAll(targets);
+  void _begin(Object owner, List<_PrewarmTarget> targets, {String? prioritized}) {
+    final job = _job = _PrewarmJob(owner)
+      ..prioritized = prioritized
+      ..waiting.addAll(targets);
     unawaited(_work(job));
   }
 
@@ -365,7 +447,7 @@ class PlaybackPrewarmer {
   Future<bool> _read(_PrewarmJob job, _PrewarmTarget target) async {
     final _PrewarmTarget(:client, :item, :position) = target;
     final clock = Stopwatch()..start();
-    bool stopped() => job.isCancelled || target.interrupted;
+    bool stopped() => job.isCancelled || target.isInterrupted;
     _PrewarmRecord? record;
     void finish(String result) => record
       ?..result = result
@@ -386,14 +468,18 @@ class PlaybackPrewarmer {
       if (_records.length > _maxRecords) _records.remove(_records.keys.first);
       final versionIndex = version?.index ?? 0;
 
-      final data = await client.getVideoPlaybackData(
-        item.id,
-        mediaIndex: versionIndex,
-        selectedMediaSourceId: version?.sourceId,
-        preferredVersionSignature: version?.signature,
-        position: position > Duration.zero ? position : null,
-      );
-      if (stopped() || !data.hasValidVideoUrl) {
+      // The next one does not wait for the answer about one given up.
+      final data = await Future.any<PlexVideoPlaybackData?>([
+        client.getVideoPlaybackData(
+          item.id,
+          mediaIndex: versionIndex,
+          selectedMediaSourceId: version?.sourceId,
+          preferredVersionSignature: version?.signature,
+          position: position > Duration.zero ? position : null,
+        ),
+        target.interruption.then((_) => null),
+      ]);
+      if (stopped() || data == null || !data.hasValidVideoUrl) {
         finish('abgebrochen');
         return true;
       }
@@ -466,6 +552,9 @@ class PlaybackPrewarmer {
   }
 }
 
+/// Owns the reading for a card with the focus, on a page that asks for nothing.
+class _FocusedCard {}
+
 typedef _Rehearsal = ({Uri uri, Duration start, String format, ShaderPreset preset});
 
 class _PrewarmTarget {
@@ -487,8 +576,19 @@ class _PrewarmTarget {
   final ResolvedMediaVersionPreference? version;
   final bool keepServerAnswer;
 
-  /// Stopped for another card; a copy of it waits in line.
-  bool interrupted = false;
+  final Completer<void> _interruption = Completer<void>();
+
+  /// Stopped for another card, with a copy of it waiting in line, or for good.
+  bool get isInterrupted => _interruption.isCompleted;
+  Future<void> get interruption => _interruption.future;
+
+  void interrupt() {
+    if (!isInterrupted) _interruption.complete();
+  }
+
+  /// Whether reading this one makes reading [other] needless.
+  bool covers(_PrewarmTarget other) =>
+      item.globalKey == other.item.globalKey && (position - other.position).abs() < PlaybackPrewarmer._samePosition;
 
   _PrewarmTarget again() =>
       _PrewarmTarget(client, item, position, preset: preset, version: version, keepServerAnswer: keepServerAnswer);
@@ -516,7 +616,7 @@ class _PrewarmRecord {
 class _PrewarmJob {
   _PrewarmJob(this.owner);
 
-  final Object owner;
+  Object owner;
   final List<_PrewarmTarget> waiting = [];
 
   /// The one being read.
@@ -540,6 +640,7 @@ class _PrewarmJob {
   void cancel() {
     _cancelled = true;
     waiting.clear();
+    current?.interrupt();
     stopReading?.call();
   }
 }
