@@ -840,6 +840,8 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
       return;
     }
 
+    if (isPlaying) _tvGoneGuard?.played();
+
     // Hold the screen awake only while media advances. Parked at the end (the
     // Play Next prompt) a play press still reports playing while nothing
     // advances, and a lock taken there keeps a finished item lit until

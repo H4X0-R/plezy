@@ -212,11 +212,11 @@ extension _VideoPlayerPlaybackPromptMethods on VideoPlayerScreenState {
   }
 
   /// Whether the Play Next prompt is out of the viewer's sight: the resume
-  /// profile picker covers the player, or the app is in the background on a
+  /// profile picker covers the player, the TV is off, or the app is in the background on a
   /// platform that pauses playback there ([shouldPauseVideoForBackground]).
   /// PiP stays visible, and its own path advances without a prompt.
   bool _playNextPromptOutOfSight() {
-    if (_playbackHeldForProfileSelection) return true;
+    if (_playbackHeldForProfileSelection || (_tvGoneGuard?.holds ?? false)) return true;
     if (PipService().isPipActive.value) return false;
     final isAutomotive = PlatformDetector.isAutomotive();
     final state = WidgetsBinding.instance.lifecycleState;

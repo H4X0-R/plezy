@@ -448,6 +448,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
     bool showErrorUi = true,
     bool? forceTranscode,
     PlaybackTransitionLease? transitionLease,
+    bool startAtKeyframe = false,
     String reason = 'media reload',
   }) async {
     if (_shuttingDown) return MediaReloadOutcome.superseded;
@@ -770,6 +771,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
           ensureAudioFocus: () => currentPlayer.requestAudioFocus(),
           clearFirstFrameForOpen: false,
           deferAutomotiveStart: false,
+          startAtKeyframe: startAtKeyframe,
           beforeArm: () async {
             if (!isCurrentReload()) return false;
             _progressTracker?.stopTracking();

@@ -1113,6 +1113,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     required int externalSubtitles,
   }) {
     final trace = PlaybackStartTrace.instance;
+    if (TvScreenWatch.instance.describe() case final tv?) trace.note('Fernseher', tv);
     final position = formatDurationTimestamp(start);
     trace.note('Beginn', switch ((start > Duration.zero, startAtKeyframe)) {
       (false, _) => 'von vorn',
@@ -1408,8 +1409,9 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     // reload-only extra staleness re-checks (right after the frame-rate plan
     // and right after track application); the start flow has none there.
     bool Function()? staleGuard,
-    // start-only, custom fork: resume from the keyframe before the saved
-    // position, which spares decoding up to it before the first picture.
+    // Custom fork: resume from the keyframe before the saved position, which
+    // spares decoding up to it before the first picture. A reload does so only
+    // after a TV was in standby.
     bool startAtKeyframe = false,
     // start-only: audio focus + resume-position resolution between the
     // frame-rate reset and the GL color-transfer hint. Return false to abort.

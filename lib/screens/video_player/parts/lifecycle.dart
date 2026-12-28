@@ -110,6 +110,7 @@ extension _VideoPlayerLifecycleMethods on VideoPlayerScreenState {
       // onPause *and* onStop, so this runs twice, and the second pass must not
       // overwrite the latch with the already-paused state. Cleared on resume.
       final wasActive = currentPlayer.state.isActive;
+      _outOfSightSince ??= clock.now();
       _wasPlayingBeforeInactive = _wasPlayingBeforeInactive || wasActive;
       if (wasActive) {
         try {
@@ -162,6 +163,7 @@ extension _VideoPlayerLifecycleMethods on VideoPlayerScreenState {
     if (_shuttingDown) return;
     _recordLifecycleState('resumed', action: 'begin');
     _watchTogetherProvider?.setBackgrounded(false);
+    final staysPaused = _staysPausedAfterStandby();
 
     if (_consumeLiveExitOnResume()) {
       _recordLifecycleState('resumed', action: 'exit_stopped_live_session');
@@ -215,10 +217,63 @@ extension _VideoPlayerLifecycleMethods on VideoPlayerScreenState {
     if (_isPlayerInitialized && mounted && !_shuttingDown) {
       _mediaControls.resumeAfterTvBackground('app_resumed');
       await _mediaControls.restoreAfterResume();
+      if (staysPaused && mounted && !_shuttingDown) _chromeController.show(focusPlayPause: true);
     }
 
     _resumeLiveTimelineAfterBackgroundIfNeeded();
     _recordLifecycleState('resumed', action: 'complete');
+  }
+
+  /// Custom fork: a Fire TV Stick also wakes by itself, with the TV off, and
+  /// the video would go on for nobody. After standby only the viewer plays on;
+  /// a mere trip out of the app still goes on by itself.
+  bool _staysPausedAfterStandby() {
+    final since = _outOfSightSince;
+    _outOfSightSince = null;
+    if (since == null || !TvScreenWatch.instance.wentDarkSince(since)) return false;
+    if (_wasPlayingBeforeInactive) TvScreenWatch.instance.log('bleibt pausiert');
+    _wasPlayingBeforeInactive = false;
+    _recordLifecycleState('resumed', action: 'stays_paused_after_standby');
+    return true;
+  }
+
+  void _watchForTvGone() {
+    final watch = TvScreenWatch.instance..start();
+    _tvGoneGuard = TvGoneGuard(
+      watch: watch,
+      wantsToPlay: () => _playbackIntentShouldPlay && !(player?.state.completed ?? false),
+      pause: _pauseForTvGone,
+      back: _onTvBack,
+    )..attach();
+  }
+
+  /// Returns false while the video is still being opened or the picture format
+  /// negotiated, either of which may start the player afterwards.
+  bool _pauseForTvGone() {
+    if (!mounted || _shuttingDown) return true;
+    // A room goes on without this player instead of pausing for everyone.
+    _watchTogetherProvider?.setTvGone(true);
+    final currentPlayer = player;
+    if (currentPlayer == null) return false;
+    if (_playbackIntentShouldPlay || currentPlayer.state.playing) {
+      _dispatchPlaybackIntent(_pauseWithPlaybackIntent(currentPlayer), source: 'TV gone');
+    }
+    return _transitionGate.transition == PlaybackTransition.idle &&
+        _firstFrame.uiReady.value &&
+        !_frameRate.suppressesMediaPause;
+  }
+
+  void _onTvBack({required bool resume}) {
+    if (!mounted || _shuttingDown) return;
+    // The room catches the player up, if it plays in one.
+    _watchTogetherProvider?.setTvGone(false);
+    final currentPlayer = player;
+    if (currentPlayer == null || currentPlayer.state.playing) return;
+    if (resume && _outOfSightSince == null && _followedRoom() == null) {
+      _dispatchPlaybackIntent(_playWithPlaybackIntent(currentPlayer), source: 'TV back');
+    } else {
+      _chromeController.show(focusPlayPause: true);
+    }
   }
 
   /// The resume profile picker now covers this player
@@ -410,6 +465,7 @@ extension _VideoPlayerLifecycleMethods on VideoPlayerScreenState {
       // A failure raises the failure view below instead: a snackbar would sit
       // over a player whose pipeline the suspend already released.
       showErrorUi: false,
+      startAtKeyframe: true,
       reason: 'TV background suspend restore',
     );
     if (outcome == MediaReloadOutcome.opened) {

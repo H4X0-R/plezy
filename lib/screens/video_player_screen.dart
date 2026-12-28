@@ -4,6 +4,7 @@ import '../media/ids.dart';
 import 'dart:convert' show utf8;
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:plezy/widgets/app_icon.dart';
@@ -83,6 +84,7 @@ import '../services/start_circumstances.dart';
 import '../services/start_report_upload.dart';
 import '../services/playback_track_preview.dart';
 import '../services/spare_player.dart';
+import '../services/tv_screen_watch.dart';
 import '../widgets/video_controls/widgets/performance_overlay/playback_start_card.dart';
 import '../services/sleep_timer_service.dart';
 import '../services/sound_opening.dart';
@@ -132,6 +134,7 @@ import 'video_player/live_tv_session_args.dart';
 import 'video_player/live_tv_session_state.dart';
 import 'video_player/tv_background_suspend_policy.dart';
 import 'video_player/tv_background_suspend_state.dart';
+import 'video_player/tv_gone_guard.dart';
 import 'video_player/visual_effects_controller.dart';
 import 'video_player/widgets/player_prompt_overlays.dart';
 import '../widgets/overlay_sheet.dart';
@@ -959,6 +962,12 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   // App lifecycle state tracking
   bool _wasPlayingBeforeInactive = false;
+
+  /// Custom fork: when the app went out of sight, until it is back.
+  DateTime? _outOfSightSince;
+
+  /// Custom fork: pauses once the TV is off. Null where there is none.
+  TvGoneGuard? _tvGoneGuard;
   bool _hiddenForBackground = false;
   bool _resumeAfterAppleAudioSessionPause = false;
   DateTime? _lastPlaybackPauseAt;
@@ -1437,6 +1446,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       _registerWithWatchTogether();
     }
     unawaited(AndroidExitDiagnostics.markUiState(AndroidUiState.player));
+    if (PlatformDetector.isTV()) _watchForTvGone();
 
     // Fullscreen entered from here on is the player's to drop; whatever was
     // already fullscreen belongs to the app window (#1624).
@@ -2657,6 +2667,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
     _episode.dispose();
     _tvSuspend.dispose();
+    _tvGoneGuard?.dispose();
 
     _stillWatchingTimer?.cancel();
     _stillWatchingCountdown.dispose();

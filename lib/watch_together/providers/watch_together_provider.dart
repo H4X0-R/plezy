@@ -588,6 +588,10 @@ class WatchTogetherProvider extends ChangeNotifier {
   /// as [setBackgrounded].
   void setAwaitingProfileSelection(bool awaiting) => _setAway(_Away.profileSelection, awaiting);
 
+  /// Custom fork: the TV this device plays on is gone (or back), as
+  /// [setBackgrounded].
+  void setTvGone(bool gone) => _setAway(_Away.tvGone, gone);
+
   void _setAway(_Away reason, bool away) {
     final wasAway = _isAway;
     if (away) {
@@ -828,4 +832,4 @@ String _sanitizedName(String name) {
   return kept.isEmpty ? 'Plezy' : kept;
 }
 
-enum _Away { background, vehicle, profileSelection }
+enum _Away { background, vehicle, profileSelection, tvGone }

@@ -155,12 +155,13 @@ extension _VideoPlayerWatchTogetherMethods on VideoPlayerScreenState {
     if (watchTogether == null) return Future<void>.value();
     watchTogether.unregisterPlayer(this);
     if (adapter != null) _wtReleased = watchTogether.playerClosed(adapter, continuing: continuing);
-    // A car's restriction, the background and the profile picker belonged to
-    // this player (their release never comes once it closed); the next one
+    // A car's restriction, the background, the profile picker and a TV that is
+    // off belonged to this player (their release never comes once it closed); the next one
     // starts fresh.
     watchTogether.setVehicleRestricted(false);
     watchTogether.setBackgrounded(false);
     watchTogether.setAwaitingProfileSelection(false);
+    watchTogether.setTvGone(false);
     return _wtReleased ?? Future<void>.value();
   }
 

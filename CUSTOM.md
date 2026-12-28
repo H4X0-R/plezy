@@ -91,8 +91,31 @@ Nur `tv` enthält aus `android/app/src/tv/`:
 - `TvBootReceiver`: startet Plezy nach dem Hochfahren (einmal pro Boot).
 - Kanal `plezy/tv_launcher` für Einstellungen → Fire TV.
 
+- `TvScreenWatch` (Kanal `plezy/tv_screen`): meldet, ob am HDMI-Ausgang ein
+  Fernseher hängt, und wann der Stick zuletzt im Standby war.
+
 `src/phone/` enthält nur ein leeres `FlavorHooks`. Der Build prüft per
 `aapt2`, dass die Handy-APK nichts davon enthält.
+
+## Fernseher aus: Video pausiert (nur TV-Build)
+
+- Meldet der HDMI-Ausgang 3 Sekunden lang keinen Fernseher, pausiert das Video
+  (`TvGoneGuard`), auch wenn gerade noch die nächste Folge öffnet. Kommt er
+  binnen 10 Sekunden zurück (z. B. weil er das Bildformat wechselt), läuft es
+  weiter, sonst erst nach „Abspielen“. Auch der Countdown zur nächsten Folge
+  wartet solange.
+- Nach dem Standby bleibt das Video pausiert, wo es war, statt von selbst
+  weiterzulaufen: Der Stick wacht auch auf, ohne dass der Fernseher an ist, und
+  manche Fernseher melden ihr Ausschalten nicht. Wer nur kurz die App verlässt,
+  bei dem läuft es wie bisher weiter.
+- In einem Watch-Together-Raum schauen die anderen weiter.
+- Als „weg“ gilt der Fernseher nur, wenn die App ihn vorher gesehen hat. Geräte
+  ohne HDMI-Angaben verhalten sich also wie das Original.
+- Im Startbericht steht unter „Fernseher“, was erkannt wurde, mit den letzten
+  Ereignissen und Uhrzeiten.
+- Beim Zurückkommen beginnt das Video am Keyframe vor der Stelle (schneller).
+- Tests: `test/services/tv_screen_watch_test.dart`,
+  `test/screens/video_player/tv_gone_player_test.dart`.
 
 ## Windows: weißes Fenster mit FancyZones
 
