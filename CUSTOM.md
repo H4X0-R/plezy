@@ -198,8 +198,7 @@ schon an.
 
 **Startzeiten sammeln**: Ist „Startzeiten messen“ oder „Debug“ an, schickt jede
 App den Text 4 s nach dem Start an `http://10.1.1.3:8098` (`lib/services/start_report_upload.dart`). Der
-Container `plezy-startzeiten` (`custom/startzeiten/docker-compose.yml`, ein
-Python-Skript ohne eigenes Image) schreibt die letzten 40 nach
+Container `plezy` (`custom/server/startzeiten.py`) schreibt die letzten 40 nach
 `/appdata/plezy/startzeiten.txt`, einzeln liegen sie in `/appdata/plezy/startzeiten/`.
 Seine Seite zeigt sie zum Kopieren und Herunterladen; am Handy und PC öffnet sie
 auch Einstellungen → Erweitert → „Startzeiten“. Ist der Server nicht erreichbar,
@@ -414,8 +413,8 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   schon (`sourceKey`), schaltet sie diese ein.
 - Wird gemessen, geht zu jedem Laden ein Bericht an den Server mit den
   Startzeiten (`subtitle_download_report.dart`), ohne Titel und Adressen.
-- **Zu Hause zuerst der eigene Server** (`home_subtitles.dart`, Container in
-  `custom/untertitel`): Bazarr sucht, legt die Datei neben das Video, und der
+- **Zu Hause zuerst der eigene Server** (`home_subtitles.dart`, Programm in
+  `custom/server`): Bazarr sucht, legt die Datei neben das Video, und der
   Helfer gibt ihren Text heraus. Die App schaltet ihn in den laufenden Film
   (`HomeSubtitleTrack`, Nummer unter null), lässt Plex den Eintrag neu einlesen
   und wählt die Datei dort aus, sobald Plex sie kennt. Klappt das nicht, geht es
@@ -460,8 +459,11 @@ Zurücksetzen: Einstellungen → Erweitert → „Gemerkte PINs vergessen“.
 
 - Jeder Build bekommt die Build-Nummer (`CUSTOM_BUILD` = GitHub run_number)
   und landet als Release `build-<Nummer>` auf GitHub.
-- Container `plezy-updates` (10.1.1.3:8099, Dateien in /appdata/plezy)
-  spiegelt die Releases und schreibt `version.json`.
+- Auf dem Heimserver läuft alles in einem Container `plezy` im arr-Stack
+  (`custom/server`, Ports 8097–8099). Die Programme liegen dort in
+  `/appdata/plezy/programme`; nach einer Änderung dorthin kopieren und den
+  Container neu starten. `updates.sh` spiegelt die Releases nach /appdata/plezy
+  (10.1.1.3:8099) und schreibt `version.json`.
 - Die App fragt beim Start und beim manuellen Aktualisieren im Hintergrund `http://10.1.1.3:8099/version.json`
   ab (`lib/services/custom_updater.dart`). Nicht erreichbar → nichts passiert.
 - Android: Download + System-Dialog „App aktualisieren?“ (einmalig „Unbekannte

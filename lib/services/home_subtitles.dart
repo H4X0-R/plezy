@@ -10,7 +10,7 @@ import '../utils/app_logger.dart';
 import 'media_file_warmer.dart' show isHomeNetworkHost;
 import 'plex_client.dart';
 
-/// Custom fork: subtitles from the container in `custom/untertitel`, which has
+/// Custom fork: subtitles from the container in `custom/server`, which has
 /// Bazarr fetch them and put them next to the video. Quicker than the search of
 /// Plex, and there when that one is down.
 class HomeSubtitles {

@@ -9,7 +9,7 @@ import 'custom_updater.dart' show customBuildNumber, customFlavor;
 import 'playback_start_trace.dart';
 
 /// Custom fork ("Startzeiten messen" or "Debug" switch): sends the times of every start to the home
-/// server, where the container in `custom/startzeiten` collects them in one
+/// server, where the container in `custom/server` collects them in one
 /// file to share. A TV has no other way to get the text out.
 ///
 /// The text is the one the player copies: no addresses, no tokens, no titles.

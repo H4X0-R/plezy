@@ -1,0 +1,390 @@
+# Nimmt die Untertitel-Wünsche der App an und reicht sie an Bazarr weiter.
+# Um 23:30 Uhr lädt es mit dem Rest vom Tageslimit auf Vorrat: http://10.1.1.3:8097
+import html, json, os, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+DATA = os.environ.get("DATA", "/data")
+CONFIG = os.environ.get("BAZARR_CONFIG", "/bazarr/config.yaml")
+BAZARR = os.environ.get("BAZARR", "http://bazarr:6767").rstrip("/")
+AT = os.environ.get("UHRZEIT", "23:30")
+PORT = int(os.environ.get("PORT", "8097"))
+# So viele Suchen je Abend, damit nicht die ganze Sammlung durchläuft,
+# und so lange Ruhe für etwas, wozu es nichts gab.
+MAX_TRIES, REST_DAYS = int(os.environ.get("VERSUCHE", "60")), 7
+PROFILE = "Nur auf Anfrage (Plezy)"
+STATE = os.path.join(DATA, "stand.json")
+os.makedirs(DATA, exist_ok=True)
+state_lock, load_lock = threading.Lock(), threading.Lock()
+
+class Problem(Exception):
+    """kennt-ich-nicht, keiner, limit oder bazarr"""
+
+# Gedächtnis ----------------------------------------------------------
+
+def read_state():
+    try:
+        with open(STATE, encoding="utf-8") as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        state = {}
+    for key, empty in (("serien", {}), ("sprachen", {}), ("nichts", {}), ("liste", []), ("abend", "")):
+        state.setdefault(key, empty)
+    return state
+
+def change_state(change):
+    with state_lock:
+        state = read_state()
+        change(state)
+        with open(STATE + ".neu", "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=1)
+        os.replace(STATE + ".neu", STATE)
+
+def note(title, language, result, why, seconds):
+    entry = {"zeit": time.strftime("%d.%m. %H:%M"), "titel": title, "sprache": language,
+             "ergebnis": result, "grund": why, "sekunden": round(seconds, 1)}
+    change_state(lambda s: s["liste"].insert(0, entry) or s["liste"].__delitem__(slice(100, None)))
+    print(entry["zeit"], why, language, title, "->", result, entry["sekunden"], "s", flush=True)
+
+# Bazarr --------------------------------------------------------------
+
+def config(section):
+    """Ein Abschnitt aus Bazarrs Einstellungen, nur einfache Werte."""
+    found, inside = {}, False
+    with open(CONFIG, encoding="utf-8") as f:
+        for line in f:
+            if line[:1].strip():
+                inside = line.strip() == section + ":"
+            elif inside and line.startswith("  ") and line[2:3].strip() not in ("", "-"):
+                key, _, value = line.strip().partition(":")
+                found[key] = value.strip().strip("'").strip('"')
+    return found
+
+def fetch(url, key, method="GET", timeout=30, form=None):
+    data = urlencode(form, doseq=True).encode() if form else None
+    request = Request(url, data, method=method, headers={"X-API-KEY": key, "Accept": "application/json"})
+    with urlopen(request, timeout=timeout) as response:
+        body = response.read()
+    return json.loads(body) if body.strip() else None
+
+def bazarr(path, params=(), method="GET", form=None):
+    query = "?" + urlencode(params, doseq=True) if params else ""
+    try:
+        return fetch(BAZARR + "/api/" + path + query, config("auth").get("apikey", ""), method, form=form)
+    except (OSError, ValueError) as e:
+        print("Bazarr:", method, path, e, flush=True)
+        raise Problem("bazarr") from e
+
+def profile():
+    """Bazarr sucht nur für Videos mit Sprachprofil. Dieses hier verlangt keine
+    Sprache, deshalb lädt Bazarr von selbst nie etwas."""
+    profiles = bazarr("system/languages/profiles")
+    for known in profiles:
+        if known["name"] == PROFILE:
+            return known["profileId"]
+    if any("groups" in known for known in profiles):
+        print("Bitte in Bazarr ein Sprachprofil ohne Sprachen anlegen:", PROFILE, flush=True)
+        raise Problem("bazarr")
+    new = {"profileId": max((known["profileId"] for known in profiles), default=0) + 1, "name": PROFILE,
+           "cutoff": None, "items": [], "mustContain": [], "mustNotContain": [], "originalFormat": None, "tag": None}
+    # Dazu soll Bazarr alle Untertitel im Video nennen, nicht nur die verlangten.
+    bazarr("system/settings", method="POST", form={"languages-profiles": json.dumps(profiles + [new]),
+                                                     "settings-general-embedded_subs_show_desired": "false"})
+    return new["profileId"]
+
+def name_of(path):
+    return os.path.basename(path.replace("\\", "/"))
+
+class Episode:
+    kind = "episode"
+
+    def __init__(self, row, series):
+        self.row, self.series, self.id = row, series, row["sonarrEpisodeId"]
+        self.title = "%s S%02dE%02d" % (series["title"], row["season"], row["episode"])
+
+    def again(self):
+        rows = bazarr("episodes", {"episodeid[]": self.id})["data"]
+        self.row = rows[0] if rows else self.row
+
+    def ask(self, language):
+        if self.series.get("profileId") is None:
+            self.series["profileId"] = profile()
+            bazarr("series", {"seriesid": self.series["sonarrSeriesId"], "profileid": self.series["profileId"]}, "POST")
+        bazarr("episodes/subtitles", {"seriesid": self.series["sonarrSeriesId"], "episodeid": self.id,
+                                      "language": language, "forced": "False", "hi": "False"}, "PATCH")
+
+class Movie:
+    kind = "movie"
+
+    def __init__(self, row):
+        self.row, self.id, self.title = row, row["radarrId"], row["title"]
+
+    def again(self):
+        rows = bazarr("movies", {"radarrid[]": self.id})["data"]
+        self.row = rows[0] if rows else self.row
+
+    def ask(self, language):
+        if self.row.get("profileId") is None:
+            self.row["profileId"] = profile()
+            bazarr("movies", {"radarrid": self.id, "profileid": self.row["profileId"]}, "POST")
+        bazarr("movies/subtitles", {"radarrid": self.id, "language": language,
+                                    "forced": "False", "hi": "False"}, "PATCH")
+
+def all_series():
+    return bazarr("series")["data"]
+
+def episodes_of(series):
+    rows = bazarr("episodes", {"seriesid[]": series["sonarrSeriesId"]})["data"]
+    rows.sort(key=lambda row: (row["season"], row["episode"]))
+    return [Episode(row, series) for row in rows if row.get("path")]
+
+def find(wanted):
+    """Das Video der App bei Bazarr. Die Pfade davor dürfen verschieden sein."""
+    path = str(wanted.get("datei") or "")
+    name, folders = name_of(path), path.replace("\\", "/").split("/")[:-1]
+    if wanted.get("art") == "movie":
+        movies = bazarr("movies")["data"]
+        for movie in movies:
+            if name and name_of(movie["path"]) == name:
+                return Movie(movie)
+        raise Problem("kennt-ich-nicht")
+    for series in all_series():
+        if name_of(series["path"].rstrip("/\\")) not in folders:
+            continue
+        episodes = episodes_of(series)
+        for episode in episodes:
+            if name_of(episode.row["path"]) == name:
+                return episode
+        for episode in episodes:
+            if (episode.row["season"], episode.row["episode"]) == (wanted.get("staffel"), wanted.get("folge")):
+                return episode
+    raise Problem("kennt-ich-nicht")
+
+def subtitles(video, language, files_only=False):
+    """Ohne die nur für fremdsprachige Stellen, die ohne Hörgeschädigten-Text zuerst."""
+    rows = [s for s in video.row.get("subtitles") or [] if s.get("code2") == language and not s.get("forced")]
+    return sorted((s for s in rows if s.get("path") or not files_only), key=lambda s: (not s.get("path"), bool(s.get("hi"))))
+
+def limit_reached():
+    return any("LimitExceeded" in str(p.get("status")) for p in bazarr("providers")["data"])
+
+def load(video, language):
+    """Lässt Bazarr suchen und speichern und wartet, bis es fertig ist."""
+    with load_lock:
+        before = max((job["job_id"] for job in bazarr("system/jobs")["data"]), default=0)
+        video.ask(language)
+        until = time.monotonic() + 120
+        while time.monotonic() < until:
+            time.sleep(0.3)
+            jobs = [job for job in bazarr("system/jobs")["data"]
+                    if job["job_id"] > before and str(job["job_name"]).startswith("Search")]
+            if jobs and all(job["status"] not in ("pending", "running") for job in jobs):
+                break
+        video.again()
+    found = subtitles(video, language, files_only=True)
+    if found:
+        return found[0]
+    raise Problem("limit" if limit_reached() else "keiner")
+
+def stamp(ms, comma=","):
+    return "%02d:%02d:%02d%s%03d" % (ms // 3600000, ms // 60000 % 60, ms // 1000 % 60, comma, ms % 1000)
+
+def text_of(subtitle):
+    """Bazarr gibt die Datei zeilenweise heraus, die App bekommt sie als srt."""
+    def ms(t):
+        return int(t["total_seconds"]) * 1000 + int(t["microseconds"]) // 1000
+    lines = bazarr("subtitles/contents", {"subtitlePath": subtitle["path"]})["data"]
+    return "\n".join("%d\n%s --> %s\n%s\n" % (i, stamp(ms(l["start"])), stamp(ms(l["end"])), l["content"])
+                     for i, l in enumerate(lines, 1))
+
+# Auf Anfrage ---------------------------------------------------------
+
+def on_request(wanted):
+    language, start = str(wanted.get("sprache") or "").lower(), time.monotonic()
+    if not language.isalpha() or len(language) != 2:
+        raise Problem("kennt-ich-nicht")
+    video = find(wanted)
+
+    def remember(state):
+        state["sprachen"][language] = state["sprachen"].get(language, 0) + 1
+        if video.kind == "episode":
+            state["serien"][str(video.series["sonarrSeriesId"])] = {
+                "titel": video.series["title"], "sprache": language, "zuletzt": time.time(),
+                "staffel": video.row["season"], "folge": video.row["episode"]}
+    change_state(remember)
+    there = subtitles(video, language, files_only=True)
+    try:
+        if there:
+            result, subtitle = "schon da", there[0]
+        else:
+            if limit_reached():
+                # Vielleicht ist der neue Tag schon da. Bazarr wartet sonst sechs Stunden.
+                bazarr("providers", {"action": "reset"}, "POST")
+            result, subtitle = "geladen", load(video, language)
+        text = text_of(subtitle)
+    except Problem as e:
+        note(video.title, language, str(e), "Anfrage", time.monotonic() - start)
+        raise
+    note(video.title, language, result, "Anfrage", time.monotonic() - start)
+    return text
+
+# Am Abend ------------------------------------------------------------
+
+def after_the_last(state):
+    """Reihum die nächste Folge jeder Serie, die zuletzt geschaute zuerst."""
+    known = {str(series["sonarrSeriesId"]): series for series in all_series()}
+    queues = []
+    for key, seen in sorted(state["serien"].items(), key=lambda item: -item[1]["zuletzt"]):
+        if key in known:
+            last = (seen["staffel"], seen["folge"])
+            queues.append([(episode, seen["sprache"]) for episode in episodes_of(known[key])
+                           if (episode.row["season"], episode.row["episode"]) > last
+                           and not subtitles(episode, seen["sprache"])])
+    for turn in range(max(map(len, queues), default=0)):
+        for queue in queues:
+            if turn < len(queue):
+                yield queue[turn]
+
+def newest_movies(state):
+    """Die zuletzt heruntergeladenen Filme zuerst, in der meistgeladenen Sprache."""
+    if not state["sprachen"]:
+        return
+    language = max(state["sprachen"], key=state["sprachen"].get)
+    radarr, added = config("radarr"), {}
+    try:
+        url = "%s://%s:%s%s/api/v3/movie" % (
+            "https" if radarr.get("ssl") == "true" else "http", radarr["ip"], radarr["port"],
+            "/" + radarr.get("base_url", "").strip("/") if radarr.get("base_url", "").strip("/") else "")
+        for movie in fetch(url, radarr["apikey"], timeout=60):
+            added[movie["id"]] = (movie.get("movieFile") or {}).get("dateAdded") or ""
+    except (OSError, ValueError, KeyError) as e:
+        print("Radarr sagt nicht, wann die Filme kamen:", e, flush=True)
+    movies = [Movie(row) for row in bazarr("movies")["data"] if row.get("path")]
+    for movie in sorted(movies, key=lambda m: (added.get(m.id, ""), m.id), reverse=True):
+        if not subtitles(movie, language):
+            yield movie, language
+
+def evening():
+    state, loaded, tries, troubles = read_state(), 0, 0, 0
+    today = time.time()
+    ended = "nichts mehr zu tun"
+    try:
+        for source in (after_the_last, newest_movies):
+            for video, language in source(state):
+                key = "%s %s %s" % (video.kind, video.id, language)
+                if today - state["nichts"].get(key, 0) < REST_DAYS * 86400:
+                    continue
+                if tries >= MAX_TRIES:
+                    raise Problem("genug gesucht")
+                tries, start = tries + 1, time.monotonic()
+                try:
+                    load(video, language)
+                    result, loaded = "geladen", loaded + 1
+                except Problem as e:
+                    result = str(e)
+                    if result == "limit":
+                        raise
+                    if result == "bazarr":
+                        troubles += 1
+                        if troubles >= 3:
+                            raise
+                    else:
+                        change_state(lambda s: s["nichts"].__setitem__(key, today))
+                note(video.title, language, result, "Abend", time.monotonic() - start)
+    except Problem as e:
+        ended = {"limit": "Tageslimit erreicht", "bazarr": "Bazarr antwortet nicht"}.get(str(e), str(e))
+    said = "%s: %d geladen, %d gesucht, %s" % (time.strftime("%d.%m. %H:%M"), loaded, tries, ended)
+    change_state(lambda s: s.__setitem__("abend", said))
+    print("Abend", said, flush=True)
+
+evening_lock = threading.Lock()
+
+def run_evening():
+    if evening_lock.acquire(blocking=False):
+        try:
+            evening()
+        except Exception as e:
+            print("Abend abgebrochen:", repr(e), flush=True)
+        finally:
+            evening_lock.release()
+
+def clock():
+    done = None
+    while True:
+        now = time.localtime()
+        if time.strftime("%H:%M", now) == AT and done != now.tm_yday:
+            done = now.tm_yday
+            run_evening()
+        time.sleep(20)
+
+# Übersicht und Anfragen ----------------------------------------------
+
+STYLE = """body{font:16px system-ui,sans-serif;background:#111;color:#eee;max-width:900px;margin:0 auto;padding:16px}
+button{font:inherit;color:#fff;background:#2b5fd9;border:0;border-radius:8px;padding:10px 16px;cursor:pointer}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 10px 6px 0;border-bottom:1px solid #333}"""
+
+def table(head, rows):
+    line = lambda tag, cells: "<tr>" + "".join("<%s>%s</%s>" % (tag, html.escape(str(c)), tag) for c in cells) + "</tr>"
+    return "<table>" + line("th", head) + "".join(line("td", row) for row in rows) + "</table>"
+
+def page():
+    state = read_state()
+    series = sorted(state["serien"].values(), key=lambda s: -s["zuletzt"])
+    return ("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+        "<title>Plezy Untertitel</title><style>" + STYLE + "</style><h1>Plezy Untertitel</h1>"
+        "<p>Lädt jeden Tag um " + html.escape(AT) + " Uhr auf Vorrat. Zuletzt: " + html.escape(state["abend"] or "noch nie")
+        + (" <b>(läuft gerade)</b>" if evening_lock.locked() else "") + "</p>"
+        "<form method=post action=/abend><button>Jetzt auf Vorrat laden</button></form>"
+        "<h2>Serien</h2>" + table(["Serie", "Sprache", "Zuletzt"], [[s["titel"], s["sprache"], "S%02dE%02d" % (s["staffel"], s["folge"])] for s in series])
+        + "<h2>Verlauf</h2>" + table(["Zeit", "Titel", "Sprache", "Ergebnis", "Grund", "Sekunden"], [[e[k] for k in ("zeit", "titel", "sprache", "ergebnis", "grund", "sekunden")] for e in state["liste"]])
+        + "</html>")
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self, code, body="", kind="text/plain; charset=utf-8", extra=()):
+        body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for key, value in extra:
+            self.send_header(key, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/":
+            return self.reply(200, page(), "text/html; charset=utf-8")
+        self.reply(404, "nicht gefunden")
+
+    do_HEAD = do_GET
+
+    def do_POST(self):
+        size = int(self.headers.get("Content-Length") or 0)
+        if size > 20000:
+            return self.reply(413, "zu gross")
+        body = self.rfile.read(size)
+        if self.path == "/abend":
+            threading.Thread(target=run_evening, daemon=True).start()
+            return self.reply(303, extra=[("Location", "/")])
+        if self.path != "/laden":
+            return self.reply(404, "nicht gefunden")
+        try:
+            wanted = json.loads(body)
+            assert isinstance(wanted, dict)
+        except (ValueError, AssertionError):
+            return self.reply(400, "unbekannt")
+        try:
+            self.reply(200, on_request(wanted), "application/x-subrip; charset=utf-8")
+        except Problem as e:
+            self.reply({"limit": 429, "bazarr": 502}.get(str(e), 404), str(e))
+
+    def log_message(self, *args):
+        pass
+
+if __name__ == "__main__":
+    threading.Thread(target=clock, daemon=True).start()
+    print("Untertitel auf Port", PORT, "Bazarr:", BAZARR, "Vorrat um", AT, flush=True)
+    ThreadingHTTPServer(("", PORT), Handler).serve_forever()
