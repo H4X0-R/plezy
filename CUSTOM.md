@@ -151,7 +151,8 @@ Shader, Gerät, Startseite/Detailseite, Fenstergröße am PC, Netz
 Untertitel, wann Bild und Ton da waren, Zeiten, in denen die App selbst die
 Oberfläche baute, Puffer, Decoder und mpv-Version. Der kopierte Text
 enthält zusätzlich das mpv-Protokoll bis kurz nach dem ersten Bild (nur wenn
-gemessen wird), ohne Adressen und Token. mpv schreibt es selbst in eine
+gemessen wird; am Fernseher danach 3 s lang noch, was den Ton betrifft), ohne
+Adressen und Token. mpv schreibt es selbst in eine
 Datei im App-Cache (`log-file`), daher stimmen die Zeiten genau; Details stehen
 nur rund um Pausen ab 8 ms drin. Die Datei wird nach dem Lesen gelöscht.
 
@@ -194,7 +195,8 @@ Fernseher.
   braucht beim Öffnen eine Verbindung statt drei, und Sprünge behalten sie.
   Ändern oder zurücksetzen mit `scripts/set_native_revision.sh <Commit>`; das
   Original steht auf 6dbda06021b128b7adc30161bf7870977e575135. Ab 23.12.2026
-  baut mpv-build auf mpv 0.42-dev und FFmpeg 8.0.4.
+  baut mpv-build auf mpv 0.42-dev und FFmpeg 8.0.4. Bei jedem Wechsel muss auch
+  der Kern des Fernsehers neu gebaut werden (`custom/mpv-tv/LIESMICH.md`).
 - **Öffnen in einem Rutsch (mpv)**: `player_native.dart` schickt Header,
   Startposition und `loadfile` direkt hintereinander, statt auf jede Antwort zu
   warten. Baut die App gerade die Player-Seite, kostete das bis zu 80 ms.
@@ -261,6 +263,16 @@ Fernseher.
   den Tonausgang gestartet hat, 110 ms nach dem Bild. `picture-watch` lässt den
   Android-Teil stattdessen auf mpvs Protokollzeile zum ersten Bild achten
   (`watchForPicture` in `MpvPlayerCore.kt`) und sie als `picture-shown` melden.
+- **Bild zuerst, Ton dazu (Fernseher, mpv)**: Den Tonausgang zu öffnen und zu
+  starten hält mpv am Fernseher 0,05 bis 1 s auf, so lange fehlte oder stand das
+  Bild. Der Fernseher-Build hat deshalb einen eigenen mpv-Kern
+  (`custom/mpv-tv/LIESMICH.md`) mit der Option `audio-open-async`: Das Bild läuft
+  sofort, der Ton setzt danach an der richtigen Stelle ein. `soundOpening`
+  (`lib/services/sound_opening.dart`) wählt je Datei: bei 4K und HDR öffnet der
+  Ausgang erst nach dem ersten Bild, sonst gleichzeitig, bei Live-TV wie früher.
+  Abschalten: Einstellungen → Fire TV → „Bild zuerst, Ton dazu“ (Pref
+  `picture_before_sound`) oder eine eigene mpv-Zeile. „Ton bereit nach“ im
+  Starttext ist dann der Moment, ab dem Ton läuft.
 - **Dolby-Ausgang vorwärmen (Fernseher)**: Den Ausgang für durchgeleitetes AC3
   zu öffnen dauerte auf einem Fire TV beim ersten Mal 460 ms, und mpv zeigt
   solange kein Bild. `warmUpPlayer` öffnet ihn beim App-Start zweimal kurz und

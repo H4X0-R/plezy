@@ -205,9 +205,22 @@ class SparePlayer {
     }
   }
 
-  /// Where the player writes its log during a start ("Debug" switch).
-  static Future<File> startLogFile() async =>
-      File('${(await getApplicationCacheDirectory()).path}${Platform.pathSeparator}mpv_start.log');
+  /// Where a player writes its log during a start ("Debug" switch). Another
+  /// file than the last few starts, which may still be in use. Whatever an app
+  /// that was killed left behind goes, as it names addresses and the token.
+  static Future<File> startLogFile() async {
+    final number = _startLogs++;
+    final folder = await getApplicationCacheDirectory();
+    if (number == 0) {
+      await for (final old in folder.list()) {
+        if (old is File && _startLogName.hasMatch(old.path)) await old.delete().catchError((Object _) => old);
+      }
+    }
+    return File('${folder.path}${Platform.pathSeparator}mpv_start_${number % 8}.log');
+  }
+
+  static int _startLogs = 0;
+  static final RegExp _startLogName = RegExp(r'mpv_start(_\d+)?\.log$');
 
   /// Null while ExoPlayer is the player.
   static _TvCore? _tvCoreFor(SettingsService settings) => settings.read(SettingsService.useExoPlayer)

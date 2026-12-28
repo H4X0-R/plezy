@@ -917,6 +917,10 @@ class SettingsService extends BaseSharedPreferencesService {
   );
   static const audioDownmixNormalize = BoolPref('audio_downmix_normalize', defaultValue: true);
 
+  /// Custom fork, TV only: at a start the picture runs before the audio output
+  /// is open, and the sound joins it (`soundOpening`).
+  static const pictureBeforeSound = BoolPref('picture_before_sound', defaultValue: true);
+
   /// mpv `audio-device` name last picked in the player's Audio Output menu;
   /// `auto` leaves the choice to mpv. Applied to each new mpv core only while
   /// that core lists the device (see `applyPreferredAudioDevice`). Names are

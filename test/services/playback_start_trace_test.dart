@@ -53,4 +53,38 @@ void main() {
     trace.finish();
     expect(trace.shortTotal, isNotNull);
   });
+
+  test('the log of a sound that joins the running picture', () {
+    trace.begin('Start');
+    trace.finish();
+    trace.importPlayerLog(trace.run, """
+[   1.000][v][cplayer] Set property: log-file="x" -> 1
+[   1.100][v][cplayer] opening the audio output beside the video
+[   1.300][v][cplayer] first video frame after restart shown
+[   1.300][v][cplayer] playback restart complete @ 60.000000, audio=syncing, video=playing
+[   1.310][v][vd] right after the picture
+[   1.600][v][ao/audiotrack] device buffer: 48000 samples.
+[   1.601][v][cplayer] audio ready
+[   1.602][v][cplayer] starting the audio device beside the video
+[   1.700][v][vd] later on
+[   1.700][d][ao/audiotrack] a detail
+[   1.900][v][cplayer] audio joins the video at 60.600000, skipped 600 ms, +0 ms off
+[   1.900][v][cplayer] starting audio playback
+[   3.200][v][cplayer] video follows the audio clock after 1300 ms (+1.0 ms), was up to +150 ms off
+[   3.300][v][cplayer] Set property: volume=100 -> 1
+[   3.500][v][cplayer] first video frame after restart shown
+[   3.550][v][cplayer] audio ready
+""", setAt: Duration.zero);
+
+    expect(trace.facts, contains(('Bild sichtbar nach', '300 ms')));
+    expect(trace.facts, contains(('Ton bereit nach', '900 ms')), reason: 'when it is heard, not when it is decoded');
+
+    final text = trace.report(heading: 'Test');
+    expect(text, contains('310 vd: right after the picture'));
+    expect(text, contains('600 ao/audiotrack: device buffer'));
+    expect(text, contains('900 cplayer: audio joins the video'));
+    expect(text, contains('2200 cplayer: video follows the audio clock after 1300 ms'));
+    expect(text, isNot(contains('later on')));
+    expect(text, isNot(contains('volume')));
+  });
 }

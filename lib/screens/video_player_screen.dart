@@ -84,6 +84,7 @@ import '../services/playback_track_preview.dart';
 import '../services/spare_player.dart';
 import '../widgets/video_controls/widgets/performance_overlay/playback_start_card.dart';
 import '../services/sleep_timer_service.dart';
+import '../services/sound_opening.dart';
 import '../services/subtitle_preference.dart';
 import '../services/track_manager.dart';
 import '../services/track_selection_service.dart';

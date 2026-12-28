@@ -8,8 +8,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../../services/settings_service.dart';
 import '../../widgets/app_icon.dart';
 import '../../widgets/focusable_list_tile.dart';
+import '../../widgets/setting_tile.dart';
 import '../../widgets/settings_page.dart';
 import '../../widgets/settings_section.dart';
 
@@ -151,6 +153,17 @@ class _FireTvSettingsScreenState extends State<FireTvSettingsScreen> with Widget
               icon: Symbols.home_rounded,
               title: 'Home-Taste öffnet Plezy',
               subtitle: 'Statt des Amazon-Startbildschirms erscheint Plezy.',
+            ),
+          ],
+        ),
+        const SettingsGroup(
+          title: 'Videostart',
+          children: [
+            SettingSwitchTile(
+              pref: SettingsService.pictureBeforeSound,
+              icon: Symbols.speed_rounded,
+              title: 'Bild zuerst, Ton dazu',
+              subtitle: 'Das Bild läuft sofort los, der Ton setzt kurz danach ein. Aus: Beides beginnt zusammen.',
             ),
           ],
         ),

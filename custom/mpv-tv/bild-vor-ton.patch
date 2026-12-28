@@ -1,0 +1,674 @@
+--- a/audio/out/ao.c
++++ b/audio/out/ao.c
+@@ -456,6 +456,13 @@
+     return ao->driver->description;
+ }
+ 
++// The calling thread uses the AO from now on; see AO_INIT_OTHER_THREAD.
++void ao_adopt(struct ao *ao)
++{
++    if (ao->driver->adopt && (ao->init_flags & AO_INIT_OTHER_THREAD))
++        ao->driver->adopt(ao);
++}
++
+ bool ao_untimed(struct ao *ao)
+ {
+     return ao->untimed;
+--- a/audio/out/ao.h
++++ b/audio/out/ao.h
+@@ -61,6 +61,9 @@
+     AO_INIT_EXCLUSIVE = 1 << 3,
+     // Initialize with music role.
+     AO_INIT_MEDIA_ROLE_MUSIC = 1 << 4,
++    // The thread that opens the AO ends with it. The one that uses the AO
++    // from then on calls ao_adopt() first.
++    AO_INIT_OTHER_THREAD = 1 << 5,
+ };
+ 
+ struct ao_device_desc {
+@@ -102,6 +105,10 @@
+ double ao_get_delay(struct ao *ao);
+ void ao_reset(struct ao *ao);
+ void ao_start(struct ao *ao);
++void ao_adopt(struct ao *ao);
++bool ao_can_start_device(struct ao *ao);
++void ao_start_device(struct ao *ao);
++double ao_skip(struct ao *ao, double seconds);
+ void ao_set_paused(struct ao *ao, bool paused, bool eof);
+ void ao_drain(struct ao *ao);
+ bool ao_is_playing(struct ao *ao);
+--- a/audio/out/ao_audiotrack.c
++++ b/audio/out/ao_audiotrack.c
+@@ -4416,6 +4416,12 @@
+     }
+ 
+     AudioTrack_raisePriority(ao);
++    // With --audio-open-async this is not the core's thread but one that ends
++    // with the init: raised for the worker to inherit it as from the core, and
++    // never put back, as its id may name another thread by then. The core is
++    // raised in adopt().
++    if (ao->init_flags & AO_INIT_OTHER_THREAD)
++        p->prio_raised = false;
+ 
+     if (mp_thread_create(&p->thread, ao_thread, ao)) {
+         MP_ERR(ao, "pthread creation failed\n");
+@@ -4504,6 +4510,18 @@
+     mp_cond_signal(&p->wakeup);
+ }
+ 
++static void adopt(struct ao *ao)
++{
++    AudioTrack_raisePriority(ao);
++}
++
++// The worker polls a track that plays without audio ever more slowly.
++static void audio_ready(struct ao *ao)
++{
++    struct priv *p = ao->priv;
++    mp_cond_signal(&p->wakeup);
++}
++
+ // The current track's playback head, read as the monitor does; false when
+ // there is no track to read (its replacement is pending).
+ static bool AudioTrack_readHead(struct ao *ao, uint32_t *head)
+@@ -4625,6 +4643,8 @@
+     .uninit    = uninit,
+     .reset     = stop,
+     .start     = start,
++    .adopt     = adopt,
++    .audio_ready = audio_ready,
+     .set_pause = set_pause,
+     .priv_size = sizeof(struct priv),
+     .priv_defaults = &(const OPT_BASE_STRUCT) {
+--- a/audio/out/buffer.c
++++ b/audio/out/buffer.c
+@@ -60,6 +60,7 @@
+     bool playing;               // logically playing audio from buffer
+     bool paused;                // logically paused
+     bool hw_paused;             // driver->set_pause() was used successfully
++    bool device_started;        // streaming, but ao_start() is yet to come
+ 
+     int64_t end_time_ns;        // absolute output time of last played sample
+     int64_t queued_time_ns;     // duration of samples that have been queued to
+@@ -364,9 +365,12 @@
+ {
+     struct buffer_state *p = ao->buffer_state;
+     bool do_start = false;
++    bool started_before = false;
+ 
+     mp_mutex_lock(&p->lock);
+ 
++    started_before = p->device_started && p->streaming;
++    p->device_started = false;
+     p->playing = true;
+ 
+     if (!ao->driver->write && !p->paused && !p->streaming) {
+@@ -379,10 +383,89 @@
+     // Pull AOs might call ao_read_data() so do this outside the lock.
+     if (do_start)
+         ao->driver->start(ao);
++    if (started_before && ao->driver->audio_ready)
++        ao->driver->audio_ready(ao);
+ 
+     ao_wakeup(ao);
+ }
+ 
++// Whether ao_start() would start the device itself, and ao_start_device() can
++// do so ahead of it. Never with a push AO, whose thread starts the device.
++bool ao_can_start_device(struct ao *ao)
++{
++    struct buffer_state *p = ao->buffer_state;
++
++    mp_mutex_lock(&p->lock);
++    bool r = !ao->driver->write && !p->playing && !p->paused && !p->streaming;
++    mp_mutex_unlock(&p->lock);
++
++    return r;
++}
++
++// Start the device, but play nothing before ao_start(). Starting it can take
++// long; any thread can do it, while no other one calls ao_set_paused(),
++// ao_reset(), ao_start() or ao_uninit().
++void ao_start_device(struct ao *ao)
++{
++    struct buffer_state *p = ao->buffer_state;
++    bool do_start = false;
++
++    mp_mutex_lock(&p->lock);
++
++    if (!ao->driver->write && !p->playing && !p->paused && !p->streaming) {
++        p->streaming = true;
++        p->device_started = true;
++        p->hw_paused = false;
++        do_start = true;
++    }
++
++    mp_mutex_unlock(&p->lock);
++
++    if (do_start)
++        ao->driver->start(ao);
++}
++
++// Drop queued audio that was not handed to the device yet. Only for pull AOs,
++// and before ao_start(). Returns the duration dropped, which is less than
++// asked for if the queue ran out, or was off by half a burst with spdif, of
++// which only whole bursts can go.
++double ao_skip(struct ao *ao, double seconds)
++{
++    struct buffer_state *p = ao->buffer_state;
++    int64_t want = llrint(seconds * ao->samplerate);
++    int64_t done = 0;
++
++    mp_mutex_lock(&p->lock);
++
++    while (!ao->driver->write && !p->playing && done < want) {
++        if (!p->pending || !mp_aframe_get_size(p->pending)) {
++            TA_FREEP(&p->pending);
++            struct mp_frame frame = mp_pin_out_read(p->input->pins[0]);
++            if (frame.type != MP_FRAME_AUDIO) {
++                if (frame.type)
++                    mp_pin_out_unread(p->input->pins[0], frame);
++                break;
++            }
++            p->pending = frame.data;
++        }
++
++        int size = mp_aframe_get_size(p->pending);
++        int64_t left = want - done;
++        if (left < size && af_fmt_is_spdif(ao->format)) {
++            if (left * 2 < size)
++                break;
++            left = size;
++        }
++        int num = MPMIN(left, size);
++        mp_aframe_skip_samples(p->pending, num);
++        done += num;
++    }
++
++    mp_mutex_unlock(&p->lock);
++
++    return done / (double)ao->samplerate;
++}
++
+ void ao_set_paused(struct ao *ao, bool paused, bool eof)
+ {
+     struct buffer_state *p = ao->buffer_state;
+--- a/audio/out/internal.h
++++ b/audio/out/internal.h
+@@ -163,6 +163,12 @@
+     //             (including underruns or device removal)
+     //             must set mp_pcm_state.playing; unset on error/underrun/end
+     void (*start)(struct ao *ao);
++    // Optional. An AO opened with AO_INIT_OTHER_THREAD is now used by the
++    // calling thread (ao_adopt()).
++    void (*adopt)(struct ao *ao);
++    // pull based, optional: ao_start_device() started the device ahead of the
++    // audio, which is there now. May not block.
++    void (*audio_ready)(struct ao *ao);
+     // push based: queue new data. This won't try to write more data than the
+     // reported free space (samples <= mp_pcm_state.free_samples).
+     // This must NOT start playback. start() does that, and write() may be
+--- a/options/options.c
++++ b/options/options.c
+@@ -763,6 +763,11 @@
+     {"audio-fallback-to-null", OPT_BOOL(ao_null_fallback)},
+     {"audio-stream-silence", OPT_BOOL(audio_stream_silence)},
+     {"audio-wait-open", OPT_FLOAT(audio_wait_open), M_RANGE(0, 60)},
++    // While a file starts, open the AO and start its device on a thread of
++    // their own: the video plays meanwhile, the audio joins it. "after-video"
++    // leaves the device alone until the first video frame is shown.
++    {"audio-open-async", OPT_CHOICE(audio_open_async,
++        {"no", 0}, {"yes", 1}, {"after-video", 2})},
+     {"force-window", OPT_CHOICE(force_vo,
+         {"no", 0}, {"yes", 1}, {"immediate", 2})},
+ 
+--- a/options/options.h
++++ b/options/options.h
+@@ -204,6 +204,7 @@
+     bool ao_null_fallback;
+     bool audio_stream_silence;
+     float audio_wait_open;
++    int audio_open_async;
+     int force_vo;
+     float softvol_volume;
+     int rgain_mode;
+--- a/player/audio.c
++++ b/player/audio.c
+@@ -28,6 +28,7 @@
+ #include "common/encode.h"
+ #include "options/options.h"
+ #include "common/common.h"
++#include "osdep/threads.h"
+ #include "osdep/timer.h"
+ 
+ #include "audio/format.h"
+@@ -48,6 +49,93 @@
+ 
+ static void ao_process(struct mp_filter *f);
+ 
++// --audio-open-async: opening an AO and starting its device can block for
++// hundreds of milliseconds each (Android passthrough), and on the core thread
++// the video stands still for as long. While a file starts, a thread does it
++// instead, one job at a time; the video plays meanwhile, and the audio joins it.
++struct ao_worker {
++    struct MPContext *mpctx;
++    mp_thread thread;
++    atomic_bool done;
++    bool opens;                 // opens an AO; otherwise starts the device of ao
++    struct ao *ao;              // the AO opened, once done, or NULL if it failed
++
++    // What to open.
++    bool stale;                 // the options changed: do not use the AO
++    int flags, rate, format;
++    struct mp_chmap channels;
++    struct mp_aframe *filter_fmt;
++};
++
++static MP_THREAD_VOID ao_worker_thread(void *arg)
++{
++    struct ao_worker *w = arg;
++    mp_thread_set_name("ao/open");
++
++    if (w->opens) {
++        w->ao = ao_init_best(w->mpctx->global, w->flags, mp_wakeup_core_cb,
++                             w->mpctx, NULL, w->rate, w->format, w->channels);
++    } else {
++        ao_start_device(w->ao);
++    }
++
++    atomic_store(&w->done, true);
++    mp_wakeup_core(w->mpctx);
++    MP_THREAD_RETURN();
++}
++
++// Takes over w, also if this fails.
++static bool ao_worker_begin(struct MPContext *mpctx, struct ao_worker *w)
++{
++    mp_assert(!mpctx->ao_worker);
++    w->mpctx = mpctx;
++    atomic_store(&w->done, false);
++    if (mp_thread_create(&w->thread, ao_worker_thread, w)) {
++        talloc_free(w);
++        return false;
++    }
++    mpctx->ao_worker = w;
++    return true;
++}
++
++// Wait for the job to end. An AO it opened is closed again, unless it was
++// taken from it.
++static void ao_worker_end(struct MPContext *mpctx)
++{
++    struct ao_worker *w = mpctx->ao_worker;
++    if (!w)
++        return;
++    mp_thread_join(w->thread);
++    mpctx->ao_worker = NULL;
++    if (w->opens && w->ao)
++        ao_uninit(w->ao);
++    talloc_free(w);
++}
++
++// Before anything but the audio state itself changes on mpctx->ao.
++void audio_finish_device_start(struct MPContext *mpctx)
++{
++    if (mpctx->ao_worker && !mpctx->ao_worker->opens)
++        ao_worker_end(mpctx);
++}
++
++// Audio has not started yet in this file, and there is video to play without.
++static bool can_start_beside_video(struct MPContext *mpctx)
++{
++    return mpctx->opts->audio_open_async && mpctx->opts->initial_audio_sync &&
++           !mpctx->audio_started && !mpctx->encode_lavc_ctx &&
++           mpctx->vo_chain && !mpctx->vo_chain->is_sparse &&
++           mpctx->video_status <= STATUS_PLAYING;
++}
++
++// The AO is yet to be opened, and the video is not to wait for it.
++bool audio_opens_beside_video(struct MPContext *mpctx)
++{
++    return mpctx->ao_chain && !mpctx->ao &&
++           mpctx->audio_status == STATUS_SYNCING &&
++           can_start_beside_video(mpctx);
++}
++
+ static void update_speed_filters(struct MPContext *mpctx)
+ {
+     struct ao_chain *ao_c = mpctx->ao_chain;
+@@ -236,12 +324,15 @@
+             mp_decoder_wrapper_set_play_dir(t->dec, mpctx->play_dir);
+     }
+     mpctx->audio_status = mpctx->ao_chain ? STATUS_SYNCING : STATUS_EOF;
++    mpctx->audio_joining = false;
+     mpctx->delay = 0;
+     mpctx->logged_async_diff = -1;
+ }
+ 
+ void uninit_audio_out(struct MPContext *mpctx)
+ {
++    ao_worker_end(mpctx);
++
+     struct ao_chain *ao_c = mpctx->ao_chain;
+     if (ao_c) {
+         ao_c->ao_queue = NULL;
+@@ -408,6 +499,30 @@
+         return 0;
+     }
+ 
++    struct ao *opened = NULL;
++    bool was_opened = false;
++    struct ao_worker *worker = mpctx->ao_worker;
++    if (worker && worker->opens) {
++        if (!atomic_load(&worker->done)) {
++            talloc_free(out_fmt);
++            return 0; // it wakes the core
++        }
++        if (!worker->stale && mp_aframe_config_equals(worker->filter_fmt, out_fmt)) {
++            opened = worker->ao;
++            was_opened = true;
++            worker->ao = NULL;
++        }
++    }
++
++    // The video comes first; run_playloop() is back here once it is shown.
++    if (!was_opened && mpctx->opts->audio_open_async == 2 &&
++        mpctx->video_status == STATUS_SYNCING && audio_opens_beside_video(mpctx))
++    {
++        ao_worker_end(mpctx);
++        talloc_free(out_fmt);
++        return 0;
++    }
++
+     uninit_audio_out(mpctx);
+ 
+     int out_rate = mp_aframe_get_rate(out_fmt);
+@@ -441,11 +556,36 @@
+     if (!has_video_track(mpctx))
+         ao_flags |= AO_INIT_MEDIA_ROLE_MUSIC;
+ 
++    if (!was_opened && can_start_beside_video(mpctx) &&
++        mpctx->audio_status == STATUS_SYNCING)
++    {
++        struct ao_worker *w = talloc_zero(NULL, struct ao_worker);
++        w->opens = true;
++        w->flags = ao_flags | AO_INIT_OTHER_THREAD;
++        w->rate = out_rate;
++        w->format = out_format;
++        w->channels = out_channels;
++        w->filter_fmt = mp_aframe_new_ref(out_fmt);
++        MP_HANDLE_OOM(w->filter_fmt);
++        talloc_steal(w, w->filter_fmt);
++        if (ao_worker_begin(mpctx, w)) {
++            MP_VERBOSE(mpctx, "opening the audio output beside the video\n");
++            talloc_free(out_fmt);
++            return 0;
++        }
++    }
++
+     mpctx->ao_filter_fmt = out_fmt;
+ 
+-    mpctx->ao = ao_init_best(mpctx->global, ao_flags, mp_wakeup_core_cb,
+-                             mpctx, mpctx->encode_lavc_ctx, out_rate,
+-                             out_format, out_channels);
++    if (was_opened) {
++        mpctx->ao = opened;
++        if (mpctx->ao)
++            ao_adopt(mpctx->ao);
++    } else {
++        mpctx->ao = ao_init_best(mpctx->global, ao_flags, mp_wakeup_core_cb,
++                                 mpctx, mpctx->encode_lavc_ctx, out_rate,
++                                 out_format, out_channels);
++    }
+ 
+     int ao_rate = 0;
+     int ao_format = 0;
+@@ -764,9 +904,13 @@
+ 
+ void reload_audio_output(struct MPContext *mpctx)
+ {
+-    if (!mpctx->ao)
++    if (!mpctx->ao) {
++        if (mpctx->ao_worker)
++            mpctx->ao_worker->stale = true;
+         return;
++    }
+ 
++    audio_finish_device_start(mpctx);
+     ao_reset(mpctx->ao);
+     uninit_audio_out(mpctx);
+     reinit_audio_filters(mpctx); // mostly to issue refresh seek
+@@ -831,6 +975,66 @@
+     return true;
+ }
+ 
++// The timestamp video playback is at right now, between two frames.
++static double playing_video_pts(struct MPContext *mpctx)
++{
++    double pts = mpctx->num_next_frames ? mpctx->next_frames[0]->pts
++                                        : mpctx->video_pts;
++    if (pts == MP_NOPTS_VALUE)
++        return pts;
++    // time_frame is what was left until that frame when last_time was taken.
++    double left = mpctx->time_frame;
++    if (!mpctx->paused)
++        left -= MP_TIME_NS_TO_S(mp_time_ns() - mpctx->last_time);
++    return pts - MPCLAMP(left, -1, 1) * mpctx->video_speed;
++}
++
++// The video is playing, and audio is about to start: line the queued audio up
++// with it. Returns false if that has to wait; the caller tries again on the
++// next wakeup.
++static bool join_playing_video(struct MPContext *mpctx)
++{
++    struct ao_chain *ao_c = mpctx->ao_chain;
++
++    double apts = playing_audio_pts(mpctx);
++    double vpts = playing_video_pts(mpctx);
++    if (apts == MP_NOPTS_VALUE || vpts == MP_NOPTS_VALUE)
++        return true;
++
++    // How far the video is past the start of the queued audio.
++    double late = (vpts - mpctx->opts->audio_delay - apts) / mpctx->audio_speed;
++
++    if (late < -0.002 && !mpctx->paused) {
++        mp_set_timeout(mpctx, -late);
++        return false;
++    }
++
++    double skipped = late > 0 ? ao_skip(ao_c->ao, late) : 0;
++    if (late - skipped > 0.1 && !ao_c->out_eof) {
++        // Past all of it: drop what comes now up to where the video is.
++        MP_VERBOSE(mpctx, "video is %.0f ms past the queued audio\n",
++                   (late - skipped) * 1000);
++        ao_c->start_pts_known = false;
++        mpctx->audio_status = STATUS_SYNCING;
++        mp_wakeup_core(mpctx);
++        return false;
++    }
++
++    // delay counted the frames that were shown without audio. What it stands
++    // for is the audio written past the next frame (see handle_new_frame()).
++    double next = mpctx->num_next_frames ? mpctx->next_frames[0]->pts
++                                         : mpctx->video_pts;
++    mpctx->delay = written_audio_pts(mpctx) + mpctx->opts->audio_delay - next;
++    mpctx->audio_joining = true;
++    mpctx->audio_join_time = mp_time_sec();
++    mpctx->audio_join_change = 0;
++    mpctx->audio_join_off = 0;
++
++    MP_VERBOSE(mpctx, "audio joins the video at %f, skipped %.0f ms, %+.0f ms off\n",
++               vpts, skipped * 1000, (late - skipped) * 1000);
++    return true;
++}
++
+ // Look whether audio can be started yet - if audio has to start some time
+ // after video.
+ // Caller needs to ensure mpctx->restart_complete is OK
+@@ -839,6 +1043,25 @@
+     struct ao_chain *ao_c = mpctx->ao_chain;
+     if (!ao_c || !ao_c->ao || mpctx->audio_status != STATUS_READY)
+         return;
++
++    if (can_start_beside_video(mpctx) && mpctx->video_status == STATUS_PLAYING) {
++        if (mpctx->ao_worker && !atomic_load(&mpctx->ao_worker->done))
++            return; // it wakes the core
++        audio_finish_device_start(mpctx);
++        if (ao_can_start_device(ao_c->ao)) {
++            struct ao_worker *w = talloc_zero(NULL, struct ao_worker);
++            w->ao = ao_c->ao;
++            if (ao_worker_begin(mpctx, w)) {
++                MP_VERBOSE(mpctx, "starting the audio device beside the video\n");
++                return;
++            }
++        }
++        if (!join_playing_video(mpctx))
++            return;
++        goto start;
++    }
++    audio_finish_device_start(mpctx);
++
+     double pts = MP_NOPTS_VALUE;
+     if (!get_sync_pts(mpctx, &pts))
+         return;
+@@ -858,10 +1081,12 @@
+         return;
+     }
+ 
++start:
+     MP_VERBOSE(mpctx, "starting audio playback\n");
+     ao_c->delaying_audio_start = false;
+     ao_start(ao_c->ao);
+     mpctx->audio_status = STATUS_PLAYING;
++    mpctx->audio_started = true;
+     if (ao_c->out_eof) {
+         mpctx->audio_status = STATUS_DRAINING;
+         MP_VERBOSE(mpctx, "audio draining\n");
+@@ -1004,6 +1229,7 @@
+ // Drop data queued for output, or which the AO is currently outputting.
+ void clear_audio_output_buffers(struct MPContext *mpctx)
+ {
++    audio_finish_device_start(mpctx);
+     if (mpctx->ao)
+         ao_reset(mpctx->ao);
+ }
+--- a/player/core.h
++++ b/player/core.h
+@@ -327,6 +327,15 @@
+ 
+     struct ao *ao;
+     struct mp_aframe *ao_filter_fmt; // for weak gapless audio check
++    // --audio-open-async: opens the AO, or starts its device (audio.c).
++    struct ao_worker *ao_worker;
++    bool audio_started;         // the current file has played audio
++    // Audio joined video that was playing already. For a while, the video
++    // moves towards the audio clock instead of jumping to it (video.c).
++    bool audio_joining;
++    double audio_join_time;     // when it did (mp_time_sec())
++    double audio_join_change;   // what this changed about the next frame's time
++    double audio_join_off;      // how far the video was off at most
+     struct ao_chain *ao_chain;
+ 
+     struct vo_chain *vo_chain;
+@@ -515,6 +524,8 @@
+ void audio_update_volume(struct MPContext *mpctx);
+ void reload_audio_output(struct MPContext *mpctx);
+ void audio_start_ao(struct MPContext *mpctx);
++bool audio_opens_beside_video(struct MPContext *mpctx);
++void audio_finish_device_start(struct MPContext *mpctx);
+ 
+ // configfiles.c
+ void mp_parse_cfgfiles(struct MPContext *mpctx);
+--- a/player/loadfile.c
++++ b/player/loadfile.c
+@@ -1665,6 +1665,8 @@
+     mpctx->max_frames = -1;
+     mpctx->video_speed = mpctx->audio_speed = opts->playback_speed;
+     mpctx->speed_factor_a = mpctx->speed_factor_v = 1.0;
++    mpctx->audio_started = false;
++    mpctx->audio_joining = false;
+     mpctx->display_sync_error = 0.0;
+     mpctx->display_sync_active = false;
+     // let get_current_time() show 0 as start time (before playback_pts is set)
+--- a/player/playloop.c
++++ b/player/playloop.c
+@@ -181,6 +181,8 @@
+         mpctx->paused = internal_paused;
+ 
+         if (mpctx->ao) {
++            audio_finish_device_start(mpctx);
++            mpctx->audio_joining = false; // the picture stops here anyway
+             bool eof = mpctx->audio_status == STATUS_EOF;
+             ao_set_paused(mpctx->ao, internal_paused, eof);
+         }
+@@ -1160,7 +1162,8 @@
+ {
+     struct MPOpts *opts = mpctx->opts;
+ 
+-    if (mpctx->audio_status < STATUS_READY ||
++    // Video does not wait for an AO that opens beside it.
++    if ((mpctx->audio_status < STATUS_READY && !audio_opens_beside_video(mpctx)) ||
+         mpctx->video_status < STATUS_READY)
+         return;
+ 
+--- a/player/video.c
++++ b/player/video.c
+@@ -409,6 +409,7 @@
+         }
+     }
+     mpctx->time_frame += frame_time / mpctx->video_speed;
++    mpctx->audio_join_change = 0;
+     if (mpctx->ao_chain && !mpctx->ao_chain->delaying_audio_start)
+         mpctx->delay -= frame_time;
+     if (mpctx->video_status >= STATUS_PLAYING)
+@@ -630,6 +631,39 @@
+     return forced_eof;
+ }
+ 
++// Audio joined the playing video (--audio-open-async). Its clock is not what
++// the video went by so far, and the device may hold it still for a moment
++// after the start, so following it at once would freeze the picture, or make it
++// jump. Play on at the video's own pace, and close in on the audio clock by a
++// fraction of each frame. target is the time_frame the audio clock asks for.
++// Called any number of times per frame.
++static double join_audio_clock(struct MPContext *mpctx, double target)
++{
++    double own = mpctx->time_frame - mpctx->audio_join_change;
++    double diff = target - own;
++    double duration = mpctx->num_past_frames ?
++                      mpctx->past_frames[0].approx_duration : -1;
++    if (duration <= 0)
++        duration = 1 / 25.0;
++    double step = MPCLAMP(duration * 0.15 / mpctx->video_speed, 0.001, 0.010);
++    double age = mp_time_sec() - mpctx->audio_join_time;
++
++    if (fabs(diff) > fabs(mpctx->audio_join_off))
++        mpctx->audio_join_off = diff;
++
++    if (fabs(diff) > 1.5 || age > 15 || (age > 1 && fabs(diff) <= step)) {
++        MP_VERBOSE(mpctx, "video follows the audio clock after %.0f ms "
++                   "(%+.1f ms), was up to %+.0f ms off\n", age * 1000,
++                   diff * 1000, mpctx->audio_join_off * 1000);
++        mpctx->audio_joining = false;
++        mpctx->audio_join_change = 0;
++        return target;
++    }
++
++    mpctx->audio_join_change = MPCLAMP(diff, -step, step);
++    return own + mpctx->audio_join_change;
++}
++
+ /* Update avsync before a new video frame is displayed. Actually, this can be
+  * called arbitrarily often before the actual display.
+  * This adjusts the time of the next video frame */
+@@ -664,7 +698,9 @@
+             buffered_audio = predicted + difference / opts->autosync;
+         }
+ 
+-        mpctx->time_frame = buffered_audio - mpctx->delay / mpctx->video_speed;
++        double time_frame = buffered_audio - mpctx->delay / mpctx->video_speed;
++        mpctx->time_frame = mpctx->audio_joining ?
++                            join_audio_clock(mpctx, time_frame) : time_frame;
+     } else {
+         /* If we're more than 200 ms behind the right playback
+          * position, don't try to speed up display of following

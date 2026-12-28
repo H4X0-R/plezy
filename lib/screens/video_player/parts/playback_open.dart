@@ -892,6 +892,8 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     List<SubtitleTrack>? externalSubtitlesAtOpen,
     bool startAtKeyframe = false,
     int? audioTrack,
+    // What soundOpening said for this file; null leaves the option alone.
+    String? soundOpeningMode,
     required bool Function() shouldContinue,
     void Function()? onOpening,
     void Function()? onOpened,
@@ -919,7 +921,12 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     );
     if (PlaybackStartTrace.wantsPlayerLog && player is PlayerNative) {
       final running = _startLogRunning;
-      final captured = _captureStartLog(player, outcome, run);
+      final captured = _captureStartLog(
+        player,
+        outcome,
+        run,
+        soundJoins: soundOpeningMode != null && soundOpeningMode != 'no',
+      );
       // Only a log yet to be opened has to be there before the file is.
       if (running) {
         unawaited(captured);
@@ -1011,6 +1018,16 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
         player
             .writeProperty('picture-watch', 'yes')
             .catchError((Object e) => appLogger.d('No early word of the picture', error: e)),
+      );
+    }
+
+    // Custom fork: the picture does not wait for the sound. Only the TV build's
+    // own libmpv knows the option.
+    if (soundOpeningMode != null && player is PlayerNative) {
+      unawaited(
+        player
+            .writeProperty(soundOpeningOption, soundOpeningMode)
+            .catchError((Object e) => appLogger.d('The picture waits for the sound', error: e)),
       );
     }
 
@@ -1129,7 +1146,12 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
   /// Custom fork ("Debug" switch): has the player write its own detailed log
   /// until sound and picture run, for the copied start times. A file keeps the
   /// player's exact times and spares the app hundreds of messages meanwhile.
-  Future<void> _captureStartLog(PlayerNative player, PlaybackOpenOutcome outcome, int run) async {
+  Future<void> _captureStartLog(
+    PlayerNative player,
+    PlaybackOpenOutcome outcome,
+    int run, {
+    bool soundJoins = false,
+  }) async {
     final trace = PlaybackStartTrace.instance;
     final opened = _startLog;
     _startLog = null;
@@ -1140,8 +1162,11 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     unawaited(
       outcome.firstFrame.then((_) async {
         try {
-          // The lines after the restart tell whether it stays smooth.
-          await Future<void>.delayed(const Duration(milliseconds: 100));
+          // The lines after the restart tell whether it stays smooth, and how
+          // the sound joined the picture. StartReportUpload waits for them.
+          await Future<void>.delayed(Duration(milliseconds: soundJoins ? 3000 : 100));
+          // The next start has its own log by now.
+          if (trace.run != run) return;
           if (!player.disposed) await player.writeProperty('log-file', '');
           trace.importPlayerLog(
             run,
@@ -1498,6 +1523,13 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
                 result.mediaInfo,
                 preferred: preferredAudioTrack,
                 profile: getProfileSettings(),
+              ),
+        soundOpeningMode: !SparePlayer.onTv || _appliedCustomMpvConfig.containsKey(soundOpeningOption)
+            ? null
+            : soundOpening(
+                pictureFirst: settingsService.read(SettingsService.pictureBeforeSound),
+                isLive: widget.isLive,
+                video: result.isTranscoding ? null : displayCriteria,
               ),
         shouldContinue: isCurrent,
         onOpening: onOpening,

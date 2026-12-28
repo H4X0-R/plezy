@@ -421,6 +421,9 @@ android {
       // (the one libmpv was linked against) win for std::from_chars<float>,
       // while older native consumers remain ABI-compatible.
       pickFirsts.add("lib/*/libc++_shared.so")
+      // Custom fork: the tv flavor brings its own libmpv (src/tv/jniLibs, see
+      // custom/mpv-tv). It wins over the AAR's for the same reason.
+      pickFirsts.add("lib/*/libmpv.so")
     }
   }
 

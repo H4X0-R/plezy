@@ -237,7 +237,14 @@ class PlaybackStartTrace extends ChangeNotifier {
     if (mark != 'log-file') lines = lines.sublist(anchorIndex);
     Duration at(int micros) => setAt + Duration(microseconds: micros - anchor.micros);
 
+    // The log goes on for a while when the sound joins the running picture.
+    final shown = lines.indexWhere((line) => line.text.startsWith('playback restart complete'));
+    final settled = shown < 0 ? null : lines[shown].micros + _settleMicros;
+
     final kept = <int>[];
+    Duration? picture;
+    Duration? sound;
+    Duration? joined;
     var shaders = 0;
     var shaderMs = 0.0;
     for (var i = 0; i < lines.length; i++) {
@@ -247,10 +254,16 @@ class PlaybackStartTrace extends ChangeNotifier {
         shaderMs += double.parse(match.group(1)!);
       }
       if (line.prefix == 'cplayer') {
-        if (line.text.startsWith('first video frame after restart shown')) {
-          note('Bild sichtbar nach', format(at(line.micros)));
+        // Only the first of each: they come again with a seek.
+        if (picture == null && line.text.startsWith('first video frame after restart shown')) {
+          picture = at(line.micros);
         }
-        if (line.text.startsWith('audio ready')) note('Ton bereit nach', format(at(line.micros)));
+        if (sound == null && line.text.startsWith('audio ready')) sound = at(line.micros);
+        if (joined == null && line.text.startsWith('audio joins the video')) joined = at(line.micros);
+      }
+      if (settled != null && line.micros > settled) {
+        if (_tellsOfSound(line.prefix, line.text)) kept.add(i);
+        continue;
       }
       // Details only around a pause: they tell what it was spent on.
       final pause =
@@ -258,6 +271,8 @@ class PlaybackStartTrace extends ChangeNotifier {
           (i + 1 < lines.length && lines[i + 1].micros - line.micros >= _pauseMicros);
       if (pause || (!line.detail && !_isNoise(line.prefix, line.text))) kept.add(i);
     }
+    if (picture != null) note('Bild sichtbar nach', format(picture));
+    if (joined ?? sound case final heard?) note('Ton bereit nach', format(heard));
     if (shaders > 0) {
       note('Shader neu gebaut', '$shaders Schritte, ${shaderMs.round()} ms (nächstes Mal aus dem Cache)');
     }
@@ -267,13 +282,12 @@ class PlaybackStartTrace extends ChangeNotifier {
       _keep(at(line.micros), line.prefix, line.text);
     }
     if (_showsPauses) {
-      final end = lines.indexWhere((line) => line.text.startsWith('playback restart complete'));
       final pauses = [
-        for (var i = 1; i < (end < 0 ? lines.length : end + 1); i++)
+        for (var i = 1; i < (shown < 0 ? lines.length : shown + 1); i++)
           if (lines[i].micros - lines[i - 1].micros >= _longPauseMicros) i,
       ]..sort((a, b) => (lines[b].micros - lines[b - 1].micros).compareTo(lines[a].micros - lines[a - 1].micros));
-      final shown = pauses.take(_maxPauses).toList()..sort();
-      for (final (index, i) in shown.indexed) {
+      final longest = pauses.take(_maxPauses).toList()..sort();
+      for (final (index, i) in longest.indexed) {
         final before = lines[i - 1];
         final after = lines[i];
         note(
@@ -291,6 +305,7 @@ class PlaybackStartTrace extends ChangeNotifier {
   /// "[   0.207][v][cplayer] text", as in mpv's --log-file.
   static final RegExp _logLine = RegExp(r'^\[ *([\d.]+)\]\[(\w)\]\[([^\]]+)\] ?(.*)$');
   static const int _pauseMicros = 8000;
+  static const int _settleMicros = 100000;
   static const int _longPauseMicros = 12000;
   static const int _maxPauses = 7;
 
@@ -352,6 +367,12 @@ class PlaybackStartTrace extends ChangeNotifier {
     'VO: Description',
     '- ',
   ];
+
+  /// How the sound came to a picture that was running already.
+  static bool _tellsOfSound(String prefix, String text) => prefix.startsWith('ao')
+      ? !text.startsWith('  ')
+      : prefix == 'cplayer' && (_soundWords.any(text.contains)) && !_isNoise(prefix, text);
+  static const _soundWords = ['audio', 'AO:', 'Audio'];
 
   /// Lines that say nothing about where the time went. Lists are indented.
   static bool _isNoise(String prefix, String text) =>
