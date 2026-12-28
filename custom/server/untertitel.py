@@ -1,6 +1,6 @@
 # Nimmt die Untertitel-Wünsche der App an und reicht sie an Bazarr weiter.
 # Um 23:30 Uhr lädt es mit dem Rest vom Tageslimit auf Vorrat: http://10.1.1.3:8097
-import calendar, email, html, io, itertools, json, os, pickle, re, sqlite3, threading, time
+import calendar, datetime, decimal, email, html, io, itertools, json, os, pickle, re, sqlite3, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode
@@ -41,7 +41,7 @@ def read_state():
     except (OSError, ValueError):
         state = {}
     for key, empty in (("serien", {}), ("filme", {}), ("sprachen", {}), ("wahl", {}),
-                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("plex", "")):
+                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("plex", ""), ("tempo", {})):
         state.setdefault(key, empty)
     # Bis Ende 2026 stand die Sprache bei der Serie.
     for key, seen in state["serien"].items():
@@ -231,10 +231,12 @@ class Foreign(dict):
 class Plain(pickle.Unpickler):
     """Liest, ohne etwas anderes als [Foreign] anzulegen oder auszuführen."""
     def find_class(self, module, name):
-        return Foreign
+        return {("datetime", "timedelta"): datetime.timedelta, ("decimal", "Decimal"): decimal.Decimal}.get((module, name), Foreign)
 
 FORCED = re.compile(r"(?<![a-z])(forced|erzwungen)", re.I)
 tracks_lock, tracks_kept = threading.Lock(), [0, None]
+# Bilder pro Sekunde und Länge der Videos, aus derselben Datenbank.
+pace = {}
 
 def forced_tracks():
     """Die Spuren in den Videos, die nur für fremdsprachige Stellen sind, als
@@ -250,6 +252,10 @@ def forced_tracks():
                                         ("movie", "SELECT radarrId, ffprobe_cache FROM table_movies")):
                         for number, kept in store.execute(asked):
                             known = Plain(io.BytesIO(kept)).load() if kept else {}
+                            about = known.get("ffprobe") or known.get("mediainfo") or {}
+                            length, rate = about.get("duration"), ((about.get("video") or [{}])[0]).get("frame_rate")
+                            if isinstance(length, datetime.timedelta) and isinstance(rate, (int, float, decimal.Decimal)):
+                                pace[kind, number] = float(rate), length.total_seconds()
                             for track in (known.get("ffprobe") or known.get("mediainfo") or {}).get("subtitle") or []:
                                 if FORCED.search(str(track.get("name") or "")):
                                     found.add((kind, number, str(track.get("id"))))
@@ -350,6 +356,10 @@ def load(video, language):
             path = new[0]["path"]
             row = origin(video, language, path)
             if not row.get("subs_id") or not too_short(video, path):
+                try:
+                    fit_pace(video, language, path)
+                except (Problem, KeyError, TypeError, ValueError) as e:
+                    print("Tempo ungeprüft:", video.title, language, repr(e), flush=True)
                 return {**new[0], "von": row.get("provider") or ""}
             refuse(video, language, path, row)
             video.again()
@@ -358,6 +368,55 @@ def load(video, language):
     problem.sure = all(free is True for free in state.values())
     problem.asked = [name for name, free in state.items() if free is True]
     raise problem
+
+def fit_pace(video, language, path):
+    """Ein Untertitel für 23,976 Bilder pro Sekunde läuft bei einem Video mit 25
+    immer weiter hinterher, das gleicht auch Auto-Sync nicht aus. Sicher ist es,
+    wenn er länger ist als das Video. Bazarr rechnet ihn dann um. Gibt zurück, ob
+    es nötig war, wo er endete und wie lang das Video ist, oder None."""
+    rate, length = pace.get((video.kind, video.id), (0, 0))
+    if not 24.9 < rate < 25.1 or length < 300 or not path.lower().endswith(".srt"):
+        return None
+    ends = sorted(int(l["end"]["total_seconds"]) for l in bazarr("subtitles/contents", {"subtitlePath": path})["data"])
+    if len(ends) < 20:
+        return None
+    # Die letzten zwei sind oft Werbung nach dem Ende.
+    end = ends[-3]
+    wrong = end > length + 2 >= end * 23.976 / 25
+    if wrong:
+        bazarr("subtitles", {"action": "change_FPS(from=23.976,to=25.0)", "language": language, "path": path,
+                             "type": video.kind, "id": video.id, "forced": "False", "hi": "False"}, "PATCH")
+        print("Tempo umgerechnet:", video.title, language, end, "s bei", round(length), "s Video", flush=True)
+    return wrong, end, round(length)
+
+def fit_everything():
+    """Alle Untertitel, die Bazarr geladen hat, bei Videos mit 25 Bildern."""
+    checked, fitted, forced = {}, [], forced_tracks()
+    videos = all_movies() + [Episode(row, series) for series in all_series() for row in library(300).get(series["sonarrSeriesId"], [])]
+    for video in videos if forced is not None else ():
+        if not 24.9 < pace.get((video.kind, video.id), (0, 0))[0] < 25.1:
+            continue
+        for language in ALWAYS:
+            for subtitle in subtitles(video, language):
+                try:
+                    with load_lock:
+                        found = fit_pace(video, language, subtitle["path"]) if origin(video, language, subtitle["path"]) else None
+                except Problem as e:
+                    print("Tempo ungeprüft:", video.title, language, e, flush=True)
+                    continue
+                if found:
+                    checked["%s %s" % (video.title, language.upper())] = found[1:]
+                    if found[0]:
+                        fitted.append("%s %s" % (video.title, language.upper()))
+    change_state(lambda s: s.__setitem__("tempo", {"wann": time.strftime("%d.%m. %H:%M"), "umgerechnet": fitted, "geprueft": checked}))
+
+def fit_once():
+    """Einmal für alles, was schon da ist. Neues prüft [load] gleich mit."""
+    try:
+        if not read_state()["tempo"]:
+            fit_everything()
+    except Exception as e:
+        print("Tempo ungeprüft:", repr(e), flush=True)
 
 def stamp(ms, comma=","):
     return "%02d:%02d:%02d%s%03d" % (ms // 3600000, ms // 60000 % 60, ms // 1000 % 60, comma, ms % 1000)
@@ -1031,6 +1090,8 @@ def show_state():
                 e(" ".join(wishes)), e("%s · noch %d" % (wish_now["titel"], wish_now["offen"]) if wish_now["titel"] else ""),
                 "<button onclick='stopp(this)'>Abbrechen</button>" if wishes else "") if wishes or evening_lock.locked() else "")
             + ("<p>Per Knopf: %s</p>" % e(state["knopf"]) if state["knopf"] else "")
+            + ("<p>Tempo der vorhandenen Untertitel (Videos mit 25 Bildern/s): %d geprüft, %d umgerechnet</p>" % (
+                len(state["tempo"]["geprueft"]), len(state["tempo"]["umgerechnet"])) if state["tempo"].get("geprueft") else "")
             + "<p>Letzter Lauf: %s<br>Letzte Wiedergabe, die Plex gemeldet hat: %s</p>" % (
                 e(state["abend"] or "noch nie"), e(state["plex"] or "noch nie")))
 
@@ -1187,6 +1248,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     threading.Thread(target=clock, daemon=True).start()
     threading.Thread(target=wish_clerk, daemon=True).start()
+    threading.Thread(target=fit_once, daemon=True).start()
     threading.Thread(target=renew, args=(source(),), daemon=True).start()
     print("Untertitel auf Port", PORT, "Bazarr:", BAZARR, "Vorrat um", AT, flush=True)
     ThreadingHTTPServer(("", PORT), Handler).serve_forever()
