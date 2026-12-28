@@ -670,9 +670,9 @@ def run_evening():
 
 # Auf Knopfdruck ------------------------------------------------------
 # Die Knöpfe auf der Übersicht laden alles, was dort auf Deutsch und Englisch
-# fehlt, auch wozu es gestern nichts gab. Ein Auftrag nach dem anderen.
+# fehlt, DE und EN nur die eine Sprache, auch wozu es gestern nichts gab. Ein Auftrag nach dem anderen.
 
-WISH = re.compile(r"(film|serie)-\d+|(staffel|folge)-\d+-\d+")
+WISH = re.compile(r"((film|serie)-\d+|(staffel|folge)-\d+-\d+)(\.(de|en))?")
 wishes, wish_lock, wish_now = [], threading.Lock(), {"titel": "", "offen": 0, "stopp": False}
 
 def videos_of(wish):
@@ -692,9 +692,15 @@ def videos_of(wish):
         return some[0].title, some
     return series["title"] + (" Staffel " + more[0] if kind == "staffel" else ""), some
 
+def wish_for(video):
+    return "film-%d" % video.id if video.kind == "movie" else "folge-%d-%d" % (video.series["sonarrSeriesId"], video.id)
+
 def fulfil(wish):
-    name, videos = videos_of(wish)
-    jobs = [(video, language) for video in videos for language in ALWAYS if not has(video, language)]
+    what, _, only = wish.partition(".")
+    name, videos = videos_of(what)
+    if name and only:
+        name += " " + only.upper()
+    jobs = [(video, language) for video in videos for language in ALWAYS if only in ("", language) and not has(video, language)]
     loaded, missed, ended = 0, 0, ""
     if jobs and limit_reached():
         # Vielleicht ist der neue Tag schon da, wie auf Anfrage.
@@ -824,9 +830,13 @@ summary i{font-style:normal;font-weight:400;font-size:13px;color:var(--leise);ma
 .m{display:inline-block;font-size:11px;font-weight:700;line-height:18px;border:1px solid var(--gruen);border-radius:6px;padding:0 6px;margin-left:4px;background:var(--gruen);color:#06291a;font-variant-numeric:tabular-nums}
 .m.e{background:none;color:var(--gruen)}.m.n{background:none;border:1px dashed #6d4448;color:var(--rot)}.m.w{background:#2d63dd;border-color:#2d63dd;color:#fff}
 .legende{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--leise);margin:10px 0 0}.legende .m{margin:0 5px 0 0}
+.k{position:relative;font-weight:700;line-height:18px;cursor:pointer}.k::after{content:"";position:absolute;inset:-9px -2px}.m.n.k:hover{background:#6d4448;color:#fff}
+.k.an{cursor:default;animation:puls 1s ease-in-out infinite alternate}@keyframes puls{to{opacity:.35}}
 .serie{background:var(--innen);margin:6px 0;padding:0 12px}.serie details{background:#272d39}.serie .z{border-color:#363e4d}
-.serie>summary{flex-wrap:wrap}.serie>summary>span:not(.lade){flex:1;min-width:0}.serie>summary i{margin:0}.balken{flex:0 0 100%;height:4px;border-radius:4px;background:#333b49;overflow:hidden}
-.balken u{display:block;height:100%;background:var(--gruen)}.fehlt{color:var(--rot)}.fertig{color:var(--gruen)}.weg{display:none}
+.serie>summary{flex-wrap:wrap}.serie>summary>span:not(.lade){flex:1;min-width:0}.serie>summary i{margin:0}
+@media(max-width:799px){.serie>summary>span:not(.lade){flex:1 0 calc(100% - 70px)}.serie>summary i{margin-left:auto}}
+.balken{flex:0 0 100%;height:4px;border-radius:4px;background:#333b49;overflow:hidden}
+.balken u{display:block;height:100%;background:var(--gruen)}.fertig{color:var(--gruen)}.weg{display:none}
 .anbieter{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;background:var(--innen);border-radius:12px;padding:10px 14px;margin:6px 0}.anbieter b{flex:1}
 .anbieter span{font-size:14px}.anbieter .m{font-size:11px;margin:0}.voll{background:var(--rot)!important}
 @media(max-width:1199px){#plan{max-height:70vh;overflow-y:auto}}
@@ -846,7 +856,7 @@ async function wahl(s){s.disabled=true;let ok=false;
  try{ok=(await fetch('/sprache',{method:'POST',body:new URLSearchParams({serie:s.dataset.serie,sprache:s.value})})).ok}catch{}
  s.disabled=false;if(!ok)alert('Nicht gespeichert');else document.querySelectorAll('select[data-serie=\"'+s.dataset.serie+'\"]').forEach(x=>x.value=s.value)}
 function suchen(f){const w=f.value.toLowerCase();document.querySelectorAll('#bestand [data-name]').forEach(x=>x.classList.toggle('weg',!x.dataset.name.includes(w)))}
-const warten=()=>{const o=($('#laeuft')?.dataset.offen||'').split(' ');document.querySelectorAll('.lade[data-was]').forEach(b=>b.classList.toggle('an',o.includes(b.dataset.was)))};
+const warten=()=>{const o=($('#laeuft')?.dataset.offen||'').split(' ');document.querySelectorAll('[data-was]').forEach(b=>b.classList.toggle('an',o.includes(b.dataset.was)))};
 async function neu(){const r=$('#rechts'),oben=[r.scrollTop,scrollY],such=$('#bestand input')?.value||'',auf={};
  document.querySelectorAll('#bestand .serie[open]').forEach(d=>auf[d.dataset.url]=[...d.querySelectorAll('details')].map(x=>x.open));
  try{const s=new DOMParser().parseFromString(await holen('/'),'text/html');
@@ -854,10 +864,10 @@ async function neu(){const r=$('#rechts'),oben=[r.scrollTop,scrollY],such=$('#be
  fuellen($('#plan'),'/plan');const h=document.createElement('div');if(!await fuellen(h,'/bestand'))return;
  for(const d of h.querySelectorAll('.serie')){const w=auf[d.dataset.url];if(!w)continue;await fuellen($('.inhalt',d),d.dataset.url);d.dataset.da=1;d.open=true;d.querySelectorAll('details').forEach((x,i)=>x.open=w[i])}
  $('#bestand').replaceChildren(...h.childNodes);const f=$('#bestand input');f.value=such;if(such)suchen(f);r.scrollTop=oben[0];scrollTo(0,oben[1]);warten()}
-let lief=false,uhr;async function stand(){clearTimeout(uhr);try{$('#stand').innerHTML=await holen('/stand')}catch{$('#stand').textContent='Keine Verbindung'}
- const l=!!$('#laeuft');if(lief&&!l)neu();lief=l;warten();if(l)uhr=setTimeout(stand,2500)}
+let lief=false,vorher='',uhr;async function stand(){clearTimeout(uhr);try{$('#stand').innerHTML=await holen('/stand')}catch{$('#stand').textContent='Keine Verbindung'}
+ const l=!!$('#laeuft'),o=$('#laeuft')?.dataset.offen||'';if(lief&&(!l||vorher.split(' ')[0]!=o.split(' ')[0]&&vorher))neu();lief=l;vorher=o;warten();if(l)uhr=setTimeout(stand,2500)}
 async function stopp(b){b.disabled=true;try{await fetch('/stopp',{method:'POST'})}catch{}}
-document.addEventListener('click',async e=>{const b=e.target.closest('.lade');if(!b)return;e.preventDefault();if(!b.dataset.was||b.classList.contains('an'))return;
+document.addEventListener('click',async e=>{const b=e.target.closest('.lade,.k');if(!b)return;e.preventDefault();if(!b.dataset.was||b.classList.contains('an'))return;
  b.classList.add('an');let ok=false;try{ok=(await fetch('/hole',{method:'POST',body:new URLSearchParams({was:b.dataset.was})})).ok}catch{}
  if(!ok){b.classList.remove('an');alert('Ging nicht')}else{lief=true;stand()}});
 stand();fuellen($('#plan'),'/plan');fuellen($('#bestand'),'/bestand').then(warten);merk().forEach(i=>{const d=document.getElementById(i);if(d)d.open=true});"""
@@ -906,9 +916,14 @@ def button(wish, lacks):
         return "<span class='lade da' title='Fertig'></span>"
     return "<button class=lade data-was='%s' title='Fehlende laden' aria-label='Fehlende Untertitel laden'></button>" % e(wish)
 
-def show_marks(found):
-    """Beide Sprachen, auch was fehlt."""
-    return "".join("<span class='m%s'>%s</span>" % ({True: "", False: " e", None: " n"}[found.get(code)], code.upper()) for code in ALWAYS)
+def chip(wish, code, text, kind="n"):
+    """Ein DE oder EN zum Anklicken: sucht nur diese Sprache."""
+    return "<button class='m %s k' data-was='%s.%s' title='Nur %s laden'>%s</button>" % (kind, e(wish), code, LANGUAGES[code], e(text))
+
+def show_marks(found, wish):
+    """Beide Sprachen. Was fehlt, lässt sich anklicken."""
+    return "".join(chip(wish, code, code.upper()) if code not in found else "<span class='m%s'>%s</span>" % ("" if found[code] else " e", code.upper())
+                   for code in ALWAYS)
 
 def missing(kind, rows):
     """Wie viele Untertitel noch fehlen, je Sprache. Extras zählen nicht, für die wird nie etwas geladen."""
@@ -962,7 +977,7 @@ def show_state():
 
 def show_plan():
     """Die nächsten hundert. Für einen Abend reicht das, nicht zu allem gibt es etwas."""
-    rows = [line("%d. %s" % (i, video.title), why, "<span class='m w'>%s</span>" % e(language.upper()))
+    rows = [line("%d. %s" % (i, video.title), why, chip(wish_for(video), language, language.upper(), "w"))
             for i, (_, video, language, why) in enumerate(itertools.islice(coming_up(read_state()), 100), 1)]
     return "".join(rows) or "<p>Es ist alles geladen.</p>"
 
@@ -980,7 +995,7 @@ def show_library():
         elif not left(counts):
             state = "<span class=fertig>fertig</span>"
         else:
-            state = "<span class=fehlt>%s</span>" % " · ".join("%s fehlt %d" % (code.upper(), n) for code, n in lacks.items() if n)
+            state = "".join(chip("serie-%d" % s["sonarrSeriesId"], code, "%s fehlt %d" % (code.upper(), n)) for code, n in lacks.items() if n)
         return ("<details class=serie data-url='/bestand?serie=%d' data-name='%s'><summary>%s<span>%s</span><i>%s</i>%s</summary><div class=inhalt></div></details>" % (
             s["sonarrSeriesId"], e(s["title"].lower()), button("serie-%d" % s["sonarrSeriesId"], left(counts)) if number else "", e(s["title"]), state,
             "<div class=balken><u style='width:%d%%'></u></div>" % (100 * (all_ - left(counts)) // all_) if number else ""))
@@ -988,25 +1003,26 @@ def show_library():
     return ("<input type=search aria-label='Serie oder Film suchen' placeholder='Serie oder Film suchen' oninput='suchen(this)'>"
             + "<div class=legende><span><span class=m>EN</span>als Datei</span>"
             + ("<span><span class='m e'>EN</span>im Video</span>" if forced_tracks() is not None else "")
-            + "<span><span class='m n'>EN</span>fehlt</span></div>"
+            + "<span><span class='m n'>EN</span>fehlt, anklicken lädt</span></div>"
             + ("" if forced_tracks() is not None else "<p>Die im Video zählen noch nicht mit, dafür fehlt der Zugriff auf Bazarrs Datenbank.</p>")
             + "<h3>Serien · %d von %d fertig</h3>" % (done(series), sum(bool(counts[1]) for _, counts in series))
             + "".join(row(*one) for one in series)
             + "<h3>Filme · %d von %d fertig</h3>" % (done(movies), len(movies))
-            + "".join("<div class=z data-name='%s'>%s<div>%s</div><div class=r>%s</div></div>" % (e(m.title.lower()), button("film-%d" % m.id, left(counts)), e(m.title), show_marks(marks("movie", m.row)))
+            + "".join("<div class=z data-name='%s'>%s<div>%s</div><div class=r>%s</div></div>" % (e(m.title.lower()), button("film-%d" % m.id, left(counts)), e(m.title), show_marks(marks("movie", m.row), "film-%d" % m.id))
                       for m, counts in movies))
 
 def show_series(series_id):
     seasons = {}
     for row in library(300).get(series_id, []):
         seasons.setdefault(row["season"], []).append(row)
-    def state(rows):
+    def state(season, rows):
         found = [marks("episode", row) for row in rows]
-        return "".join("<span class='m%s'>%s %d/%d</span>" % (" e" if n == len(rows) else " n", code.upper(), n, len(rows))
-                                                  for code in ALWAYS for n in [sum(code in some for some in found)])
+        count = lambda code: sum(code in some for some in found)
+        return "".join(chip("staffel-%d-%d" % (series_id, season), code, "%s %d/%d" % (code.upper(), count(code), len(rows))) if count(code) < len(rows)
+                       else "<span class='m e'>%s %d/%d</span>" % (code.upper(), len(rows), len(rows)) for code in ALWAYS)
     lacks = lambda rows: any(code not in marks("episode", row) for row in rows for code in ALWAYS)
-    return "".join(fold("Staffel %d" % season if season else "Extras", state(rows),
-                        "".join(line("%d. %s" % (row["episode"], row["title"]), "", show_marks(marks("episode", row)),
+    return "".join(fold("Staffel %d" % season if season else "Extras", state(season, rows),
+                        "".join(line("%d. %s" % (row["episode"], row["title"]), "", show_marks(marks("episode", row), "folge-%d-%d" % (series_id, row["sonarrEpisodeId"])),
                                      button("folge-%d-%d" % (series_id, row["sonarrEpisodeId"]), lacks([row]))) for row in rows),
                         left=button("staffel-%d-%d" % (series_id, season), lacks(rows)))
                    for season, rows in sorted(seasons.items(), key=lambda one: one[0] or 10000))
