@@ -159,7 +159,7 @@ class VideoControlsHeader extends StatelessWidget {
                 final line = toBulletedString(secondLineParts);
                 if (finishTime == null) return _secondLine(line);
                 final clock = formatClockTime(finishTime, is24Hour: MediaQuery.alwaysUse24HourFormatOf(context));
-                return _secondLine('$line (endet $clock)');
+                return _secondLine('$line (Endet $clock)');
               },
             )
           else

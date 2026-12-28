@@ -417,7 +417,7 @@ Eintrag (`_focusFirstDescendant` in `overlay_sheet.dart`), vorher bei Listen mit
 Knöpfen darunter auf dem ersten Knopf.
 
 Wann das Video endet, steht am PC und Fernseher oben hinter der Länge
-(„43 min (endet 18:36)“) statt unten neben den Knöpfen.
+(„43 min (Endet 18:36)“) statt unten neben den Knöpfen.
 
 ## Einzelbilder (PC)
 

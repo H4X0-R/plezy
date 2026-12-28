@@ -127,7 +127,7 @@ void main() {
       find.byWidgetPredicate(
         (widget) =>
             widget is Text &&
-            RegExp(r'^S1 E4 · The Arrival · 43min \(endet \d{1,2}:\d{2}(.[AP]M)?\)$').hasMatch(widget.data ?? ''),
+            RegExp(r'^S1 E4 · The Arrival · 43min \(Endet \d{1,2}:\d{2}(.[AP]M)?\)$').hasMatch(widget.data ?? ''),
       ),
       findsOneWidget,
     );
