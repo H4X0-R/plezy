@@ -1526,6 +1526,10 @@ class PlexClient
     );
   }
 
+  /// Custom fork: has the server look for new files next to the video.
+  Future<bool> refreshItem(String ratingKey) =>
+      _wrapBoolApiCall(() => _http.put('/library/metadata/$ratingKey/refresh'), 'Failed to refresh the item');
+
   /// Search across all libraries including individually shared items.
   /// Uses /library/search (same endpoint as Plex Web) which finds shared content.
   /// `movies` does not cover libraries on the Personal Media agent ("Other

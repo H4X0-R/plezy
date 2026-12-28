@@ -205,6 +205,10 @@ extension _PlexVideoControlsNavigationMethods on _PlexVideoControlsState {
   }) async {
     final client = context.getPlexClientForServer(ServerId(serverId));
     report.version(widget.selectedMediaIndex, widget.availableVersions.length);
+    if (picked == null && HomeSubtitles.isNear(client)) {
+      if (await _fetchHomeSubtitle(client, languageCode, report)) return null;
+      if (!mounted) return null;
+    }
     final online = OnlineSubtitles.instance;
     final List<PlexSubtitleSearchResult> wanted;
     if (picked != null) {
@@ -275,6 +279,80 @@ extension _PlexVideoControlsNavigationMethods on _PlexVideoControlsState {
       }
     }
     return failure;
+  }
+
+  /// Has [HomeSubtitles] fetch the subtitle. False when that did not work and
+  /// it is up to the server of the video.
+  Future<bool> _fetchHomeSubtitle(PlexClient client, String languageCode, SubtitleDownloadReport report) async {
+    final item = widget.metadata;
+    final answer = await HomeSubtitles.fetch(
+      version: widget.availableVersions.elementAtOrNull(widget.selectedMediaIndex),
+      isMovie: item.kind == MediaKind.movie,
+      season: item.parentIndex,
+      episode: item.index,
+      languageCode: languageCode,
+    );
+    report.home(answer.why);
+    final text = answer.text;
+    if (text == null) return false;
+    // Gone on to another video meanwhile, for which it is not.
+    if (!mounted || widget.metadata.globalKey != item.globalKey) return true;
+    final track = HomeSubtitleTrack(
+      text,
+      languageCode: languageCode,
+      name: LanguageCodes.getLanguageName(languageCode),
+    );
+    final known = widget.sourceSubtitleTracks.map((track) => track.id).toSet();
+    final outcome = await widget.onPlaybackSourceChanged?.call(
+      newSubtitleChoice: PlaybackSourceSubtitleChoice.source(track.id),
+      addedSubtitle: track,
+    );
+    report.ended('${outcome?.name}');
+    switch (outcome) {
+      case PlaybackSourceChangeOutcome.applied || PlaybackSourceChangeOutcome.unchanged:
+        unawaited(_letServerFind(client, track, known));
+        return true;
+      case PlaybackSourceChangeOutcome.superseded:
+        return true;
+      case _:
+        return false;
+    }
+  }
+
+  /// The file of [track] lies next to the video, only the server of the video
+  /// does not know it yet. Has it look, and choose the file as it does with any
+  /// other pick, so that it is on when the video is opened again.
+  Future<void> _letServerFind(PlexClient client, HomeSubtitleTrack track, Set<int> known) async {
+    final item = widget.metadata;
+    final partId = widget.sourcePartId;
+    final mediaIndex = widget.selectedMediaIndex;
+    final language = LanguageCodes.getIso6391Code(track.languageCode!);
+    try {
+      await client.refreshItem(item.id);
+      for (final seconds in const [2, 4, 8, 16]) {
+        await Future<void>.delayed(Duration(seconds: seconds));
+        if (!mounted || widget.metadata.globalKey != item.globalKey) return;
+        final data = await client.getVideoPlaybackData(
+          item.id,
+          mediaIndex: mediaIndex,
+          position: widget.player.state.position,
+          forceRefresh: true,
+        );
+        final row = data.mediaInfo?.subtitleTracks
+            .where((row) => row.isExternal && !known.contains(row.id))
+            .where((row) => LanguageCodes.getIso6391Code(row.languageCode ?? row.language ?? '') == language)
+            .firstOrNull;
+        if (row == null) continue;
+        // Unless something else was picked in the meantime.
+        final stillOn = mounted && widget.selectedSubtitleChoice?.sourceStreamId == track.id;
+        if (partId != null && stillOn && await TrackManager.shouldPersistTrackSelections()) {
+          await client.selectStreams(partId, subtitleStreamID: row.id);
+        }
+        return;
+      }
+    } catch (e) {
+      appLogger.d('The server did not take in the subtitle', error: e);
+    }
   }
 
   /// Request a version, quality preset, audio stream, or source subtitle reload.

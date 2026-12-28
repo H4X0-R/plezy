@@ -7,6 +7,7 @@ import '../../../i18n/strings.g.dart';
 import '../../../media/ids.dart';
 import '../../../media/media_source_info.dart';
 import '../../../mpv/mpv.dart';
+import '../../../services/home_subtitles.dart';
 import '../../../services/online_subtitles.dart';
 import '../../../services/playback_subtitle_resolver.dart';
 import '../../../utils/language_codes.dart';
@@ -69,7 +70,8 @@ class _ShortTrackSheetState extends State<ShortTrackSheet> {
   void _searchAhead(String languageCode) {
     if (!_searched.add(languageCode)) return;
     final client = context.tryGetPlexClientForServer(ServerId(_state.serverId!));
-    if (client == null) return;
+    // At home it is asked for somewhere else first.
+    if (client == null || HomeSubtitles.isNear(client)) return;
     unawaited(
       OnlineSubtitles.instance.search(client, _state.ratingKey, languageCode).then<void>((results) {
         if (results.isEmpty && mounted) setState(() => _none.add(languageCode));

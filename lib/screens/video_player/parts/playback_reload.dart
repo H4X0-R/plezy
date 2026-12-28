@@ -153,6 +153,8 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
         if (selected) {
           return PlaybackSourceChangeOutcome.applied;
         }
+        // The server knows nothing of this one, so opening again is no use.
+        if (HomeSubtitleTrack.isId(newSubtitleChoice.sourceStreamId)) return PlaybackSourceChangeOutcome.unavailable;
       } catch (e) {
         if (sourceSwitchWasSuperseded()) return PlaybackSourceChangeOutcome.superseded;
         if (mounted) {
@@ -290,7 +292,8 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
       final path = await AddedSubtitleFile.fetch(
         streamId: row.id,
         codec: row.codec,
-        download: (path) => client.downloadExternalSubtitle(url, path),
+        download: (path) =>
+            row is HomeSubtitleTrack ? File(path).writeAsString(row.text) : client.downloadExternalSubtitle(url, path),
       );
       final fetchedMs = clock.elapsedMilliseconds;
       if (!shouldContinue()) return;

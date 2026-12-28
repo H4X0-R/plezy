@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -8,11 +9,15 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:plezy/database/app_database.dart';
 import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/media/ids.dart';
+import 'package:plezy/media/media_part.dart';
 import 'package:plezy/media/media_source_info.dart';
+import 'package:plezy/media/media_version.dart';
 import 'package:plezy/models/plex/plex_subtitle_search_result.dart';
 import 'package:plezy/mpv/mpv.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/providers/playback_state_provider.dart';
+import 'package:plezy/services/home_subtitles.dart';
+import 'package:plezy/services/playback_subtitle_resolver.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/services/video_volume_controller.dart';
@@ -46,6 +51,13 @@ void main() {
   late List<String> fromBefore;
   late int searches;
 
+  /// What the container at home answers, and what it was asked for.
+  late (int, String) homeSays;
+  late List<String> homeAsked;
+  late List<String> requests;
+  late List<HomeSubtitleTrack> joined;
+  late PlaybackSourceChangeOutcome homeOutcome;
+
   /// What failed is remembered, so each test has files of its own.
   var run = 0;
   String file(String name) => '/library/streams/$run$name';
@@ -67,6 +79,11 @@ void main() {
     neverCome = {};
     fromBefore = [];
     searches = 0;
+    homeSays = (404, 'keiner');
+    homeAsked = [];
+    requests = [];
+    joined = [];
+    homeOutcome = PlaybackSourceChangeOutcome.applied;
     run++;
   });
   tearDown(() async {
@@ -78,6 +95,12 @@ void main() {
   /// Lists every file fetched so far as a stream of its own, unless it is one
   /// of [neverCome].
   Future<http.Response> answer(http.Request request) async {
+    if (request.method == 'PUT') requests.add('${request.url.path}?${request.url.queryParameters['subtitleStreamID']}');
+    if (request.url.path.endsWith('/refresh')) {
+      fetched.add('found next to the video');
+      return http.Response('', 200);
+    }
+    if (request.url.path.startsWith('/library/parts/')) return http.Response('', 200);
     if (request.method == 'PUT') {
       if (serverFails) return http.Response('{}', 500);
       fetched.add(request.url.queryParameters['key']!);
@@ -118,7 +141,14 @@ void main() {
                           {'id': 50 + index, 'streamType': 3, 'codec': 'srt', 'key': '/s/$index', 'sourceKey': key},
                         for (final (index, key) in fetched.indexed)
                           if (!neverCome.contains(key) && !fromBefore.contains(key))
-                            {'id': 100 + index, 'streamType': 3, 'codec': 'srt', 'key': '/f/$index', 'sourceKey': key},
+                            {
+                              'id': 100 + index,
+                              'streamType': 3,
+                              'codec': 'srt',
+                              'key': '/f/$index',
+                              'sourceKey': key,
+                              'languageCode': 'deu',
+                            },
                       ],
                     },
                   ],
@@ -133,7 +163,7 @@ void main() {
     );
   }
 
-  Future<SubtitleDownloader> pumpControls(WidgetTester tester) async {
+  Future<SubtitleDownloader> pumpControls(WidgetTester tester, {PlaybackSourceSubtitleChoice? selected}) async {
     final player = _Player();
     final volume = VideoVolumeController(player: player, settings: SettingsService.instance, initialVolume: 100);
     final chrome = PlayerChromeController();
@@ -168,12 +198,24 @@ void main() {
               toastController: toast,
               chromeController: chrome,
               canNavigateMediaItems: false,
+              availableVersions: const [
+                MediaVersion(
+                  id: '1',
+                  parts: [MediaPart(id: '1', file: '/tv/Serie/Folge.mkv')],
+                ),
+              ],
+              sourcePartId: 7,
+              selectedSubtitleChoice: selected,
               sourceSubtitleTracks: [
                 for (final (index, _) in fromBefore.indexed)
                   MediaSubtitleTrack(id: 50 + index, selected: false, forced: false),
               ],
               onPlaybackSourceChanged:
                   ({newMediaIndex, newPreset, newAudioStreamId, newSubtitleChoice, addedSubtitle}) async {
+                    if (addedSubtitle is HomeSubtitleTrack) {
+                      joined.add(addedSubtitle);
+                      return homeOutcome;
+                    }
                     turnedOn.add(newSubtitleChoice?.sourceStreamId);
                     return PlaybackSourceChangeOutcome.applied;
                   },
@@ -308,6 +350,75 @@ void main() {
     expect(turnedOn, isEmpty);
     await finish(tester);
   });
+
+  /// The container at home, for real, as [HomeSubtitles] opens its own
+  /// connection.
+  Future<void> withHome(WidgetTester tester, Future<void> Function() body) async {
+    final server = (await tester.runAsync(() => HttpServer.bind(InternetAddress.loopbackIPv4, 0)))!;
+    server.listen((request) async {
+      homeAsked.add(await utf8.decodeStream(request));
+      request.response
+        ..statusCode = homeSays.$1
+        ..headers.contentType = ContentType('text', 'plain', charset: 'utf-8')
+        ..write(homeSays.$2);
+      await request.response.close();
+    });
+    HomeSubtitles.debugAddress = 'http://127.0.0.1:${server.port}';
+    try {
+      await HttpOverrides.runWithHttpOverrides(body, _RealHttp());
+    } finally {
+      HomeSubtitles.debugAddress = null;
+      await tester.runAsync(() => server.close(force: true));
+    }
+  }
+
+  testWidgets('at home, the container comes first', (tester) async {
+    homeSays = (200, '1\n00:00:01,000 --> 00:00:02,000\nHallo\n');
+    found = [file('a')];
+    await withHome(tester, () async {
+      final download = await pumpControls(tester);
+      download(null, languageCode: 'de', id: 'de');
+      await settle(tester, () => joined.isNotEmpty);
+
+      expect(jsonDecode(homeAsked.single), containsPair('datei', '/tv/Serie/Folge.mkv'));
+      expect(joined.single.text, homeSays.$2);
+      expect(joined.single.languageCode, 'de');
+      expect(searches, 0);
+
+      // The server is told, and chooses the file like any other pick.
+      await pumpControls(tester, selected: PlaybackSourceSubtitleChoice.source(joined.single.id));
+      await settle(tester, () => requests.length == 2);
+      expect(requests, ['/library/metadata/1/refresh?null', '/library/parts/7?100']);
+      expect(turnedOn, isEmpty);
+      await finish(tester);
+    });
+  });
+
+  testWidgets('without one at home, the server of the video is asked', (tester) async {
+    found = [file('a')];
+    await withHome(tester, () async {
+      final download = await pumpControls(tester);
+      download(null, languageCode: 'de', id: 'de');
+      await settle(tester, () => turnedOn.isNotEmpty);
+      expect(homeAsked, hasLength(1));
+      expect(joined, isEmpty);
+      expect(fetched, [file('a')]);
+
+      // The same where the player does not take the file.
+      homeSays = (200, 'text');
+      homeOutcome = PlaybackSourceChangeOutcome.unavailable;
+      download(null, languageCode: 'de', id: 'de');
+      await settle(tester, () => turnedOn.length == 2);
+      expect(joined, hasLength(1));
+      expect(requests.where((request) => request.contains('refresh')), isEmpty);
+
+      // One picked by hand is none of its business.
+      download(result(file('b')), languageCode: 'de', id: 'b');
+      await settle(tester, () => turnedOn.length == 3);
+      expect(homeAsked, hasLength(2));
+      await finish(tester);
+    });
+  });
 }
 
 class _Player implements Player {
@@ -334,3 +445,5 @@ class _Player implements Player {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
+
+class _RealHttp extends HttpOverrides {}

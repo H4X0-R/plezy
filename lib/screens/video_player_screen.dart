@@ -51,6 +51,7 @@ import '../providers/offline_mode_provider.dart';
 import '../providers/playback_state_provider.dart';
 import '../providers/companion_remote_provider.dart';
 import '../services/fullscreen_state_manager.dart';
+import '../services/home_subtitles.dart';
 import '../services/car_ux_restrictions_service.dart';
 import '../services/driver_distraction.dart';
 import '../services/discord_rpc_service.dart';
@@ -472,6 +473,9 @@ _PlaybackOpenTiming _playbackOpenTiming({
 TrackPreferencePersister _plexTrackPersister(PlexClient client) {
   return ({required int partId, required String trackType, required int streamID}) => trackType == 'audio'
       ? client.selectStreams(partId, audioStreamID: streamID)
+      // Custom fork: told once the server has found the file, see [HomeSubtitles].
+      : HomeSubtitleTrack.isId(streamID)
+      ? Future.value(true)
       : client.selectStreams(partId, subtitleStreamID: streamID);
 }
 

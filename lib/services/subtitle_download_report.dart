@@ -22,6 +22,9 @@ class SubtitleDownloadReport {
     if (count > 1) _add('Version ${index + 1} von $count');
   }
 
+  /// What the container at home said.
+  void home(String answer) => _add('Heimserver: $answer');
+
   /// [earlier] is what the menu had found before.
   void searched(List<PlexSubtitleSearchResult> results, List<PlexSubtitleSearchResult>? earlier) {
     final same = earlier == null

@@ -414,6 +414,18 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   schon (`sourceKey`), schaltet sie diese ein.
 - Wird gemessen, geht zu jedem Laden ein Bericht an den Server mit den
   Startzeiten (`subtitle_download_report.dart`), ohne Titel und Adressen.
+- **Zu Hause zuerst der eigene Server** (`home_subtitles.dart`, Container in
+  `custom/untertitel`): Bazarr sucht, legt die Datei neben das Video, und der
+  Helfer gibt ihren Text heraus. Die App schaltet ihn in den laufenden Film
+  (`HomeSubtitleTrack`, Nummer unter null), lässt Plex den Eintrag neu einlesen
+  und wählt die Datei dort aus, sobald Plex sie kennt. Klappt das nicht, geht es
+  weiter wie oben über Plex. „Untertitel suchen“ fragt weiter nur Plex. Im
+  Heimnetz sucht das Menü deshalb nicht mehr im Voraus.
+  Bazarr lädt nie von selbst: Der Helfer legt ein Sprachprofil ohne Sprachen an
+  und gibt es nur Videos, für die etwas geladen wird. Um 23 Uhr lädt er mit dem
+  Rest vom Tageslimit auf Vorrat: reihum die nächste Folge jeder Serie, für die
+  schon geladen wurde, in deren Sprache; danach die zuletzt hinzugefügten Filme
+  zuerst. Untertitel im Video zählen mit.
 - Sprachnamen sind in der deutschen App deutsch (`german_language_names.dart`).
 
 **Wiedergabeeinstellungen** sehen genauso aus (`lean_sheet.dart`): 440 breit,

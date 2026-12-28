@@ -20,6 +20,7 @@ import 'package:plezy/providers/offline_mode_provider.dart';
 import 'package:plezy/providers/playback_state_provider.dart';
 import 'package:plezy/screens/video_player_screen.dart';
 import 'package:plezy/services/download_storage_service.dart';
+import 'package:plezy/services/home_subtitles.dart';
 import 'package:plezy/services/music/music_playback_service.dart';
 import 'package:plezy/services/offline_watch_sync_service.dart';
 import 'package:plezy/services/playback_coordinator.dart';
@@ -87,6 +88,7 @@ void main() {
     WidgetTester tester, {
     required _Player player,
     required _Client client,
+    MediaSubtitleTrack? added,
     Future<void> Function(VideoPlayerScreenState state)? afterwards,
   }) async {
     final multi = testMultiServer(clients: [client]);
@@ -153,7 +155,10 @@ void main() {
 
         outcome = await settle(
           tester,
-          state.debugSwitchPlaybackSourceForTesting(newSubtitleChoice: choice, addedSubtitle: downloaded),
+          state.debugSwitchPlaybackSourceForTesting(
+            newSubtitleChoice: added == null ? choice : PlaybackSourceSubtitleChoice.source(added.id),
+            addedSubtitle: added ?? downloaded,
+          ),
         );
         await afterwards?.call(state);
         await tester.pumpWidget(const SizedBox.shrink());
@@ -211,6 +216,43 @@ void main() {
     expect(await run(tester, player: player, client: client), PlaybackSourceChangeOutcome.applied);
     expect(client.downloads, isEmpty);
     expect(player.opens, 2);
+  });
+
+  testWidgets('one from the home server joins with the text it came with', (tester) async {
+    final player = _AddingPlayer();
+    final client = _Client();
+    final fromHome = HomeSubtitleTrack('1\nHallo äöü', languageCode: 'de', name: 'Deutsch');
+    final outcome = await run(
+      tester,
+      player: player,
+      client: client,
+      added: fromHome,
+      afterwards: (state) async {
+        final off = state.debugSwitchPlaybackSourceForTesting(
+          newSubtitleChoice: const PlaybackSourceSubtitleChoice.off(),
+        );
+        expect(await settle(tester, off), PlaybackSourceChangeOutcome.applied);
+        final again = state.debugSwitchPlaybackSourceForTesting(
+          newSubtitleChoice: PlaybackSourceSubtitleChoice.source(fromHome.id),
+        );
+        expect(await settle(tester, again), PlaybackSourceChangeOutcome.applied);
+      },
+    );
+    expect(outcome, PlaybackSourceChangeOutcome.applied);
+    expect(player.opens, 1);
+    expect(player.addedTexts, ['1\nHallo äöü']);
+    expect(client.downloads, isEmpty);
+    expect(client.selected, [0], reason: 'the server does not know it');
+  });
+
+  testWidgets('one from the home server never has the video opened again', (tester) async {
+    final player = _AddingPlayer(takesFiles: false);
+    final client = _Client();
+    final fromHome = HomeSubtitleTrack('1\nHallo', languageCode: 'de', name: 'Deutsch');
+    final outcome = await run(tester, player: player, client: client, added: fromHome);
+    expect(outcome, PlaybackSourceChangeOutcome.unavailable);
+    expect(player.opens, 1);
+    expect(client.selected, isEmpty);
   });
 
   testWidgets('leaves a transcode to the server', (tester) async {
