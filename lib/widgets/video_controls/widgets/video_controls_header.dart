@@ -123,9 +123,8 @@ class VideoControlsHeader extends StatelessWidget {
   Widget _buildMultiLineTitle(String itemTitle) {
     final List<String> secondLineParts = [];
 
-    if (metadata.parentIndex != null && metadata.index != null) {
-      secondLineParts.add('S${metadata.parentIndex}');
-      secondLineParts.add('E${metadata.index}');
+    if (formatSeasonEpisodeLabel(metadata.parentIndex, metadata.index) case final episode?) {
+      secondLineParts.add(episode);
       secondLineParts.add(itemTitle);
     }
 

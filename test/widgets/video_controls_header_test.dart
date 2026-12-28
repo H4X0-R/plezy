@@ -46,7 +46,7 @@ void main() {
 
       final expectedEpisodeLine = switch (style) {
         VideoHeaderStyle.singleLine => 'Mapped Series · S2E3 · ${t.common.unknown}',
-        VideoHeaderStyle.multiLine => 'S2 · E3 · ${t.common.unknown}',
+        VideoHeaderStyle.multiLine => 'S2 E3 · ${t.common.unknown}',
       };
       expect(find.text(expectedEpisodeLine), findsOneWidget, reason: style.name);
       expect(tester.takeException(), isNull, reason: style.name);
@@ -68,7 +68,7 @@ void main() {
 
       final expectedEpisodeLine = switch (style) {
         VideoHeaderStyle.singleLine => 'Mapped Series · S1E4 · The Arrival',
-        VideoHeaderStyle.multiLine => 'S1 · E4 · The Arrival',
+        VideoHeaderStyle.multiLine => 'S1 E4 · The Arrival',
       };
       expect(find.text(expectedEpisodeLine), findsOneWidget, reason: style.name);
       expect(find.text(t.common.unknown), findsNothing, reason: style.name);

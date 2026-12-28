@@ -604,6 +604,12 @@ class ContentStripState extends State<ContentStrip> {
 
               void onTap() => widget.onQueueItemSelected?.call(item);
 
+              // Custom fork: a long show name leaves no room for the numbers
+              // behind it. The phone keeps them there.
+              final episode = widget.useFocusNavigation && item.isEpisode
+                  ? formatSeasonEpisodeLabel(item.parentIndex, item.index)
+                  : null;
+
               return (
                 _buildStripItem(
                   key: itemKey,
@@ -613,8 +619,8 @@ class ContentStripState extends State<ContentStrip> {
                       ? _buildStripThumbnail(client: client, imagePath: item.thumbPath, isTablet: isTablet)
                       : null,
                   blurThumbnail: hideSpoilers && item.shouldHideSpoiler,
-                  title: item.title ?? '',
-                  subtitle: formatQueueItemSubtitle(item),
+                  title: episode == null ? item.title ?? '' : toBulletedString([episode, ?item.title]),
+                  subtitle: (episode == null ? null : item.grandparentTitle) ?? formatQueueItemSubtitle(item),
                   onTap: onTap,
                 ),
                 onTap,

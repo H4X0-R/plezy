@@ -1,17 +1,26 @@
+import 'dart:convert';
+
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:plezy/database/app_database.dart';
 import 'package:plezy/focus/input_mode_tracker.dart';
 import 'package:plezy/i18n/strings.g.dart';
+import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/media/media_role.dart';
 import 'package:plezy/media/media_source_info.dart';
 import 'package:plezy/mpv/mpv.dart';
 import 'package:plezy/providers/playback_state_provider.dart';
 import 'package:plezy/services/playback_cast.dart';
+import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/widgets/video_controls/widgets/content_strip.dart';
 import 'package:provider/provider.dart';
 
+import '../test_helpers/backend_client_fixtures.dart';
+import '../test_helpers/media_items.dart';
 import '../test_helpers/prefs.dart';
 import '../test_helpers/theme.dart';
 
@@ -177,6 +186,80 @@ void main() {
     expect([for (final person in merged) person.tag], ['Guest', 'Katherine McNamara', 'Dominic Sherwood']);
     expect(merged[1].role, 'Clary Fray');
     expect(merged[1].thumbPath, '/k.jpg');
+  });
+
+  group('cast of the show in one season', () {
+    MediaRole person(String name) => MediaRole(tag: name);
+    List<MediaRole> people(List<String> names) => [for (final name in names) person(name)];
+    List<String> names(List<MediaRole> cast) => [for (final person in cast) person.tag];
+    final show = people(['Left After One', 'Lead', 'Second Lead', 'Now And Then', 'Comes Later']);
+
+    test('leaves out who is in other seasons only', () {
+      final cast = showCastInSeason(show, [
+        people(['Lead', 'second lead ', 'Guest A']),
+        people(['Lead', 'Now And Then', 'Guest B']),
+        people(['Lead', 'Second Lead']),
+        people(['Lead', 'Second Lead', 'Guest C']),
+      ]);
+      expect(names(cast), ['Lead', 'Second Lead', 'Now And Then']);
+    });
+
+    test('stays whole when episodes name their guests alone', () {
+      expect(
+        showCastInSeason(show, [
+          people(['Guest A', 'Now And Then']),
+          people(['Guest B']),
+          people([]),
+          people(['Guest C']),
+        ]),
+        show,
+      );
+      expect(showCastInSeason(show, const []), show);
+    });
+  });
+
+  testWidgets('an episode asks its season who is in it', (tester) async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    PlexApiCache.initialize(database);
+    addTearDown(database.close);
+    Map<String, Object> row(String id, List<String> cast) => {
+      'ratingKey': id,
+      'type': 'episode',
+      'title': id,
+      'Role': [
+        for (final name in cast) {'tag': name},
+      ],
+    };
+    final rows = {
+      'show': row('show', ['Left After One', 'Lead', 'Second Lead']),
+      'e1': row('e1', ['Lead', 'Second Lead', 'Guest A']),
+      'e2': row('e2', ['Guest B', 'Lead']),
+    };
+    final client = testPlexClient(
+      handler: (request) async {
+        final path = request.url.pathSegments.skip(2).toList();
+        final ids = path.last == 'children' ? ['e1', 'e2'] : path.first.split(',');
+        return http.Response(
+          jsonEncode({
+            'MediaContainer': {
+              'totalSize': ids.length,
+              'Metadata': [for (final id in ids) rows[id]],
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json'},
+        );
+      },
+    );
+    final episode = testMediaItem(
+      id: 'e2',
+      kind: MediaKind.episode,
+      parentId: 'season',
+      grandparentId: 'show',
+      serverId: 'server-1',
+    );
+    final cast = (await tester.runAsync(() => loadPlaybackCast(episode, client)))!;
+    expect([for (final person in cast) person.tag], ['Guest B', 'Lead', 'Second Lead']);
   });
 }
 

@@ -114,7 +114,7 @@ void main() {
 
     expect(find.text(t.videoControls.chapters), findsOneWidget);
     expect(find.text('Old Chapter'), findsOneWidget);
-    expect(find.text('Spoiler Episode'), findsNothing);
+    expect(find.textContaining('Spoiler Episode'), findsNothing);
 
     await tester.pumpWidget(
       _queueHarness(
@@ -133,13 +133,13 @@ void main() {
     await tester.pump();
 
     expect(find.text(t.videoControls.queue), findsOneWidget);
-    expect(find.text('Spoiler Episode'), findsOneWidget);
+    expect(find.textContaining('Spoiler Episode'), findsOneWidget);
     expect(find.text('Old Chapter'), findsNothing);
 
     stripKey.currentState!.requestInitialFocus();
     await tester.pump();
     final firstQueueItem = tester.widget<FocusableWrapper>(
-      find.ancestor(of: find.text('Spoiler Episode'), matching: find.byType(FocusableWrapper)),
+      find.ancestor(of: find.textContaining('Spoiler Episode'), matching: find.byType(FocusableWrapper)),
     );
     expect(firstQueueItem.focusNode!.hasPrimaryFocus, isTrue);
 
@@ -282,6 +282,52 @@ void main() {
     await tester.pump();
     expect(find.text('Spoiler Episode'), findsNothing);
   });
+
+  for (final byFocus in [true, false]) {
+    testWidgets('queue names season and episode ${byFocus ? 'before the title' : 'behind the show on a phone'}', (
+      tester,
+    ) async {
+      final playback = PlaybackStateProvider();
+      playback.setPlaybackFromLocalQueue(
+        LocalPlayQueue(
+          currentIndex: 0,
+          items: [
+            testMediaItem(
+              id: 'episode',
+              backend: MediaBackend.plex,
+              kind: MediaKind.episode,
+              title: 'Pilot',
+              grandparentTitle: 'A Show',
+              parentIndex: 2,
+              index: 3,
+            ),
+            testMediaItem(id: 'film', backend: MediaBackend.plex, kind: MediaKind.movie, title: 'Movie', year: 2026),
+          ],
+        ),
+      );
+      addTearDown(playback.dispose);
+
+      await tester.pumpWidget(
+        _queueHarness(
+          playback: playback,
+          child: ContentStrip(
+            player: _FakePlayer(),
+            chapters: const [],
+            canControl: true,
+            showQueueTab: true,
+            onQueueItemSelected: (_) {},
+            useFocusNavigation: byFocus,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text(byFocus ? 'S2 E3 \u00b7 Pilot' : 'Pilot'), findsOneWidget);
+      expect(find.text(byFocus ? 'A Show' : 'A Show \u00b7 S2E3'), findsOneWidget);
+      expect(find.text('Movie'), findsOneWidget);
+      expect(find.text('2026'), findsOneWidget);
+    });
+  }
 
   testWidgets('queue sheet blurs spoiler episode thumbnails', (tester) async {
     await SettingsService.instance.write(SettingsService.hideSpoilers, true);

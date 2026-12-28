@@ -22,6 +22,7 @@ import '../media/media_kind.dart';
 import '../media/media_library.dart';
 import '../media/media_person.dart';
 import '../media/media_playlist.dart';
+import '../media/media_role.dart';
 import '../media/ids.dart';
 import '../media/media_server_client.dart';
 import '../media/playback_report_metadata.dart';
@@ -3697,6 +3698,20 @@ class PlexClient
       for (final metadata in results)
         for (final dto in metadata ?? const <PlexMetadataDto>[]) dto.ratingKey: PlexMappers.discographyKind(dto),
     };
+  }
+
+  /// Custom fork: who is in each of [ids], in one request. Lists name only the
+  /// first few people of a row, rows asked for by id name all of them.
+  Future<List<List<MediaRole>>> fetchCasts(List<String> ids) async {
+    final response = await _http.get(
+      '/library/metadata/${ids.join(',')}',
+      queryParameters: {
+        'X-Plex-Container-Start': 0,
+        'X-Plex-Container-Size': ids.length,
+        'excludeElements': 'Media,Image',
+      },
+    );
+    return [for (final row in _extractMetadataList(response)) PlexMappers.mediaItem(row).roles ?? const []];
   }
 
   @override
