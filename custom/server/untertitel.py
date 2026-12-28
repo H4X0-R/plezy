@@ -1,6 +1,6 @@
 # Nimmt die Untertitel-Wünsche der App an und reicht sie an Bazarr weiter.
 # Um 23:30 Uhr lädt es mit dem Rest vom Tageslimit auf Vorrat: http://10.1.1.3:8097
-import html, json, os, threading, time
+import email, html, json, os, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -76,6 +76,14 @@ def bazarr(path, params=(), method="GET", form=None):
     except (OSError, ValueError) as e:
         print("Bazarr:", method, path, e, flush=True)
         raise Problem("bazarr") from e
+
+def arr(name, path, params=()):
+    """Sonarr oder Radarr, mit Adresse und Schlüssel aus Bazarrs Einstellungen."""
+    its = config(name)
+    base = its.get("base_url", "").strip("/")
+    url = "%s://%s:%s%s/api/v3/%s" % ("https" if its.get("ssl") == "true" else "http",
+                                      its["ip"], its["port"], "/" + base if base else "", path)
+    return fetch(url + ("?" + urlencode(params) if params else ""), its["apikey"], timeout=60)
 
 def profile():
     """Bazarr sucht nur für Videos mit Sprachprofil. Dieses hier verlangt keine
@@ -230,17 +238,89 @@ def on_request(wanted):
     note(video.title, language, result, "Anfrage", time.monotonic() - start)
     return text
 
+# Unterwegs geschaut --------------------------------------------------
+# Plex meldet jede Wiedergabe hierher (Webhook). Läuft eine Serie unterwegs,
+# kommt sie auf Vorrat dran, ohne dass je ein Untertitel angefragt wurde.
+
+heard_lock, heard_last = threading.Lock(), ["noch nie"]
+series_known, series_strange = {}, {}
+
+def plain(text):
+    return "".join(c for c in str(text or "").lower() if c.isalnum())
+
+def payload_of(kind, body):
+    """Plex schickt die Meldung als Formular, oft mit einem Bild dahinter."""
+    if kind.lower().startswith("multipart/"):
+        form = email.message_from_bytes(b"Content-Type: " + kind.encode() + b"\r\n\r\n" + body)
+        body = next(part.get_payload(decode=True) for part in form.get_payload()
+                    if part.get_param("name", header="content-disposition") == "payload")
+    return json.loads(body)
+
+def series_of(item):
+    """Die Serie bei Sonarr, mit Staffel und Folge dort. Die Nummer bei TheTVDB
+    ist sicher, der Titel kann in Plex auf Deutsch stehen."""
+    here = str(item.get("grandparentRatingKey"))
+    if time.time() - series_strange.get(here, 0) < 21600:
+        return None
+    tvdb = next((str(g["id"])[7:] for g in item.get("Guid") or [] if str(g.get("id")).startswith("tvdb://")), None)
+    name = plain(item.get("grandparentTitle"))
+    named = lambda s: bool(name) and name in [plain(t) for t in [s["title"], *(s.get("alternativeTitles") or [])]]
+    every = sorted(all_series(), key=lambda s: (s["sonarrSeriesId"] != series_known.get(here), not named(s)))
+    for series in every if tvdb else ():
+        for row in arr("sonarr", "episode", {"seriesId": series["sonarrSeriesId"]}):
+            if str(row.get("tvdbId")) == tvdb:
+                series_known[here] = series["sonarrSeriesId"]
+                return series, row["seasonNumber"], row["episodeNumber"]
+    for series in every:
+        if named(series):
+            return series, int(item["parentIndex"]), int(item["index"])
+    series_strange[here] = time.time()
+    return None
+
+def heard(told):
+    event, item, away = told.get("event"), told.get("Metadata") or {}, not (told.get("Player") or {}).get("local")
+    if event not in ("media.play", "media.resume", "media.scrobble", "playback.started"):
+        return
+    heard_last[0] = time.strftime("%d.%m. %H:%M") + (", unterwegs" if away else ", zu Hause")
+    if not away or item.get("type") != "episode":
+        return
+    with heard_lock:
+        try:
+            found = series_of(item)
+        except (OSError, ValueError, KeyError, Problem) as e:
+            print("Unterwegs: Serie nicht nachgesehen:", repr(e), flush=True)
+            return
+        if found is None:
+            print("Unterwegs: Serie kennt Sonarr nicht", flush=True)
+            return
+        series, season, number = found
+
+        def remember(state):
+            seen = state["serien"].get(str(series["sonarrSeriesId"])) or {}
+            # Wer im Abspann Pause macht, ist trotzdem fertig.
+            done = seen.get("fertig", False) and (seen["staffel"], seen["folge"]) == (season, number)
+            language = seen.get("sprache") or max(state["sprachen"], key=state["sprachen"].get, default=None)
+            if language:
+                state["serien"][str(series["sonarrSeriesId"])] = {
+                    "titel": series["title"], "sprache": language, "zuletzt": time.time(), "staffel": season,
+                    "folge": number, "fertig": event == "media.scrobble" or done, "unterwegs": True}
+        change_state(remember)
+        print("Unterwegs: %s S%02dE%02d %s" % (series["title"], season, number, event), flush=True)
+
 # Am Abend ------------------------------------------------------------
 
 def after_the_last(state):
-    """Reihum die nächste Folge jeder Serie, die zuletzt geschaute zuerst."""
+    """Reihum die nächste Folge jeder Serie, die zuletzt gefragte zuerst."""
     known = {str(series["sonarrSeriesId"]): series for series in all_series()}
     queues = []
     for key, seen in sorted(state["serien"].items(), key=lambda item: -item[1]["zuletzt"]):
         if key in known:
             last = (seen["staffel"], seen["folge"])
+            # Unterwegs angefangen: diese Folge auch noch.
+            begun = last if not seen.get("fertig", True) else None
             queues.append([(episode, seen["sprache"]) for episode in episodes_of(known[key])
-                           if (episode.row["season"], episode.row["episode"]) > last
+                           if ((episode.row["season"], episode.row["episode"]) > last
+                               or (episode.row["season"], episode.row["episode"]) == begun)
                            and not subtitles(episode, seen["sprache"])])
     for turn in range(max(map(len, queues), default=0)):
         for queue in queues:
@@ -252,12 +332,9 @@ def newest_movies(state):
     if not state["sprachen"]:
         return
     language = max(state["sprachen"], key=state["sprachen"].get)
-    radarr, added = config("radarr"), {}
+    added = {}
     try:
-        url = "%s://%s:%s%s/api/v3/movie" % (
-            "https" if radarr.get("ssl") == "true" else "http", radarr["ip"], radarr["port"],
-            "/" + radarr.get("base_url", "").strip("/") if radarr.get("base_url", "").strip("/") else "")
-        for movie in fetch(url, radarr["apikey"], timeout=60):
+        for movie in arr("radarr", "movie"):
             added[movie["id"]] = (movie.get("movieFile") or {}).get("dateAdded") or ""
     except (OSError, ValueError, KeyError) as e:
         print("Radarr sagt nicht, wann die Filme kamen:", e, flush=True)
@@ -336,8 +413,9 @@ def page():
         "<title>Plezy Untertitel</title><style>" + STYLE + "</style><h1>Plezy Untertitel</h1>"
         "<p>Lädt jeden Tag um " + html.escape(AT) + " Uhr auf Vorrat. Zuletzt: " + html.escape(state["abend"] or "noch nie")
         + (" <b>(läuft gerade)</b>" if evening_lock.locked() else "") + "</p>"
+        "<p>Letzte Wiedergabe, die Plex gemeldet hat: " + heard_last[0] + "</p>"
         "<form method=post action=/abend><button>Jetzt auf Vorrat laden</button></form>"
-        "<h2>Serien</h2>" + table(["Serie", "Sprache", "Zuletzt"], [[s["titel"], s["sprache"], "S%02dE%02d" % (s["staffel"], s["folge"])] for s in series])
+        "<h2>Serien</h2>" + table(["Serie", "Sprache", "Zuletzt", "Wegen"], [[s["titel"], s["sprache"], "S%02dE%02d" % (s["staffel"], s["folge"]), "unterwegs" if s.get("unterwegs") else "Anfrage"] for s in series])
         + "<h2>Verlauf</h2>" + table(["Zeit", "Titel", "Sprache", "Ergebnis", "Grund", "Sekunden"], [[e[k] for k in ("zeit", "titel", "sprache", "ergebnis", "grund", "sekunden")] for e in state["liste"]])
         + "</html>")
 
@@ -363,12 +441,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         size = int(self.headers.get("Content-Length") or 0)
-        if size > 20000:
+        if size > (5000000 if self.path == "/plex" else 20000):
             return self.reply(413, "zu gross")
         body = self.rfile.read(size)
         if self.path == "/abend":
             threading.Thread(target=run_evening, daemon=True).start()
             return self.reply(303, extra=[("Location", "/")])
+        if self.path == "/plex":
+            try:
+                threading.Thread(target=heard, args=(payload_of(self.headers.get("Content-Type") or "", body),), daemon=True).start()
+            except (ValueError, StopIteration, AttributeError) as e:
+                print("Meldung von Plex nicht verstanden:", repr(e), flush=True)
+                return self.reply(400, "unbekannt")
+            return self.reply(200)
         if self.path != "/laden":
             return self.reply(404, "nicht gefunden")
         try:
