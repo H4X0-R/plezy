@@ -23,6 +23,9 @@ class FireTvLauncher {
   /// True only in the TV build on Android.
   static Future<bool> isAvailable() => _available ??= _probe();
 
+  @visibleForTesting
+  static void debugSetAvailable(bool? available) => _available = available == null ? null : Future.value(available);
+
   static Future<bool> _probe() async {
     if (!Platform.isAndroid) return false;
     try {

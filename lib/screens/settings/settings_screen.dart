@@ -236,18 +236,6 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
 
                   _buildConnectionsSection(sheetContext),
 
-                  if (_fireTvAvailable)
-                    SettingsGroup(
-                      children: [
-                        SettingNavigationTile(
-                          icon: Symbols.tv_rounded,
-                          title: 'Fire TV',
-                          subtitle: 'Beim Einschalten starten, Standby, Home-Taste',
-                          destinationBuilder: (context) => const FireTvSettingsScreen(),
-                        ),
-                      ],
-                    ),
-
                   if (downloadsAvailable) _buildDownloadsSection(),
 
                   if (_keyboardShortcutsSupported || PlatformDetector.shouldActAsRemoteHost(sheetContext))
@@ -397,6 +385,14 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
         _buildProfilesTile(context),
         if (context.select<AccountPreferencesController, bool>((c) => c.accounts.isNotEmpty))
           _buildAccountPreferencesTile(context),
+        // Custom fork: in this group, so that the cards join without a gap.
+        if (_fireTvAvailable)
+          SettingNavigationTile(
+            icon: Symbols.tv_rounded,
+            title: 'Fire TV',
+            subtitle: 'Beim Einschalten starten, Standby, Home-Taste',
+            destinationBuilder: (context) => const FireTvSettingsScreen(),
+          ),
       ],
     );
   }

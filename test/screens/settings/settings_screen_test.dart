@@ -24,6 +24,7 @@ import 'package:plezy/providers/download_provider.dart';
 import 'package:plezy/providers/seerr_account_provider.dart';
 import 'package:plezy/providers/theme_provider.dart';
 import 'package:plezy/providers/trackers_provider.dart';
+import 'package:plezy/screens/settings/fire_tv_settings_screen.dart';
 import 'package:plezy/screens/settings/settings_screen.dart';
 import 'package:plezy/services/background_work_diagnostics_service.dart';
 import 'package:plezy/services/donation_service.dart';
@@ -41,6 +42,7 @@ import 'package:plezy/widgets/app_icon.dart';
 import 'package:plezy/widgets/focusable_list_tile.dart';
 import 'package:plezy/widgets/loading_indicator_box.dart';
 import 'package:plezy/widgets/setting_tile.dart';
+import 'package:plezy/widgets/settings_section.dart';
 import 'package:provider/provider.dart';
 
 import '../../test_helpers/io_fakes.dart';
@@ -110,6 +112,26 @@ void main() {
     expect(find.text('Maestro Movies'), findsNothing, reason: 'system back dismisses the sheet');
     expect(find.text(t.settings.general), findsOneWidget, reason: 'the settings route remains current');
     expect(find.text('Settings launcher'), findsNothing, reason: 'system back must not pop the settings route');
+  });
+
+  testWidgets('the Fire TV row joins the connections group without a gap', (tester) async {
+    FireTvLauncher.debugSetAvailable(true);
+    addTearDown(() => FireTvLauncher.debugSetAvailable(null));
+    final harness = await _pumpSettingsScreen(tester);
+    addTearDown(() => harness.dispose(tester));
+
+    final group = find.ancestor(of: find.text('Fire TV'), matching: find.byType(SettingsGroup));
+    expect(tester.widget<SettingsGroup>(group).title, t.connections.sectionTitle);
+
+    final cards = tester
+        .widgetList<Material>(find.descendant(of: group, matching: find.byType(Material)))
+        .where((card) => card.shape is RoundedRectangleBorder && card.clipBehavior == Clip.antiAlias)
+        .map((card) => (card.shape! as RoundedRectangleBorder).borderRadius as BorderRadius)
+        .toList();
+    expect(cards.length, greaterThanOrEqualTo(3));
+    expect(cards.last.topLeft, cards.first.bottomLeft, reason: 'the edges between two rows are the flat ones');
+    expect(cards[cards.length - 2].bottomLeft, cards.last.topLeft);
+    expect(cards.last.bottomLeft.x, greaterThan(cards.last.topLeft.x), reason: 'only the end of the group is round');
   });
 
   testWidgets('migrated rows retain the shared compact row geometry and activation', (tester) async {
