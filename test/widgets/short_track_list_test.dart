@@ -16,7 +16,7 @@ void main() {
     );
   }
 
-  List<String> labels(List<ShortTrack> tracks, {List<String> first = const ['de', 'en'], int? limit = 4}) => [
+  List<String> labels(List<ShortTrack> tracks, {List<String> first = const ['de', 'en'], int limit = 4}) => [
     for (final row in shortTrackList(tracks, first: first, limit: limit)) row.label,
   ];
 
@@ -55,7 +55,6 @@ void main() {
       ];
       expect(labels(tracks), ['de', 'fr', 'it', 'pl']);
       expect(labels(tracks.sublist(0, 4)), ['fr', 'it', 'es', 'pl']);
-      expect(labels(tracks, limit: null), ['de', 'fr', 'it', 'es', 'pl']);
     });
 
     test('tracks without a language are told apart by their label', () {

@@ -28,10 +28,10 @@ import 'track_sheet.dart';
 /// Custom fork: the player's menu for sound and subtitles, cut down to the
 /// languages. Every pick closes it at once.
 ///
-/// A subtitle language stands for the one that came with the video, or else the
+/// Only the language of the app and English are offered. A subtitle language stands for the one that came with the video, or else the
 /// file fetched before, or else, for two languages, the best the internet has.
-/// One for the foreign parts only never stands for its language. The others are
-/// on the search page ([SubtitleSearchSheet]). "Weitere" has all sound tracks
+/// One for the foreign parts only never stands for its language, but is on the
+/// search page ([SubtitleSearchSheet]). "Weitere" has all sound tracks
 /// with their details ([TrackSheet]).
 class ShortTrackSheet extends StatefulWidget {
   const ShortTrackSheet({super.key, required this.player, required this.trackControlsState});
@@ -54,7 +54,7 @@ class _ShortTrackSheetState extends State<ShortTrackSheet> {
   /// there after moves another one made.
   final _focusOrder = OrderedTraversalPolicy();
 
-  /// The languages offered from the internet, in this order.
+  /// The languages offered, in this order.
   late final List<String> _languages = {LocaleSettings.currentLocale.languageCode, 'en'}.toList();
 
   /// Those of [_languages] not here yet that were searched for.
@@ -148,8 +148,15 @@ class _ShortTrackSheetState extends State<ShortTrackSheet> {
     _ => const SizedBox.shrink(),
   };
 
+  List<ShortTrack> _offered(List<ShortTrack> tracks) => shortTrackList([
+    for (final track in tracks)
+      if (_languages.contains(track.languageCode)) track,
+  ], first: _languages);
+
   ({Widget heading, Widget list, Widget? button}) _audioColumn(List<ShortTrack> tracks) {
-    final rows = shortTrackList(tracks, first: _languages);
+    var rows = _offered(tracks);
+    // A film in neither language, or that does not say.
+    if (rows.isEmpty) rows = shortTrackList(tracks);
     final playing = tracks.where((track) => track.selected).firstOrNull;
     return (
       heading: LeanHeading(t.videoControls.audioLabel),
@@ -166,8 +173,7 @@ class _ShortTrackSheetState extends State<ShortTrackSheet> {
 
   ({Widget heading, Widget list, Widget? button}) _subtitleColumn(List<ShortTrack> tracks, TrackSelection selection) {
     final searches = _searches;
-    // All of them, for what is left out here is hard to find.
-    final found = shortTrackList(tracks, first: _languages, limit: searches ? null : 4);
+    final found = _offered(tracks);
     ShortTrack? inLanguage(String code) => found.where((track) => track.languageCode == code).firstOrNull;
     // Those not there yet, with what picking them does.
     final online = <String, VoidCallback>{
@@ -181,9 +187,9 @@ class _ShortTrackSheetState extends State<ShortTrackSheet> {
           switch (inLanguage(language)) {
             final track? => (key) => _row(key, track),
             null => (key) => _onlineRow(key, language, online[language]!),
-          },
-      for (final track in found)
-        if (!searches || !_languages.contains(track.languageCode)) (key) => _row(key, track),
+          }
+      else
+        for (final track in found) (key) => _row(key, track),
     ];
     final others = [
       for (final track in tracks)

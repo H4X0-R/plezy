@@ -32,6 +32,8 @@ const _audio = [
   AudioTrack(id: '2', language: 'eng', title: 'English TrueHD 7.1', codec: 'truehd'),
   AudioTrack(id: '3', language: 'eng', title: 'Commentary', codec: 'aac'),
 ];
+const _french = AudioTrack(id: '8', language: 'fre', title: 'French');
+const _unknown = AudioTrack(id: '9', title: 'Unbekannte Spur');
 const _inside = [
   SubtitleTrack(id: '4', language: 'ger', title: 'Deutsch erzwungen', isForced: true),
   SubtitleTrack(id: '5', language: 'eng', title: 'English PGS'),
@@ -101,11 +103,12 @@ void main() {
     List<SubtitleTrack> subtitles = _inside,
     SubtitleTrack subtitle = SubtitleTrack.off,
     AudioTrack? audio,
+    List<AudioTrack> audios = _audio,
     bool remote = false,
   }) async {
     final player = _Player(
       PlayerState(
-        tracks: Tracks(audio: _audio, subtitle: subtitles),
+        tracks: Tracks(audio: audios, subtitle: subtitles),
         track: TrackSelection(audio: audio ?? _audio.first, subtitle: subtitle),
       ),
     );
@@ -190,6 +193,19 @@ void main() {
     expect(find.byType(ShortTrackSheet), findsNothing);
   });
 
+  testWidgets('sound in other languages is behind "Weitere"', (tester) async {
+    await open(tester, audios: [_french, ..._audio], audio: _french);
+
+    expect(column(tester, right: false), ['Deutsch', 'Englisch', 'Weitere']);
+    expect(tick('Weitere'), findsOneWidget);
+  });
+
+  testWidgets('sound in other languages is offered where there is nothing else', (tester) async {
+    await open(tester, audios: [_french, _unknown], audio: _french);
+
+    expect(column(tester, right: false), ['Französisch', 'Unbekannte Spur']);
+  });
+
   testWidgets('a subtitle language fetches the best from the internet and the menu is gone', (tester) async {
     final wanted = <(PlexSubtitleSearchResult?, String)>[];
     final player = await open(
@@ -217,7 +233,7 @@ void main() {
     expect(find.byType(ShortTrackSheet), findsNothing);
   });
 
-  testWidgets('one from the file goes before all others, and none is left out', (tester) async {
+  testWidgets('one from the file goes before all others, other languages are left out', (tester) async {
     final wanted = <String>[];
     final player = await open(
       tester,
@@ -229,16 +245,7 @@ void main() {
           SubtitleTrack(id: '${20 + index}', language: code),
       ],
     );
-    expect(column(tester, right: true), [
-      'Untertitel',
-      'Deutsch',
-      'Englisch',
-      'Französisch',
-      'Spanisch',
-      'Italienisch',
-      'Polnisch',
-      'Untertitel suchen',
-    ]);
+    expect(column(tester, right: true), ['Untertitel', 'Deutsch', 'Englisch', 'Untertitel suchen']);
 
     await tester.tap(find.text('Englisch').last);
     await tester.pumpAndSettle();

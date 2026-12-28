@@ -394,19 +394,20 @@ Handy weiter hinter der Serie.
 **Audio und Untertitel** (`short_track_sheet.dart`, `short_track_list.dart`)
 zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
 „Untertitel suchen“.
-- **Audio**: je Sprache eine Zeile. Kommentar- und Hörfilmspuren stehen nie für
+- **Audio**: nur die Sprache der App und Englisch, je eine Zeile. Andere nur,
+  wenn es keine der beiden gibt. Kommentar- und Hörfilmspuren stehen nie für
   ihre Sprache. „Weitere“ zeigt alle Spuren mit Format (`TrackSheet`).
-- **Untertitel**: je Sprache einer, alle aus der Datei stehen im Menü. Oben die
-  Sprache der App und Englisch: der volle aus der Datei, sonst die schon
-  geladene Datei, sonst der beste Treffer aus dem Internet (`OnlineSubtitles`: passt genau
-  zur Datei, dann Bewertung, dann ohne Hörgeschädigten-Text; nie „erzwungen“).
+- **Untertitel**: nur die Sprache der App und Englisch: der volle aus der Datei,
+  sonst die schon geladene Datei, sonst der beste Treffer aus dem Internet
+  (`OnlineSubtitles`: passt genau zur Datei, dann Bewertung, dann ohne
+  Hörgeschädigten-Text; nie „erzwungen“).
   Gesucht wird beim Öffnen des Menüs, das Ergebnis gilt 30 Minuten.
 - **Schalter neben „Untertitel“**: Aus schaltet sie ab, An wieder den, der in
   diesem Video zuletzt lief, sonst die erste Sprache, für die es einen gibt.
 - **Untertitel suchen**: Zur Wahl stehen nur Deutsch und Englisch
   (`_searchLanguages`). Darüber steht aus der Datei, was im Menü fehlt: erzwungene
-  und weitere derselben Sprache. Kann der Server nicht suchen, stehen sie im Menü selbst für ihre
-  Sprache, der Rest hinter „Weitere“.
+  und weitere derselben Sprache. Kann der Server nicht suchen, steht der Rest
+  hinter „Weitere“.
 - Geladen wird im Hintergrund, mehrere nacheinander (`_downloadSubtitle`). Der
   Server sagt sofort ja und schweigt, wenn die Datei dann nicht kommt. Beim
   besten Treffer sucht die App deshalb vor dem Laden neu und nimmt nach 7 s den

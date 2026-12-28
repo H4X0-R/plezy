@@ -56,10 +56,10 @@ final _specialAudio = RegExp(
 bool isForcedSubtitle(Iterable<String?> titles) =>
     titles.any((title) => titleSaysForced(title) || (title ?? '').toLowerCase().contains('erzwungen'));
 
-/// One track for each language, at most [limit] unless null: the languages in
-/// [first] at the top, the others as in the file. The track that plays is
-/// always among them, unless it is a special one.
-List<ShortTrack> shortTrackList(List<ShortTrack> tracks, {List<String> first = const [], int? limit = 4}) {
+/// One track for each language, at most [limit]: the languages in [first] at
+/// the top, the others as in the file. The track that plays is always among
+/// them, unless it is a special one.
+List<ShortTrack> shortTrackList(List<ShortTrack> tracks, {List<String> first = const [], int limit = 4}) {
   final groups = <String, List<ShortTrack>>{};
   for (final track in tracks) {
     if (!track.special) groups.putIfAbsent(track._group, () => []).add(track);
@@ -71,7 +71,7 @@ List<ShortTrack> shortTrackList(List<ShortTrack> tracks, {List<String> first = c
       if (!first.contains(key)) key,
   ];
   final rows = [for (final key in keys) _forLanguage(groups[key]!)];
-  if (limit == null || rows.length <= limit) return rows;
+  if (rows.length <= limit) return rows;
   final playing = rows.indexWhere((track) => track.selected);
   return [...rows.take(playing < limit ? limit : limit - 1), if (playing >= limit) rows[playing]];
 }
