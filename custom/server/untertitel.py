@@ -419,7 +419,9 @@ def match_sound(video, language, path):
     old = len(told())
     before = max((job["job_id"] for job in bazarr("system/jobs")["data"]), default=0)
     bazarr("subtitles", {"action": "sync", "language": language, "path": path, "type": video.kind, "id": video.id,
-                         "forced": "False", "hi": "False", "gss": "False", "no_fix_framerate": "False"}, "PATCH")
+                         "forced": "False", "hi": "False", "gss": "False", "no_fix_framerate": "False",
+                         # Mehr als 10 s daneben ist eher ein Irrtum.
+                         "quality_max_offset_seconds": "10"}, "PATCH")
     until, mine = time.monotonic() + 900, []
     while time.monotonic() < until:
         time.sleep(1)
