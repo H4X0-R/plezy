@@ -1,6 +1,6 @@
 # Nimmt die Untertitel-Wünsche der App an und reicht sie an Bazarr weiter.
 # Um 23:30 Uhr lädt es mit dem Rest vom Tageslimit auf Vorrat: http://10.1.1.3:8097
-import calendar, email, html, itertools, json, os, threading, time
+import calendar, email, html, io, itertools, json, os, pickle, re, sqlite3, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode
@@ -8,6 +8,7 @@ from urllib.request import Request, urlopen
 
 DATA = os.environ.get("DATA", "/data")
 CONFIG = os.environ.get("BAZARR_CONFIG", "/bazarr/config.yaml")
+DATABASE = os.environ.get("BAZARR_DB", "/bazarr-db/bazarr.db")
 BAZARR = os.environ.get("BAZARR", "http://bazarr:6767").rstrip("/")
 AT = os.environ.get("UHRZEIT", "23:30")
 PORT = int(os.environ.get("PORT", "8097"))
@@ -211,11 +212,73 @@ def find(wanted):
                 return episode
     raise Problem("kennt-ich-nicht")
 
+class Foreign(dict):
+    """Steht für alles, was Bazarr außer einfachen Werten gemerkt hat."""
+    __hash__ = object.__hash__
+    def __init__(self, *args, **kwargs):
+        super().__init__()
+    def __setstate__(self, state):
+        pass
+    def __call__(self, *args, **kwargs):
+        return self
+    def append(self, one):
+        pass
+    def extend(self, some):
+        pass
+
+class Plain(pickle.Unpickler):
+    """Liest, ohne etwas anderes als [Foreign] anzulegen oder auszuführen."""
+    def find_class(self, module, name):
+        return Foreign
+
+FORCED = re.compile(r"(?<![a-z])(forced|erzwungen)", re.I)
+tracks_lock, tracks_kept = threading.Lock(), [0, None]
+
+def forced_tracks():
+    """Die Spuren in den Videos, die nur für fremdsprachige Stellen sind, als
+    (Art, Nummer, Spur). Oft steht das nur im Namen der Spur, und den verrät
+    Bazarr nicht, er steht aber in seiner Datenbank. None, wenn sie fehlt."""
+    with tracks_lock:
+        if time.time() - tracks_kept[0] > 300:
+            found = set()
+            try:
+                store = sqlite3.connect("file:%s?mode=ro" % DATABASE, uri=True, timeout=10)
+                try:
+                    for kind, asked in (("episode", "SELECT sonarrEpisodeId, ffprobe_cache FROM table_episodes"),
+                                        ("movie", "SELECT radarrId, ffprobe_cache FROM table_movies")):
+                        for number, kept in store.execute(asked):
+                            known = Plain(io.BytesIO(kept)).load() if kept else {}
+                            for track in (known.get("ffprobe") or known.get("mediainfo") or {}).get("subtitle") or []:
+                                if FORCED.search(str(track.get("name") or "")):
+                                    found.add((kind, number, str(track.get("id"))))
+                finally:
+                    store.close()
+            except (sqlite3.Error, pickle.UnpicklingError, AttributeError, TypeError, ValueError, EOFError, IndexError) as e:
+                if tracks_kept[0] == 0:
+                    print("Untertitel in den Videos zählen nicht mit, Bazarrs Datenbank fehlt:", repr(e), flush=True)
+                found = None
+            tracks_kept[:] = time.time(), found
+        return tracks_kept[1]
+
 def subtitles(video, language):
-    """Nur Dateien neben dem Video. Die im Video selbst zeigt der Player oft nicht
-    an, sie zählen deshalb nirgends. Die ohne Hörgeschädigten-Text zuerst."""
+    """Die Dateien neben dem Video, ohne die nur für fremdsprachige Stellen, die
+    ohne Hörgeschädigten-Text zuerst."""
     rows = [s for s in video.row.get("subtitles") or [] if s.get("path") and s.get("code2") == language and not s.get("forced")]
     return sorted(rows, key=lambda s: bool(s.get("hi")))
+
+def languages_of(kind, row):
+    """Die Sprachen mit vollem Untertitel: True als Datei daneben, False im Video."""
+    forced, number, found = forced_tracks(), row["radarrId" if kind == "movie" else "sonarrEpisodeId"], {}
+    for subtitle in row.get("subtitles") or []:
+        beside = bool(subtitle.get("path"))
+        if subtitle.get("forced") or not subtitle.get("code2"):
+            continue
+        if beside or forced is not None and (kind, number, str(subtitle.get("embedded_track_id"))) not in forced:
+            found[subtitle["code2"]] = found.get(subtitle["code2"], False) or beside
+    return found
+
+def has(video, language):
+    return language in languages_of(video.kind, video.row)
 
 def limit_reached():
     return any("LimitExceeded" in str(p.get("status")) for p in bazarr("providers")["data"])
@@ -420,7 +483,7 @@ def coming(state, series, seen, ahead):
     some = [episode for episode in episodes if place(episode.row) > last][:ahead]
     if not seen.get("fertig", True):
         some = [episode for episode in episodes if place(episode.row) == last] + some
-    return [None if subtitles(episode, language) else (episode, language) for episode in some] if language else []
+    return [None if has(episode, language) else (episode, language) for episode in some] if language else []
 
 def begun_series(state):
     """Die angefangenen Serien, die letzte zuerst."""
@@ -499,7 +562,7 @@ def coming_up(state):
                         ("Serienanfang", first_episodes), ("älterer Film", older_movies), ("weitere Folge", more_episodes)):
         for video, language in source(state):
             key = "%s %s %s" % (video.kind, video.id, language)
-            if not language or key in had or subtitles(video, language):
+            if not language or key in had or has(video, language):
                 continue
             had.add(key)
             tried = state["nichts"].get(key, 0)
@@ -660,12 +723,13 @@ def choose_language(form):
         change_state(lambda state: state["wahl"].__setitem__(key, language))
     return True
 
-def marks(row):
-    """Die Sprachen der Dateien neben einem Video."""
-    return {s["code2"] for s in row.get("subtitles") or [] if s.get("path") and s.get("code2") and not s.get("forced")}
+def marks(kind, row):
+    """Deutsch und Englisch, sonst nichts: blau als Datei daneben, umrandet im Video."""
+    return {code: beside for code, beside in languages_of(kind, row).items() if code in ALWAYS}
 
 def show_marks(found):
-    return "".join("<span class=m>%s</span>" % e(code.upper()) for code in sorted(found)) or "<span class='m n'>ohne</span>"
+    return "".join("<span class='m%s'>%s</span>" % ("" if beside else " e", e(code.upper())) for code, beside in sorted(found.items())) \
+        or "<span class='m n'>ohne</span>"
 
 def by_day(entries, why):
     """Verlauf, je Tag zum Aufklappen, der letzte Tag ist offen."""
@@ -695,7 +759,7 @@ def show_state():
 
 def show_plan():
     """Die nächsten zwanzig, so viele gehen etwa an einem Tag."""
-    rows = [line("%d. %s" % (i, video.title), why, show_marks({language}))
+    rows = [line("%d. %s" % (i, video.title), why, show_marks({language: True}))
             for i, (_, video, language, why) in enumerate(itertools.islice(coming_up(read_state()), 20), 1)]
     return "".join(rows) or "<p>Es ist alles geladen.</p>"
 
@@ -705,24 +769,25 @@ def show_library():
     def summary(rows):
         counts = {}
         for row in rows:
-            for code in marks(row):
+            for code in marks("episode", row):
                 counts[code] = counts.get(code, 0) + 1
         return "%d Folgen %s" % (len(rows), "".join("<span class='m e'>%s %d</span>" % (e(c.upper()), n) for c, n in sorted(counts.items())))
-    return ("<p>Es zählen nur Untertitel als Datei neben dem Video, nicht die im Video selbst.</p>"
-            "<input placeholder='Serie oder Film suchen' oninput='suchen(this)'>"
+    return ("<p><span class=m>EN</span> als Datei &nbsp; " + ("<span class='m e'>EN</span> im Video. Erzwungene zählen nicht.</p>"
+            if forced_tracks() is not None else "Die im Video zählen noch nicht mit, dafür fehlt der Zugriff auf Bazarrs Datenbank.</p>")
+            + "<input placeholder='Serie oder Film suchen' oninput='suchen(this)'>"
             + "<h3>Serien (%d)</h3>" % len(series)
             + "".join(fold(s["title"], summary(episodes.get(s["sonarrSeriesId"], [])), "", url="/bestand?serie=%d" % s["sonarrSeriesId"],
                            find_by=s["title"]) for s in series)
             + "<h3>Filme (%d)</h3>" % len(movies)
-            + "".join("<div data-name='%s'>%s</div>" % (e(m.title.lower()), line(m.title, "", show_marks(marks(m.row)))) for m in movies))
+            + "".join("<div data-name='%s'>%s</div>" % (e(m.title.lower()), line(m.title, "", show_marks(marks("movie", m.row)))) for m in movies))
 
 def show_series(series_id):
     seasons = {}
     for row in library(300).get(series_id, []):
         seasons.setdefault(row["season"], []).append(row)
     return ("<div class=z><div>Sprache, wenn angefangen</div><div class=r>%s</div></div>" % language_choice(read_state(), str(series_id))
-            + "".join(fold("Staffel %d" % season if season else "Extras", "%d von %d mit Untertitel" % (sum(bool(marks(row)) for row in rows), len(rows)),
-                           "".join(line("%d. %s" % (row["episode"], row["title"]), "", show_marks(marks(row))) for row in rows))
+            + "".join(fold("Staffel %d" % season if season else "Extras", "%d von %d mit Untertitel" % (sum(bool(marks("episode", row)) for row in rows), len(rows)),
+                           "".join(line("%d. %s" % (row["episode"], row["title"]), "", show_marks(marks("episode", row))) for row in rows))
                       for season, rows in seasons.items()))
 
 def show_begun(state):

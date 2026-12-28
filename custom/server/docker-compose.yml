@@ -15,6 +15,7 @@ services:
     volumes:
       - /appdata/plezy:/data
       - /appdata/bazarr/config:/bazarr:ro
+      - /appdata/bazarr/db:/bazarr-db:ro
     ports:
       - 8097-8099:8097-8099
     command: sh /data/programme/start.sh

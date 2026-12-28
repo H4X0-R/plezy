@@ -396,15 +396,16 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
 „Untertitel suchen“.
 - **Audio**: je Sprache eine Zeile. Kommentar- und Hörfilmspuren stehen nie für
   ihre Sprache. „Weitere“ zeigt alle Spuren mit Format (`TrackSheet`).
-- **Untertitel**: die Sprache der App und Englisch, beide aus dem Internet: die
-  schon geladene Datei, sonst der beste Treffer (`OnlineSubtitles`: passt genau
+- **Untertitel**: je Sprache einer, alle aus der Datei stehen im Menü. Oben die
+  Sprache der App und Englisch: der volle aus der Datei, sonst die schon
+  geladene Datei, sonst der beste Treffer aus dem Internet (`OnlineSubtitles`: passt genau
   zur Datei, dann Bewertung, dann ohne Hörgeschädigten-Text; nie „erzwungen“).
   Gesucht wird beim Öffnen des Menüs, das Ergebnis gilt 30 Minuten.
 - **Schalter neben „Untertitel“**: Aus schaltet sie ab, An wieder den, der in
   diesem Video zuletzt lief, sonst die erste Sprache, für die es einen gibt.
 - **Untertitel suchen**: Zur Wahl stehen nur Deutsch und Englisch
-  (`_searchLanguages`). Darüber stehen die aus der Datei, passend zur gewählten
-  Sprache. Kann der Server nicht suchen, stehen sie im Menü selbst für ihre
+  (`_searchLanguages`). Darüber steht aus der Datei, was im Menü fehlt: erzwungene
+  und weitere derselben Sprache. Kann der Server nicht suchen, stehen sie im Menü selbst für ihre
   Sprache, der Rest hinter „Weitere“.
 - Geladen wird im Hintergrund, mehrere nacheinander (`_downloadSubtitle`). Der
   Server sagt sofort ja und schweigt, wenn die Datei dann nicht kommt. Beim
@@ -432,8 +433,9 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   der Seite gewählt), sonst in der Standardsprache, und ohne schon Geschautes.
   4 bis 6 auf Deutsch und Englisch, auch schon Geschautes. Wozu es nichts gab,
   ruht 7 Tage und kommt bei 4 bis 6 erst nach allem anderen wieder. Es
-  zählen nur Dateien neben dem Video, nicht die Untertitel im Video selbst: Das
-  sind oft nur die für fremdsprachige Stellen.
+  zählen Dateien neben dem Video und volle Untertitel im Video, erzwungene nie.
+  Die erkennt man oft nur am Namen der Spur, und der steht nur in Bazarrs
+  Datenbank (`/bazarr-db`, nur lesen). Fehlt sie, zählen nur Dateien.
   Von den auf Vorrat geladenen erfährt Plex über Bazarr (Settings → Plex).
   Was angefangen ist, meldet ein Plex-Webhook (`/plex`), von zu Hause und
   unterwegs. Die Seite auf Port 8097 zeigt, was als Nächstes dran ist, die
