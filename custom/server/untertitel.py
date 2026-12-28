@@ -410,9 +410,16 @@ def fit_everything():
                         fitted.append("%s %s" % (video.title, language.upper()))
     change_state(lambda s: s.__setitem__("tempo", {"wann": time.strftime("%d.%m. %H:%M"), "umgerechnet": fitted, "geprueft": checked}))
 
-def match_sound(video, language, path):
-    """Bazarr hört sich den Ton an (oder liest den Untertitel im Video) und schiebt
-    und streckt die Datei passend. Ist er unsicher, lässt er sie, wie sie war."""
+def fresh(video, language, path):
+    """Löscht die Datei und lädt sie neu, wie sie beim Anbieter liegt."""
+    ids = {"radarrid": video.id} if video.kind == "movie" else {"seriesid": video.series["sonarrSeriesId"], "episodeid": video.id}
+    bazarr(video.kind + "s/subtitles", {**ids, "language": language, "forced": "False", "hi": "False", "path": path}, "DELETE")
+    library_kept[0] = 0
+    video.again()
+    load(video, language)
+
+def moved_by_sound(video, language, path):
+    """Lässt Bazarr die Datei am Ton ausrichten. Um wie viele Sekunden, oder None."""
     def told():
         rows = bazarr(video.kind + "s/history", {video.kind + "id" if video.kind == "episode" else "radarrid": video.id, "length": 20})["data"]
         return [str(row.get("description")) for row in rows if row.get("action") == 5 and row.get("subtitles_path") == path]
@@ -422,19 +429,29 @@ def match_sound(video, language, path):
                          "forced": "False", "hi": "False", "gss": "False", "no_fix_framerate": "False",
                          # Mehr als 10 s daneben ist eher ein Irrtum.
                          "quality_max_offset_seconds": "10"}, "PATCH")
-    until, mine = time.monotonic() + 900, []
+    until = time.monotonic() + 900
     while time.monotonic() < until:
         time.sleep(1)
         mine = [job for job in bazarr("system/jobs")["data"] if job["job_id"] > before and str(job["job_name"]).startswith("Sync")]
         if mine and all(job["status"] not in ("pending", "running") for job in mine):
             break
-    else:
-        return "nicht fertig geworden"
     new = told()
-    moved = len(new) > old and re.search(r"offset of (-?[\d.]+) seconds and a framerate scale factor of ([\d.]*\d)", new[0])
-    if not moved:
+    moved = len(new) > old and re.search(r"offset of (-?[\d.]+) seconds", new[0])
+    return float(moved[1]) if moved else None
+
+def match_sound(video, language, path):
+    """Zweimal, denn Bazarr ist sich auch sicher, wenn es rät: Stimmt das erste
+    Ergebnis, bleibt beim zweiten nichts mehr zu tun. Sonst kommt die Datei neu."""
+    first = moved_by_sound(video, language, path)
+    if first is None:
         return "unsicher, unverändert"
-    return ("%+.1f s, Tempo %s" % (float(moved[1]), moved[2])).replace(".", ",")
+    second = moved_by_sound(video, language, path)
+    if second is None or abs(second) <= 0.4:
+        return ("%+.1f s" % (first + (second or 0))).replace(".", ",")
+    if not origin(video, language, path):
+        return "unsicher, %+.1f und %+.1f s" % (first, second)
+    fresh(video, language, path)
+    return "unsicher, wieder wie geladen"
 
 def fit_once():
     """Einmal für alles, was schon da ist. Neues prüft [load] gleich mit."""
@@ -780,7 +797,7 @@ def run_evening():
 # Die Knöpfe auf der Übersicht laden alles, was dort auf Deutsch und Englisch
 # fehlt, DE und EN nur die eine Sprache, auch wozu es gestern nichts gab. Ein Auftrag nach dem anderen.
 
-WISH = re.compile(r"((film|serie)-\d+|(staffel|folge)-\d+-\d+)(\.(de|en)(\.ton)?)?")
+WISH = re.compile(r"((film|serie)-\d+|(staffel|folge)-\d+-\d+)(\.(de|en)(\.ton|\.neu)?)?")
 wishes, wish_lock, wish_now = [], threading.Lock(), {"titel": "", "offen": 0, "stopp": False}
 
 def videos_of(wish):
@@ -819,6 +836,14 @@ def match_all(name, videos, language):
     change_state(lambda s: s.__setitem__("knopf", "%s mit dem Ton abgeglichen: %s" % (
         name, told if len(jobs) == 1 else "%d von %d" % (done, len(jobs)))))
 
+def fresh_all(name, videos, language):
+    for video in videos:
+        for subtitle in subtitles(video, language):
+            if origin(video, language, subtitle["path"]):
+                wish_now.update(titel="%s %s, neu" % (video.title, language.upper()), offen=1)
+                fresh(video, language, subtitle["path"])
+    change_state(lambda s: s.__setitem__("knopf", "%s neu geladen" % name))
+
 def fulfil(wish):
     what, _, only = wish.partition(".")
     only, _, sound = only.partition(".")
@@ -826,7 +851,7 @@ def fulfil(wish):
     if name and only:
         name += " " + only.upper()
     if sound:
-        return match_all(name, videos, only)
+        return (fresh_all if sound == "neu" else match_all)(name, videos, only)
     jobs = [(video, language) for video in videos for language in ALWAYS if only in ("", language) and not has(video, language)]
     loaded, missed, ended = 0, 0, ""
     if jobs and limit_reached():
