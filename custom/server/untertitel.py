@@ -14,10 +14,10 @@ AT = os.environ.get("UHRZEIT", "23:30")
 PORT = int(os.environ.get("PORT", "8097"))
 # So viele Suchen je Abend, damit nicht die ganze Sammlung durchläuft,
 # und so lange Ruhe für etwas, wozu es nichts gab.
-MAX_TRIES, REST_DAYS = int(os.environ.get("VERSUCHE", "60")), 7
+MAX_TRIES, REST_DAYS = int(os.environ.get("VERSUCHE", "300")), 7
 # So viele Folgen voraus bei angefangenen Serien, so viele vom Anfang jeder
 # anderen, und so viele Einträge im Verlauf.
-AHEAD, FIRST, KEEP = 10, 2, 1500
+AHEAD, FIRST, KEEP = 10, 2, 2500
 # In diesen Sprachen soll am Ende alles da sein, was es gibt.
 ALWAYS = "de", "en"
 PROFILE = "Nur auf Anfrage (Plezy)"
@@ -26,7 +26,9 @@ os.makedirs(DATA, exist_ok=True)
 state_lock, load_lock = threading.Lock(), threading.Lock()
 
 class Problem(Exception):
-    """kennt-ich-nicht, keiner, limit oder bazarr"""
+    """kennt-ich-nicht, keiner, limit, pause oder bazarr"""
+    # Haben alle Anbieter gesucht? Sonst lohnt es sich morgen noch einmal.
+    sure = True
 
 # Gedächtnis ----------------------------------------------------------
 
@@ -55,9 +57,9 @@ def change_state(change):
             json.dump(state, f, ensure_ascii=False, indent=1)
         os.replace(STATE + ".neu", STATE)
 
-def note(title, language, result, why, seconds):
+def note(title, language, result, why, seconds, provider=""):
     entry = {"zeit": time.strftime("%d.%m. %H:%M"), "titel": title, "sprache": language,
-             "ergebnis": result, "grund": why, "sekunden": round(seconds, 1)}
+             "ergebnis": result, "grund": why, "sekunden": round(seconds, 1), "von": provider}
     change_state(lambda s: s["liste"].insert(0, entry) or s["liste"].__delitem__(slice(KEEP, None)))
     print(entry["zeit"], why, language, title, "->", result, entry["sekunden"], "s", flush=True)
 
@@ -280,27 +282,81 @@ def languages_of(kind, row):
 def has(video, language):
     return language in languages_of(video.kind, video.row)
 
+def providers():
+    """Die Anbieter in Bazarr mit True, wenn sie frei sind, sonst mit dem Grund."""
+    return {p["name"]: p.get("status") == "Good" or str(p.get("status")) for p in bazarr("providers")["data"]}
+
+def nobody_left(found):
+    """limit oder pause, wenn gerade kein Anbieter mehr etwas herausgibt."""
+    if not found or True in found.values():
+        return None
+    return "limit" if any("LimitExceeded" in why for why in found.values()) else "pause"
+
 def limit_reached():
-    return any("LimitExceeded" in str(p.get("status")) for p in bazarr("providers")["data"])
+    return nobody_left(providers()) == "limit"
+
+def origin(video, language, path):
+    """Der Eintrag in Bazarrs Verlauf, mit dem Anbieter."""
+    rows = bazarr(video.kind + "s/history", {video.kind + "id" if video.kind == "episode" else "radarrid": video.id, "length": 20})["data"]
+    return next((row for row in rows if row.get("subtitles_path") == path and row.get("provider")
+                 and (row.get("language") or {}).get("code2") == language), {})
+
+def minutes_of(video):
+    try:
+        its = arr("radarr", "movie/%d" % video.id) if video.kind == "movie" else arr("sonarr", "series/%d" % video.series["sonarrSeriesId"])
+        return int(its.get("runtime") or 0) or 30
+    except (OSError, ValueError, KeyError, Problem) as e:
+        print("Länge unbekannt:", video.title, repr(e), flush=True)
+        return 30
+
+def too_short(video, path):
+    """Weniger als zwei Zeilen in drei Minuten: nur für fremdsprachige Stellen,
+    auch wenn der Anbieter das nicht dazusagt."""
+    return len(bazarr("subtitles/contents", {"subtitlePath": path})["data"]) * 3 < minutes_of(video) * 2
+
+def refuse(video, language, path, row):
+    """Bazarr löscht die gerade geladene Datei und nimmt sie nie wieder."""
+    print("Zu wenig Zeilen, kommt weg:", video.title, language, row.get("provider"), flush=True)
+    ids = {"radarrid": video.id} if video.kind == "movie" else {"seriesid": video.series["sonarrSeriesId"], "episodeid": video.id}
+    bazarr(video.kind + "s/blacklist", {**ids, "provider": row["provider"], "subs_id": row["subs_id"],
+                                        "language": language, "subtitles_path": path}, "POST")
+
+def search(video, language):
+    """Lässt Bazarr suchen und speichern und wartet, bis es fertig ist."""
+    before = max((job["job_id"] for job in bazarr("system/jobs")["data"]), default=0)
+    video.ask(language)
+    until = time.monotonic() + 120
+    while time.monotonic() < until:
+        time.sleep(0.3)
+        jobs = [job for job in bazarr("system/jobs")["data"]
+                if job["job_id"] > before and str(job["job_name"]).startswith("Search")]
+        if jobs and all(job["status"] not in ("pending", "running") for job in jobs):
+            break
+    video.again()
 
 def load(video, language):
-    """Lässt Bazarr suchen und speichern und wartet, bis es fertig ist."""
+    """Der geladene Untertitel. Ist er zu kurz, der nächstbeste, höchstens zwei."""
     with load_lock:
-        before = max((job["job_id"] for job in bazarr("system/jobs")["data"]), default=0)
-        video.ask(language)
-        until = time.monotonic() + 120
-        while time.monotonic() < until:
-            time.sleep(0.3)
-            jobs = [job for job in bazarr("system/jobs")["data"]
-                    if job["job_id"] > before and str(job["job_name"]).startswith("Search")]
-            if jobs and all(job["status"] not in ("pending", "running") for job in jobs):
+        for _ in range(2):
+            old = {subtitle["path"] for subtitle in subtitles(video, language)}
+            search(video, language)
+            found = subtitles(video, language)
+            if not found:
                 break
-        video.again()
-    found = subtitles(video, language)
-    if found:
-        library_kept[0] = 0
-        return found[0]
-    raise Problem("limit" if limit_reached() else "keiner")
+            library_kept[0] = 0
+            new = [subtitle for subtitle in found if subtitle["path"] not in old]
+            if not new:
+                return found[0]
+            path = new[0]["path"]
+            row = origin(video, language, path)
+            if not row.get("subs_id") or not too_short(video, path):
+                return {**new[0], "von": row.get("provider") or ""}
+            refuse(video, language, path, row)
+            video.again()
+    state = providers()
+    problem = Problem(nobody_left(state) or "keiner")
+    problem.sure = all(free is True for free in state.values())
+    raise problem
 
 def stamp(ms, comma=","):
     return "%02d:%02d:%02d%s%03d" % (ms // 3600000, ms // 60000 % 60, ms // 1000 % 60, comma, ms % 1000)
@@ -333,7 +389,7 @@ def on_request(wanted):
             state["serien"][key] = {"titel": video.series["title"], "zuletzt": time.time(), "woher": "Anfrage",
                                     "staffel": video.row["season"], "folge": video.row["episode"], "fertig": True}
     change_state(remember)
-    there = subtitles(video, language)
+    there, by = subtitles(video, language), ""
     try:
         if there:
             result, subtitle = "schon da", there[0]
@@ -342,11 +398,12 @@ def on_request(wanted):
                 # Vielleicht ist der neue Tag schon da. Bazarr wartet sonst sechs Stunden.
                 bazarr("providers", {"action": "reset"}, "POST")
             result, subtitle = "geladen", load(video, language)
+            by = subtitle.get("von", "")
         text = text_of(subtitle)
     except Problem as e:
         note(video.title, language, str(e), "Anfrage", time.monotonic() - start)
         raise
-    note(video.title, language, result, "Anfrage", time.monotonic() - start)
+    note(video.title, language, result, "Anfrage", time.monotonic() - start, by)
     return text
 
 # Geschaut ------------------------------------------------------------
@@ -581,23 +638,23 @@ def evening():
         for key, video, language, why in coming_up(read_state()):
             if tries >= MAX_TRIES:
                 raise Problem("genug gesucht")
-            tries, start = tries + 1, time.monotonic()
+            tries, start, by = tries + 1, time.monotonic(), ""
             try:
-                load(video, language)
+                by = load(video, language).get("von", "")
                 result, loaded = "geladen", loaded + 1
             except Problem as e:
                 result = str(e)
-                if result == "limit":
+                if result in ("limit", "pause"):
                     raise
                 if result == "bazarr":
                     troubles += 1
                     if troubles >= 3:
                         raise
-                else:
+                elif e.sure:
                     change_state(lambda s: s["nichts"].__setitem__(key, time.time()))
-            note(video.title, language, result, why, time.monotonic() - start)
+            note(video.title, language, result, why, time.monotonic() - start, by)
     except Problem as e:
-        ended = {"limit": "Tageslimit erreicht", "bazarr": "Bazarr antwortet nicht"}.get(str(e), str(e))
+        ended = {"limit": "Tageslimit erreicht", "pause": "Anbieter machen gerade Pause", "bazarr": "Bazarr antwortet nicht"}.get(str(e), str(e))
     said = "%s: %d geladen, %d gesucht, %s" % (time.strftime("%d.%m. %H:%M"), loaded, tries, ended)
     change_state(lambda s: s.__setitem__("abend", said))
     print("Abend", said, flush=True)
@@ -653,8 +710,11 @@ def renew(mine):
 # Übersicht ------------------------------------------------------------
 
 LANGUAGES = {"de": "Deutsch", "en": "Englisch"}
+PROVIDERS = {"opensubtitlescom": "OpenSubtitles", "subdl": "SubDL", "subsource": "SubSource"}
+# So viel geben die kostenlosen Konten am Tag her, nur für die Anzeige.
+LIMITS = {"opensubtitlescom": 20, "subdl": 50}
 RESULTS = {"geladen": "geladen", "schon da": "war schon da", "keiner": "nichts gefunden", "limit": "Tageslimit erreicht",
-           "bazarr": "Bazarr antwortet nicht", "kennt-ich-nicht": "Video nicht erkannt"}
+           "pause": "Anbieter machen Pause", "bazarr": "Bazarr antwortet nicht", "kennt-ich-nicht": "Video nicht erkannt"}
 
 STYLE = """:root{--grund:#0d0f14;--karte:#161a22;--innen:#1e232d;--rand:#262c38;--text:#eceff4;--leise:#939cad;--blau:#4c82f7;--gruen:#35c07f;--rot:#e0787e}
 *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#39414f transparent}
@@ -667,7 +727,7 @@ main{display:grid;gap:16px;align-items:start}main>*{min-width:0}
 button{font:inherit;font-weight:600;color:#fff;background:#2d63dd;border:0;border-radius:10px;padding:10px 16px;cursor:pointer}button:hover{background:#3b72ee}
 select,input{font:inherit;font-size:14px;color:var(--text);background:var(--innen);border:1px solid var(--rand);border-radius:9px;padding:7px 10px;max-width:100%}
 input{width:100%;margin:4px 0 0;padding:9px 12px}:focus-visible{outline:2px solid var(--blau);outline-offset:2px}
-.kacheln{display:grid;grid-template-columns:1fr 1fr;gap:10px}.kacheln div{background:var(--innen);border-radius:12px;padding:11px 14px}
+.kacheln{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.kacheln div{background:var(--innen);border-radius:12px;padding:11px 12px}
 .kacheln b{display:block;font-size:20px}.kacheln span,small{color:var(--leise);font-size:13px}
 .leiste{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-top:14px}
 #laeuft{background:#173526;border-radius:10px;padding:9px 12px}#laeuft b{color:#7fe0b0}
@@ -685,6 +745,9 @@ summary i{font-style:normal;font-weight:400;font-size:13px;color:var(--leise);ma
 .serie{background:var(--innen);margin:6px 0;padding:0 12px}.serie details{background:#272d39}.serie .z{border-color:#363e4d}
 .serie>summary{flex-wrap:wrap}.serie>summary>span{flex:1;min-width:0}.serie>summary i{margin:0}.balken{flex:0 0 100%;height:4px;border-radius:4px;background:#333b49;overflow:hidden}
 .balken u{display:block;height:100%;background:var(--gruen)}.fehlt{color:var(--rot)}.fertig{color:var(--gruen)}.weg{display:none}
+.anbieter{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;background:var(--innen);border-radius:12px;padding:10px 14px;margin:6px 0}.anbieter b{flex:1}
+.anbieter span{font-size:14px}.anbieter .m{font-size:11px;margin:0}.voll{background:var(--rot)!important}
+@media(max-width:1199px){#plan{max-height:70vh;overflow-y:auto}}
 @media(min-width:800px){main{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#links{grid-column:1}#mitte{grid-column:1}#rechts{grid-column:2;grid-row:1/span 2}}
 @media(min-width:1200px){body{height:100vh;display:flex;flex-direction:column;padding:20px 24px 0}
 main{flex:1;min-height:0;width:100%;max-width:1900px;margin:0 auto;grid-template-columns:minmax(0,5fr) minmax(0,4fr) minmax(0,5fr)}h1{width:100%;max-width:1900px;margin:0 auto 16px}
@@ -766,29 +829,45 @@ def by_day(entries, why):
         days.setdefault(entry["zeit"][:6], []).append(entry)
     names = {time.strftime("%d.%m.", time.localtime(time.time() - 86400 * i)): n for i, n in ((1, "Gestern"), (0, "Heute"))}
     return "".join(fold(names.get(day, day), len(some), "".join(line(
-        entry["titel"], "%s Uhr · %s · %s s" % (entry["zeit"][7:], why(entry), str(entry["sekunden"]).replace(".", ",")),
+        entry["titel"], "%s Uhr · %s · %s s" % (entry["zeit"][7:], why(entry) + (" · " + PROVIDERS.get(entry["von"], entry["von"]) if entry.get("von") else ""),
+                                       str(entry["sekunden"]).replace(".", ",")),
         "<span class='m%s'>%s</span>" % (" w" if entry["ergebnis"] in ("geladen", "schon da") else " n", e(entry["sprache"].upper())))
         for entry in some), open_=i == 0) for i, (day, some) in enumerate(days.items())) or "<p>Noch nichts.</p>"
 
+def show_limits(loaded):
+    """Je Anbieter, was er heute hergab und ob er noch etwas hergibt."""
+    try:
+        found = providers()
+    except Problem:
+        return "<p>Bazarr antwortet nicht</p>"
+    counts, rows = {}, []
+    for entry in loaded:
+        # Bis zum 28.12.2026 gab es nur OpenSubtitles, da stand der Anbieter nicht dabei.
+        by = entry.get("von") or "opensubtitlescom"
+        counts[by] = counts.get(by, 0) + 1
+    for name, free in found.items():
+        number, most, full = counts.get(name, 0), LIMITS.get(name), "LimitExceeded" in str(free)
+        share = 100 if full else min(100, 100 * number // most) if most else 0
+        rows.append("<div class=anbieter><b>%s</b><span>%s</span><span class='m %s'>%s</span><div class=balken><u class='%s' style='width:%d%%'></u></div></div>" % (
+            e(PROVIDERS.get(name, name)), "%d von %d" % (number, most) if most else "%d geladen" % number,
+            "e" if free is True else "n", "frei" if free is True else "am Limit" if full else "macht Pause", "voll" if full else "", share))
+    return "<h3>Tageslimit</h3>" + ("".join(rows) or "<p>In Bazarr ist kein Anbieter eingeschaltet.</p>")
+
 def show_state():
     state, today = read_state(), time.strftime("%d.%m.")
-    try:
-        limit = "erreicht" if limit_reached() else "noch frei"
-    except Problem:
-        limit = "Bazarr antwortet nicht"
     loaded = [entry for entry in state["liste"] if entry["ergebnis"] == "geladen" and entry["zeit"].startswith(today)]
     asked = sum(entry["grund"] == "Anfrage" for entry in loaded)
     tile = lambda head, text: "<div><span>%s</span><b>%s</b></div>" % (e(head), e(text))
-    return ("<div class=kacheln>" + tile("Heute geladen", len(loaded)) + tile("Tageslimit", limit)
-            + tile("Nächster Lauf", AT + " Uhr") + tile("Davon angefragt", asked) + "</div>"
+    return ("<div class=kacheln>" + tile("Heute geladen", len(loaded)) + tile("Davon angefragt", asked) + tile("Nächster Lauf", AT) + "</div>"
+            + show_limits(loaded)
             + ("<p id=laeuft><b>Es wird gerade geladen …</b></p>" if evening_lock.locked() else "")
             + "<p>Letzter Lauf: %s<br>Letzte Wiedergabe, die Plex gemeldet hat: %s</p>" % (
                 e(state["abend"] or "noch nie"), e(state["plex"] or "noch nie")))
 
 def show_plan():
-    """Die nächsten zwanzig, so viele gehen etwa an einem Tag."""
+    """Die nächsten hundert. Für einen Abend reicht das, nicht zu allem gibt es etwas."""
     rows = [line("%d. %s" % (i, video.title), why, "<span class='m w'>%s</span>" % e(language.upper()))
-            for i, (_, video, language, why) in enumerate(itertools.islice(coming_up(read_state()), 20), 1)]
+            for i, (_, video, language, why) in enumerate(itertools.islice(coming_up(read_state()), 100), 1)]
     return "".join(rows) or "<p>Es ist alles geladen.</p>"
 
 def show_library():
@@ -919,7 +998,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.reply(200, on_request(wanted), "application/x-subrip; charset=utf-8")
         except Problem as e:
-            self.reply({"limit": 429, "bazarr": 502}.get(str(e), 404), str(e))
+            self.reply({"limit": 429, "pause": 502, "bazarr": 502}.get(str(e), 404), str(e))
 
     def log_message(self, *args):
         pass

@@ -446,6 +446,11 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   Die erkennt man oft nur am Namen der Spur, und der steht nur in Bazarrs
   Datenbank (`/bazarr-db`, nur lesen). Fehlt sie, zählen nur Dateien.
   Von den auf Vorrat geladenen erfährt Plex über Bazarr (Settings → Plex).
+  Mehrere Anbieter (OpenSubtitles, SubDL): Es geht weiter, bis keiner mehr etwas
+  hergibt, höchstens 300 Suchen am Abend. Die 7 Tage Ruhe gelten nur, wenn alle
+  Anbieter gesucht haben. Hat ein geladener Untertitel weniger als zwei Zeilen in
+  drei Minuten, ist er wohl ein nicht gekennzeichneter erzwungener: Bazarr löscht
+  und sperrt ihn, und der nächstbeste kommt dran, höchstens zwei.
   Was angefangen ist, meldet ein Plex-Webhook (`/plex`), von zu Hause und
   unterwegs. Die Seite auf Port 8097 zeigt, was als Nächstes dran ist, die
   Verläufe und alles auf dem Server mit Sprachen. Eine neue Fassung von
