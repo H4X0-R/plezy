@@ -198,6 +198,27 @@ void main() {
     await tester.pump();
     expect(find.text(t.serverTasks.title), findsNothing);
   });
+
+  testWidgets('general tasks lead and every row keeps an equally long line', (tester) async {
+    final transport = _ControlledActivitiesClient();
+    final harness = await _pumpActivitiesHarness(tester, transport);
+    transport.completeRaw(0, [
+      {'uuid': 'a', 'title': 'Scanning', 'subtitle': 'Shows', 'progress': -1, 'cancellable': false},
+      {'uuid': 'b', 'title': 'Scheduled tasks', 'subtitle': '', 'progress': 0, 'cancellable': true},
+      {'uuid': 'c', 'title': 'Generating thumbnails ' * 6, 'subtitle': 'Episode ' * 20, 'progress': 42},
+    ]);
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(tester.getTopLeft(find.text('Scheduled tasks')).dy, lessThan(tester.getTopLeft(find.text('Scanning')).dy));
+    final lines = find.byType(LinearProgressIndicator);
+    expect(tester.widgetList<LinearProgressIndicator>(lines).map((line) => line.value), [0, 0, 0.42]);
+    expect({for (var i = 0; i < 3; i++) tester.getSize(lines.at(i)).width}, hasLength(1));
+
+    harness.buttonKey.currentState!.togglePanel();
+    await tester.pump();
+  });
 }
 
 class _ActivitiesHarness {
@@ -281,6 +302,15 @@ class _ControlledActivitiesClient extends http.BaseClient {
     return pending.response.future.whenComplete(() {
       activeActivityGets--;
     });
+  }
+
+  void completeRaw(int requestIndex, List<Map<String, dynamic>> activities) {
+    final pending = activityRequests[requestIndex];
+    pending.response.complete(
+      _response(pending.request, {
+        'MediaContainer': {'Activity': activities},
+      }),
+    );
   }
 
   void completeActivities(int requestIndex, List<String> titles, {bool cancellable = false}) {

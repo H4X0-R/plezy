@@ -45,7 +45,7 @@ class _PanelData {
 }
 
 class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
-  static const double _panelWidth = 320;
+  static const double _panelWidth = 360;
   static const double _panelMargin = 8;
 
   final _buttonKey = GlobalKey();
@@ -257,7 +257,7 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
           mainAxisSize: .min,
           crossAxisAlignment: .stretch,
           children: [
-            _buildPanelHeader(context),
+            _buildPanelHeader(context, data),
             Divider(height: 1, color: theme.dividerColor),
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 360),
@@ -269,15 +269,24 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
     );
   }
 
-  Widget _buildPanelHeader(BuildContext context) {
+  Widget _buildPanelHeader(BuildContext context, _PanelData data) {
     final theme = Theme.of(context);
+    final count = data.results.fold<int>(0, (sum, result) => sum + result.activities.length);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Row(
         children: [
           AppIcon(Symbols.monitor_heart_rounded, size: 18, color: theme.colorScheme.onSurface),
           const SizedBox(width: 8),
-          Text(t.serverTasks.title, style: theme.textTheme.titleSmall?.copyWith(fontWeight: .bold)),
+          Expanded(
+            child: Text(
+              t.serverTasks.title,
+              style: theme.textTheme.titleSmall?.copyWith(fontWeight: .bold),
+              maxLines: 1,
+              overflow: .ellipsis,
+            ),
+          ),
+          if (count > 0) Text('$count', style: theme.textTheme.titleSmall?.copyWith(color: tokens(context).textMuted)),
         ],
       ),
     );
@@ -325,94 +334,97 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
       );
     }
 
-    return Column(
-      crossAxisAlignment: .stretch,
-      children: [
-        for (final result in data.results)
-          if (result.activities.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: Row(
-                children: [
-                  Text(
-                    result.serverName.toUpperCase(),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurface.withValues(alpha: 0.45),
-                      letterSpacing: 0.8,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                    decoration: BoxDecoration(color: tokens(context).text, borderRadius: BorderRadius.circular(10)),
-                    child: Text(
-                      '${result.activities.length}',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: tokens(context).bg,
-                        letterSpacing: 0,
-                        fontWeight: .bold,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            for (final activity in result.activities) _buildActivityTile(context, ServerId(result.serverId), activity),
-          ],
-        const SizedBox(height: 8),
-      ],
-    );
-  }
-
-  Widget _buildActivityTile(BuildContext context, ServerId serverId, PlexActivity activity) {
-    final theme = Theme.of(context);
+    final busy = data.results.where((r) => r.activities.isNotEmpty).toList();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
-      child: Row(
-        crossAxisAlignment: .start,
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        crossAxisAlignment: .stretch,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: .start,
-              children: [
-                Text(
-                  activity.title,
-                  style: theme.textTheme.bodySmall?.copyWith(fontWeight: .w500),
+          for (final result in busy) ...[
+            // With a single server its name says nothing.
+            if (busy.length > 1)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Text(
+                  result.serverName,
+                  style: theme.textTheme.labelMedium?.copyWith(color: tokens(context).textMuted),
                   maxLines: 1,
                   overflow: .ellipsis,
                 ),
-                if (activity.subtitle != null) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    activity.subtitle!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
-                    ),
-                    maxLines: 1,
-                    overflow: .ellipsis,
-                  ),
-                ],
-                const SizedBox(height: 6),
-                LinearProgressIndicator(
-                  value: activity.progress / 100.0,
-                  borderRadius: BorderRadius.circular(4),
-                  minHeight: 4,
-                ),
-              ],
-            ),
-          ),
-          if (activity.cancellable)
-            // Keyboard/D-pad target with visible focus chrome; the inner
-            // IconButton keeps the pointer path (see FocusableButton).
-            FocusableButton(
-              onPressed: () => _cancelActivity(serverId, activity.uuid),
-              child: IconButton(
-                icon: AppIcon(Symbols.close_rounded, size: 16, color: theme.colorScheme.onSurface),
-                onPressed: () => _cancelActivity(serverId, activity.uuid),
-                visualDensity: VisualDensity.compact,
-                tooltip: t.common.cancel,
               ),
-            ),
+            for (final activity in _generalFirst(result.activities))
+              _buildActivityTile(context, ServerId(result.serverId), activity),
+          ],
+        ],
+      ),
+    );
+  }
+
+  static bool _hasDetail(PlexActivity activity) => activity.subtitle?.trim().isNotEmpty ?? false;
+
+  /// Plex lists the umbrella entry ("Scheduled tasks") somewhere between the
+  /// jobs it runs. Entries without a detail line lead, the rest keep their order.
+  static List<PlexActivity> _generalFirst(List<PlexActivity> activities) => [
+    ...activities.where((a) => !_hasDetail(a)),
+    ...activities.where(_hasDetail),
+  ];
+
+  Widget _buildActivityTile(BuildContext context, ServerId serverId, PlexActivity activity) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Column(
+        crossAxisAlignment: .stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: .start,
+                  children: [
+                    Text(
+                      activity.title,
+                      style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurface, fontWeight: .w500),
+                      maxLines: 2,
+                      overflow: .ellipsis,
+                    ),
+                    if (_hasDetail(activity))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          activity.subtitle!,
+                          style: theme.textTheme.bodySmall?.copyWith(color: tokens(context).textMuted),
+                          maxLines: 2,
+                          overflow: .ellipsis,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (activity.cancellable)
+                // Keyboard/D-pad target with visible focus chrome; the inner
+                // IconButton keeps the pointer path (see FocusableButton).
+                FocusableButton(
+                  onPressed: () => _cancelActivity(serverId, activity.uuid),
+                  child: IconButton(
+                    icon: AppIcon(Symbols.close_rounded, size: 16, color: colors.onSurface),
+                    onPressed: () => _cancelActivity(serverId, activity.uuid),
+                    visualDensity: VisualDensity.compact,
+                    tooltip: t.common.cancel,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          // Plex reports -1 while it cannot tell the progress: the track stays
+          // visible, so every row ends in the same line.
+          LinearProgressIndicator(
+            value: activity.progress.clamp(0, 100) / 100,
+            borderRadius: BorderRadius.circular(4),
+            backgroundColor: colors.onSurface.withValues(alpha: 0.16),
+            minHeight: 4,
+          ),
         ],
       ),
     );
