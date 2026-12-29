@@ -43,7 +43,7 @@ def read_state():
     except (OSError, ValueError):
         state = {}
     for key, empty in (("serien", {}), ("filme", {}), ("sprachen", {}), ("wahl", {}),
-                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {}), ("hand", {})):
+                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {}), ("hand", {}), ("getauscht", {})):
         state.setdefault(key, empty)
     # Bis Ende 2026 stand die Sprache bei der Serie.
     for key, seen in state["serien"].items():
@@ -505,7 +505,7 @@ def with_step(lines, offsets, doubt=None, around=None):
 
 def put(video, language, path, lines):
     """Ersetzt die Datei über Bazarr, wie ein Untertitel, den jemand hochlädt."""
-    hi = next((bool(s.get("hi")) for s in subtitles(video, language) if s["path"] == path), False)
+    hi = next((bool(s.get("hi")) for s in subtitles(video, language) if s["path"] == path), path.lower().endswith(".hi.srt"))
     ids = {"radarrid": video.id} if video.kind == "movie" else {"seriesid": video.series["sonarrSeriesId"], "episodeid": video.id}
     mark, body = "plezy" + os.urandom(12).hex(), b""
     for key, value in {**ids, "language": language, "forced": "false", "hi": str(hi).lower()}.items():
@@ -529,7 +529,8 @@ def put(video, language, path, lines):
 def sound_check(video, language, path, stop):
     """Grob und schnell, ob die Datei zum Ton passt: im Ganzen und in Stücken von
     acht Minuten. passt, daneben, unklar oder None, dazu was gemessen wurde und
-    der Versatz, wenn überall derselbe fehlt."""
+    der Versatz, wenn überall derselbe fehlt, oder "fremd", wenn die Datei
+    nirgends zu diesem Video passt."""
     stream = next(iter(own_sound(video, language, path)), "")
     track, lines = int(stream[2:]) if stream else None, lines_of(path)
     if len(lines) < 30:
@@ -550,15 +551,18 @@ def sound_check(video, language, path, stop):
                                                        " ".join("%+.1f(%.1f)" % vote[2:] for vote in votes))
     # Eine halbe Sekunde merkt niemand, auch LAPSE teilt manchmal wegen weniger.
     right = max(map(abs, whole.get("offsets") or [whole["offset_ms"]])) <= 700 and abs(whole["ratio"] - 1) < 0.001
+    # Über eine Minute daneben und auch in Stücken nirgends Einigkeit.
+    foreign = "fremd" if (whole["verdict"] == "nothing" and abs(whole["offset_ms"]) > 60000 and len(votes) >= 5
+                          and sum(abs(vote[2]) <= 60 for vote in votes) * 2 < len(votes)) else None
     if found and max(map(abs, found[0])) > 0.7 or whole["verdict"] == "solid" and not right:
         near = [vote[2] for vote in votes if abs(vote[2]) <= 60]
         same = whole["verdict"] == "solid" and whole.get("parts") == 1 and abs(whole["ratio"] - 1) < 0.001 and len(near) >= 5
         middle = whole["offset_ms"] / 1000
-        return "daneben", said, middle if same and all(abs(one - middle) <= 0.25 for one in near) else None
+        return "daneben", said, middle if same and all(abs(one - middle) <= 0.25 for one in near) else foreign
     # LAPSE sucht eine Viertelstunde in beide Richtungen. Landet es im Ganzen und
     # in einem Stück bei null, ist das kein Zufall, auch wenn es sich nicht festlegt.
     agreed = right and any(abs(vote[2]) <= 0.7 for vote in votes)
-    return "passt" if found or whole["verdict"] == "solid" or agreed else "unklar", said, None
+    return "passt" if found or whole["verdict"] == "solid" or agreed else "unklar", said, foreign
 
 # Von selbst ------------------------------------------------------------
 # Alles Neue gleich nach dem Laden, der Bestand nachts: erst die schnelle Prüfung,
@@ -566,12 +570,16 @@ def sound_check(video, language, path, stop):
 
 sound_lock, just_loaded, quitting, trouble = threading.Lock(), [], [], {}
 # Steigt, wenn die Prüfung besser wird. Was vorher unklar blieb, kommt dann noch einmal dran.
-RULES = 3
+RULES = 4
 # Der Knopf auf der Übersicht: anhalten, was gerade läuft, und den Schreiber wecken.
 halt, nudge = [], threading.Event()
 
+def today():
+    return time.strftime("%d.%m.")
+
 def still_open(entry, now_there):
-    return entry.get("datei") != now_there or entry["ergebnis"] == "unklar" and entry.get("regeln", 1) < RULES
+    return entry.get("datei") != now_there or entry["ergebnis"] == "unklar" and (
+        entry.get("regeln", 1) < RULES or entry.get("erneut", today()) != today())
 
 def next_night():
     """Wann das Fenster das nächste Mal beginnt."""
@@ -599,9 +607,11 @@ def file_of(video, path):
     """Woran zu sehen ist, dass Video und Untertitel noch dieselben sind."""
     return name_of(video.row["path"]) + " | " + name_of(path)
 
-def keep(video, language, path, result, said=""):
+def keep(video, language, path, result, said="", again=False):
     entry = {"titel": "%s %s" % (video.title, language.upper()), "datei": file_of(video, path),
              "wann": time.strftime("%d.%m. %H:%M"), "ergebnis": result, "genau": said, "regeln": RULES}
+    if again:
+        entry["erneut"] = today()
     change_state(lambda s: s["passt"].__setitem__(key_of(video, language), entry))
     to_check["wann"] = 0
 
@@ -624,6 +634,55 @@ def unchecked(state):
                     if still_open(state["passt"].get(key_of(video, language), {}), file_of(video, subtitle["path"])):
                         yield video, language, subtitle["path"]
 
+def kept_file(key):
+    return os.path.join(DATA, "gesichert-%s.json" % key.replace(" ", "-"))
+
+def swap(video, language, path):
+    """Der Untertitel gehört nicht zu diesem Video: holt die nächste Fassung, die
+    dann von selbst geprüft wird. Gibt es keine, kommt die erste zurück. Nach
+    vier Versuchen bleibt die letzte. Gibt True
+    nach einem Tausch, False, wenn es keine mehr gibt, und None, wenn ein
+    Anbieter erst morgen wieder etwas hergibt."""
+    key, row = key_of(video, language), origin(video, language, path)
+    before = read_state()["getauscht"].get(key, {"weg": []})
+    if not row.get("subs_id") or len(before["weg"]) >= 4:
+        return False
+    fresh_one, store = row["subs_id"] not in before["weg"], kept_file(key)
+    # Erst sichern, dann löschen.
+    if not os.path.exists(store):
+        with open(store + ".neu", "w", encoding="utf-8") as f:
+            json.dump({"pfad": path, "zeilen": lines_of(path)}, f, ensure_ascii=False)
+        os.replace(store + ".neu", store)
+    change_state(lambda s: s["getauscht"].__setitem__(key, {"weg": before["weg"] + [row["subs_id"]] * fresh_one}))
+    step("Gehört nicht zu diesem Video, sucht eine andere Fassung")
+    try:
+        refuse(video, language, path, row) if fresh_one else drop(video, language, path)
+        video.again()
+        load(video, language)
+        return True
+    except Exception as e:
+        print("Keine andere Fassung:", video.title, language, repr(e), flush=True)
+        sure = getattr(e, "sure", False)
+    with open(store, encoding="utf-8") as f:
+        first = json.load(f)
+    for _ in range(3):
+        try:
+            if put(video, language, first["pfad"], [tuple(line) for line in first["zeilen"]]):
+                break
+        except (Problem, OSError) as e:
+            print("Kam nicht zurück, liegt in", store, repr(e), flush=True)
+        time.sleep(10)
+    video.again()
+    library_kept[0] = 0
+    return False if sure else None
+
+def forget_swap(key):
+    """Jetzt passt es, die erste Fassung braucht niemand mehr."""
+    if key in read_state()["getauscht"]:
+        change_state(lambda s: s["getauscht"].pop(key, None))
+        if os.path.exists(kept_file(key)):
+            os.remove(kept_file(key))
+
 def look_after(video, language, path):
     """Prüft eine Datei und richtet sie aus, wenn es nötig ist."""
     stop = lambda: bool(wishes or quitting or halt or evening_lock.locked())
@@ -642,16 +701,25 @@ def look_after(video, language, path):
     if result == "daneben":
         start = time.monotonic()
         tried_with.clear()
-        if same is not None:
+        if same not in (None, "fremd"):
             step("Verschiebt alles um %s s" % ("%+.1f" % same).replace(".", ","))
-        told = same is not None and move_all(video, language, path, same) or match_parts(video, language, path, stop)
+        told = same not in (None, "fremd") and move_all(video, language, path, same) or match_parts(video, language, path, stop)
         if told.startswith(("unsicher", "passt")) and stop() or told.startswith(("abgebrochen", "LAPSE")):
             return
         result = "ausgerichtet" if told.endswith((" s", "verschoben")) else "passt" if told.startswith("passt") else "unklar"
         entry = {"wann": time.strftime("%d.%m. %H:%M"), "ergebnis": told, "sekunden": round(time.monotonic() - start), "genau": list(tried_with)}
         change_state(lambda s: s["ton"].__setitem__(title, entry))
         finished(title, "Ton: " + told)
-    keep(video, language, path, result, said)
+    again = False
+    if result == "unklar" and same == "fremd":
+        done = swap(video, language, path)
+        if done:
+            finished(title, "passte nicht zum Video, andere Fassung geladen")
+            return print("Getauscht:", title, said, flush=True)
+        path, again = next((s["path"] for s in subtitles(video, language)), path), done is None
+    elif result != "unklar":
+        forget_swap(key_of(video, language))
+    keep(video, language, path, result, said, again)
     print("Ton:", title, result, said, flush=True)
 
 def sound_clerk():
