@@ -570,6 +570,7 @@ def keep(video, language, path, result, said=""):
     entry = {"titel": "%s %s" % (video.title, language.upper()), "datei": file_of(video, path),
              "wann": time.strftime("%d.%m. %H:%M"), "ergebnis": result, "genau": said}
     change_state(lambda s: s["passt"].__setitem__(key_of(video, language), entry))
+    to_check["wann"] = 0
 
 def unchecked(state):
     """Was noch niemand am Ton geprüft hat: angefangene Serien zuerst, ab der letzten Folge."""
@@ -1660,14 +1661,38 @@ def show_limits(loaded, entries):
             else show_windows(entries) if name == "subsource" else ""))
     return "<h3>Tageslimit</h3>" + ("".join(rows) or "<p>In Bazarr ist kein Anbieter eingeschaltet.</p>")
 
+# Wie viele Dateien da sind und wie viele davon noch zu prüfen. Zählen dauert
+# etwas, deshalb nebenher und höchstens alle 20 Sekunden.
+to_check = {"wann": 0, "offen": None, "alle": 0, "laeuft": False}
+
+def count_open():
+    try:
+        state = read_state()
+        every = sum(1 for _ in unchecked({**state, "passt": {}}))
+        to_check.update(offen=sum(1 for _ in unchecked(state)), alle=every)
+    except Exception as e:
+        print("Nicht gezählt:", repr(e), flush=True)
+    finally:
+        to_check.update(wann=time.time(), laeuft=False)
+
 def show_sound(state):
-    counts = collections.Counter(entry["ergebnis"] for entry in state["passt"].values())
-    if not counts and not just_loaded:
+    if not lapse_on():
         return ""
+    if time.time() - to_check["wann"] > 20 and not to_check["laeuft"]:
+        to_check["laeuft"] = True
+        threading.Thread(target=count_open, daemon=True).start()
+    if to_check["offen"] is None:
+        return "<h3>Prüfung am Ton</h3><p>Wird gezählt …</p>"
+    left, every = to_check["offen"], to_check["alle"]
+    counts = collections.Counter(entry["ergebnis"] for entry in state["passt"].values())
     unsure = sorted((entry["titel"] for entry in state["passt"].values() if entry["ergebnis"] == "unklar"), key=str.casefold)
-    return "<p>Am Ton geprüft: %d, davon %d ausgerichtet, %d unklar%s%s</p>" % (
-        sum(counts.values()), counts["ausgerichtet"], counts["unklar"], ", %d neue warten" % len(just_loaded) if just_loaded else "",
-        "<br><small>Unklar, unverändert: %s</small>" % e(", ".join(unsure[:8]) + (" …" if len(unsure) > 8 else "")) if unsure else "")
+    now = NIGHT[0] <= time.localtime().tm_hour < NIGHT[1]
+    return ("<h3>Prüfung am Ton</h3><div class=anbieter><b>%s</b><span>%d von %d geprüft</span><div class=balken><u style='width:%d%%'></u></div>"
+            "<small style='flex:1 1 100%%'>%s</small></div>") % (
+        "Alles geprüft" if not left else "Noch %d" % left, every - left, every, 100 * (every - left) // every if every else 100,
+        e(" · ".join(["%d passten" % counts["passt"], "%d ausgerichtet" % counts["ausgerichtet"], "%d unklar" % counts["unklar"]]
+                     + ([] if not left else ["läuft bis %d Uhr" % NIGHT[1] if now else "weiter um %d Uhr" % NIGHT[0]])))
+        + ("<br>Unklar, unverändert: " + e(", ".join(unsure[:8]) + (" …" if len(unsure) > 8 else "")) if unsure else ""))
 
 def show_live():
     """Der grüne Kasten, solange gesucht, geladen oder abgeglichen wird."""
@@ -1695,13 +1720,13 @@ def show_state():
     asked = sum(entry["grund"] == "Anfrage" for entry in loaded)
     tile = lambda head, text: "<div><span>%s</span><b>%s</b></div>" % (e(head), e(text))
     return ("<div class=kacheln>" + tile("Heute geladen", len(loaded)) + tile("Davon angefragt", asked) + tile("Nächster Lauf", AT) + "</div>"
-            + show_limits(loaded, state["liste"])
+            + show_limits(loaded, state["liste"]) + show_sound(state)
             + show_live() + ("<ul id=fertig>%s</ul>" % "".join("<li><small>%s</small> %s <span>%s</span></li>" % (e(at), e(title), e(result))
                                                              for _, at, title, result in just_done) if just_done else "")
             + ("<p>Per Knopf: %s</p>" % e(state["knopf"]) if state["knopf"] else "")
             + ("<p>Tempo der vorhandenen Untertitel (Videos mit 25 Bildern/s): %d geprüft, %d umgerechnet</p>" % (
                 len(state["tempo"]["geprueft"]), len(state["tempo"]["umgerechnet"])) if state["tempo"].get("geprueft") else "")
-            + show_sound(state) + "<p>Letzter Lauf: %s<br>Letzte Wiedergabe, die Plex gemeldet hat: %s</p>" % (
+            + "<p>Letzter Lauf: %s<br>Letzte Wiedergabe, die Plex gemeldet hat: %s</p>" % (
                 e(state["abend"] or "noch nie"), e(state["plex"] or "noch nie")))
 
 def show_plan():
