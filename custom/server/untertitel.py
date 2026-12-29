@@ -572,7 +572,7 @@ def sound_check(video, language, path, stop):
 
 sound_lock, just_loaded, quitting, trouble = threading.Lock(), [], [], {}
 # Steigt, wenn die Prüfung besser wird. Was vorher unklar blieb, kommt dann noch einmal dran.
-RULES = 8
+RULES = 9
 # Der Knopf auf der Übersicht: anhalten, was gerade läuft, und den Schreiber wecken.
 halt, nudge = [], threading.Event()
 
@@ -746,7 +746,9 @@ def look_after(video, language, path):
         if stop():
             return
     if really:
-        # Der Untertitel stimmt, das Video heißt nur falsch.
+        # Der Untertitel stimmt, das Video heißt nur falsch. Ob es jemand
+        # umbenannt hat, zeigt die nächste Nacht: Die Namen sind danach dieselben.
+        again = True
         forget_swap(key_of(video, language))
         finished(title, "das Video ist in Wirklichkeit " + really)
     elif result == "unklar" and same == "fremd":
