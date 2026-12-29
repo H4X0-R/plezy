@@ -581,7 +581,7 @@ def sound_check(video, language, path, stop):
 
 sound_lock, just_loaded, quitting, trouble = threading.Lock(), [], [], {}
 # Steigt, wenn die Prüfung besser wird. Was vorher unklar blieb, kommt dann noch einmal dran.
-RULES = 12
+RULES = 13
 # Der Knopf auf der Übersicht: anhalten, was gerade läuft, und den Schreiber wecken.
 halt, nudge = [], threading.Event()
 
@@ -704,7 +704,7 @@ def take_over(video, language, path, really, lines):
     step("Nimmt den Untertitel von " + really)
     if not put(video, language, path, lines):
         return False
-    change_state(lambda s: (s["vertauscht"].__setitem__(key, {"titel": "%s %s" % (video.title, language.upper()), "von": really}), s["passt"].pop(key, None)))
+    change_state(lambda s: (s["vertauscht"].__setitem__(key, {"titel": "%s %s" % (video.title, language.upper()), "von": really, "wann": today()}), s["passt"].pop(key, None)))
     return True
 
 def kept_file(key):
@@ -886,6 +886,14 @@ def move_all(video, language, path, offset):
         return "abgebrochen, unverändert"
     return ("%+.1f s" % offset).replace(".", ",") if put(video, language, path, moved) else "ließ sich nicht speichern"
 
+def pace_of(told):
+    """Womit die Zeiten malzunehmen sind, wenn der Untertitel für eine andere
+    Bildrate gemacht ist, sonst 1. Schnitte verfälschen, was LAPSE misst, ein wenig."""
+    if told.get("verdict") != "solid" or abs(told["ratio"] - 1) < 0.025:
+        return 1
+    near = min((23.976 / 25, 25 / 23.976), key=lambda one: abs(told["ratio"] / one - 1))
+    return near if abs(told["ratio"] / near - 1) < 0.012 else 1
+
 def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
     """Misst mit LAPSE stückweise und verschiebt jeden Abschnitt für sich. In einem
     Stück gemessen streckt LAPSE lieber die ganze Datei. Geschrieben wird nur, wenn
@@ -900,6 +908,11 @@ def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
     if before.get("error"):
         tried_with.append("LAPSE: " + str(before["error"])[:200])
         return "LAPSE antwortet nicht, unverändert"
+    # Im falschen Tempo passt kein Stück, also erst umrechnen, dann messen.
+    pace_here, original = pace_of(before), lines
+    if pace_here != 1:
+        tried_with.append("Tempo %.4f, gerechnet mit %.4f" % (before["ratio"], pace_here))
+        lines = [(a * pace_here, b * pace_here, text) for a, b, text in lines]
 
     known, last = {}, []
 
@@ -1000,7 +1013,7 @@ def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
     starts = [i for i in range(len(lines)) if not i or abs(offsets[i] - offsets[i - 1]) > 0.05]
     said = ["ab %d:%02d %+.1f s" % (lines[i][0] // 60, lines[i][0] % 60, offsets[i]) for i in starts]
     tried_with.append(", ".join(said))
-    if max(map(abs, offsets)) < 0.4:
+    if max(map(abs, offsets)) < 0.4 and pace_here == 1:
         return "passt schon"
     step("Prüft das Ergebnis" + where)
     after = ask_lapse(video, track, moved)
@@ -1011,11 +1024,11 @@ def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
         # Fast richtig und nicht besser hinzubekommen: so lassen.
         return "passt, unverändert" if is_near(before) and max(map(abs, offsets)) <= 1 else "unsicher, unverändert"
     step("Speichert")
-    if lines_of(path) != lines:
+    if lines_of(path) != original:
         return "abgebrochen, unverändert"
     if not put(video, language, path, moved):
         return "ließ sich nicht speichern"
-    return "%d Abschnitte einzeln verschoben" % len(starts) if len(starts) > 1 else ("%+.1f s" % offsets[0]).replace(".", ",")
+    return ("Tempo umgerechnet, " if pace_here != 1 else "") + ("%d Abschnitte einzeln verschoben" % len(starts) if len(starts) > 1 else ("%+.1f s" % offsets[0]).replace(".", ","))
 
 def fit_pace(video, language, path):
     """Ein Untertitel für 23,976 Bilder pro Sekunde läuft bei einem Video mit 25
@@ -1936,6 +1949,7 @@ def show_sound(state):
     if to_check["offen"] is None:
         return "<h3>Prüfung am Ton</h3><p>Wird gezählt …</p>"
     left, every = to_check["offen"], to_check["alle"]
+    swapped = [one for one in state["vertauscht"].values() if one.get("wann") == today()][-8:]
     judged = [entry for entry in state["passt"].values() if not still_open(entry, entry["datei"])]
     counts = collections.Counter(entry["ergebnis"] for entry in judged)
     unsure = sorted((entry["titel"] + (" (Video ist %s)" % entry["folge"] if entry.get("folge") else "") for entry in judged if entry["ergebnis"] == "unklar"), key=str.casefold)
@@ -1947,7 +1961,7 @@ def show_sound(state):
         "Alles geprüft" if not left else "Noch %d" % left, every - left, every, press, 100 * (every - left) // every if every else 100,
         e(" · ".join(["%d passten" % counts["passt"], "%d ausgerichtet" % counts["ausgerichtet"], "%d unklar" % counts["unklar"]]
                      + ([] if not left else ["läuft, bis alles geprüft ist" if hand else "läuft bis %d Uhr" % NIGHT[1] if now else "startet um %d Uhr von selbst" % NIGHT[0]])))
-        + ("<br>Folge falsch nummeriert, Untertitel passend getauscht: " + e(", ".join("%s (ist wohl %s)" % (one["titel"], one["von"]) for one in list(state["vertauscht"].values())[-8:])) if state["vertauscht"] else "")
+        + ("<br>Folge falsch nummeriert, Untertitel passend getauscht: " + e(", ".join("%s (ist wohl %s)" % (one["titel"], one["von"]) for one in swapped)) if swapped else "")
         + ("<br>Unklar, unverändert: " + e(", ".join(unsure[:8]) + (" …" if len(unsure) > 8 else "")) if unsure else ""))
 
 def show_live():
