@@ -43,7 +43,7 @@ def read_state():
     except (OSError, ValueError):
         state = {}
     for key, empty in (("serien", {}), ("filme", {}), ("sprachen", {}), ("wahl", {}),
-                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {})):
+                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {}), ("hand", {})):
         state.setdefault(key, empty)
     # Bis Ende 2026 stand die Sprache bei der Serie.
     for key, seen in state["serien"].items():
@@ -528,20 +528,21 @@ def put(video, language, path, lines):
 
 def sound_check(video, language, path, stop):
     """Grob und schnell, ob die Datei zum Ton passt: im Ganzen und in Stücken von
-    acht Minuten. passt, daneben, unklar oder None, dazu was gemessen wurde."""
+    acht Minuten. passt, daneben, unklar oder None, dazu was gemessen wurde und
+    der Versatz, wenn überall derselbe fehlt."""
     stream = next(iter(own_sound(video, language, path)), "")
     track, lines = int(stream[2:]) if stream else None, lines_of(path)
     if len(lines) < 30:
-        return "unklar", "zu wenig Zeilen"
+        return "unklar", "zu wenig Zeilen", None
     whole = ask_lapse(video, track, lines)
     if whole.get("error"):
-        return None, str(whole["error"])[:200]
+        return None, str(whole["error"])[:200], None
     pieces = [[line for line in lines if at <= line[0] < at + 480] for at in range(0, int(lines[-1][0]), 240)]
     pieces = [piece for piece in pieces if len(piece) >= 20]
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         answers = list(pool.map(lambda piece: {} if stop() else ask_lapse(video, track, piece), pieces))
     if stop():
-        return None, "unterbrochen"
+        return None, "unterbrochen", None
     votes = [(piece[0][0], piece[-1][1], told["offset_ms"] / 1000, told["sigma"]) for piece, told in zip(pieces, answers)
              if told.get("sigma") and told.get("ratio") == 1 and told.get("parts") == 1]
     found = steps_in(lines, votes)
@@ -550,14 +551,46 @@ def sound_check(video, language, path, stop):
     # Eine halbe Sekunde merkt niemand, auch LAPSE teilt manchmal wegen weniger.
     right = max(map(abs, whole.get("offsets") or [whole["offset_ms"]])) <= 700 and abs(whole["ratio"] - 1) < 0.001
     if found and max(map(abs, found[0])) > 0.7 or whole["verdict"] == "solid" and not right:
-        return "daneben", said
-    return "passt" if found or whole["verdict"] == "solid" else "unklar", said
+        near = [vote[2] for vote in votes if abs(vote[2]) <= 60]
+        same = whole["verdict"] == "solid" and whole.get("parts") == 1 and abs(whole["ratio"] - 1) < 0.001 and len(near) >= 5
+        middle = whole["offset_ms"] / 1000
+        return "daneben", said, middle if same and all(abs(one - middle) <= 0.25 for one in near) else None
+    # LAPSE sucht eine Viertelstunde in beide Richtungen. Landet es im Ganzen und
+    # in einem Stück bei null, ist das kein Zufall, auch wenn es sich nicht festlegt.
+    agreed = right and any(abs(vote[2]) <= 0.7 for vote in votes)
+    return "passt" if found or whole["verdict"] == "solid" or agreed else "unklar", said, None
 
 # Von selbst ------------------------------------------------------------
 # Alles Neue gleich nach dem Laden, der Bestand nachts: erst die schnelle Prüfung,
 # ausgerichtet wird nur, was nicht zum Ton passt. Jede Datei kommt einmal dran.
 
 sound_lock, just_loaded, quitting, trouble = threading.Lock(), [], [], {}
+# Steigt, wenn die Prüfung besser wird. Was vorher unklar blieb, kommt dann noch einmal dran.
+RULES = 2
+# Der Knopf auf der Übersicht: anhalten, was gerade läuft, und den Schreiber wecken.
+halt, nudge = [], threading.Event()
+
+def still_open(entry, now_there):
+    return entry.get("datei") != now_there or entry["ergebnis"] == "unklar" and entry.get("regeln", 1) < RULES
+
+def next_night():
+    """Wann das Fenster das nächste Mal beginnt."""
+    now = time.localtime()
+    return time.mktime((now.tm_year, now.tm_mon, now.tm_mday + (now.tm_hour >= NIGHT[0]), NIGHT[0], 0, 0, 0, 0, -1))
+
+def may_check(state):
+    """Ob der Bestand gerade dran ist: nachts, und wann immer jemand auf Starten gedrückt hat."""
+    hand = state["hand"]
+    if hand.get("was") == "an":
+        return True
+    return NIGHT[0] <= time.localtime().tm_hour < NIGHT[1] and time.time() >= hand.get("bis", 0)
+
+def by_hand(what):
+    """Starten läuft durch, bis alles geprüft ist. Stoppen gilt bis zur nächsten Nacht."""
+    change_state(lambda s: s.__setitem__("hand", {"was": "an"} if what == "an" else {"was": "aus", "bis": next_night()}))
+    if what == "aus":
+        halt.append(True)
+    nudge.set()
 
 def key_of(video, language):
     return "%s %s %s" % (video.kind, video.id, language)
@@ -568,29 +601,35 @@ def file_of(video, path):
 
 def keep(video, language, path, result, said=""):
     entry = {"titel": "%s %s" % (video.title, language.upper()), "datei": file_of(video, path),
-             "wann": time.strftime("%d.%m. %H:%M"), "ergebnis": result, "genau": said}
+             "wann": time.strftime("%d.%m. %H:%M"), "ergebnis": result, "genau": said, "regeln": RULES}
     change_state(lambda s: s["passt"].__setitem__(key_of(video, language), entry))
     to_check["wann"] = 0
 
 def unchecked(state):
-    """Was noch niemand am Ton geprüft hat: angefangene Serien zuerst, ab der letzten Folge."""
+    """Was am Ton zu prüfen ist: zuerst, was früher unklar blieb, dann
+    angefangene Serien ab der letzten Folge."""
     library_now, series = library(600), {s["sonarrSeriesId"]: s for s in all_series()}
     begun = [(s["sonarrSeriesId"], (seen["staffel"], seen["folge"])) for s, seen in begun_series(state)]
     rest = [(one, (0, 0)) for one in library_now if one not in dict(begun)]
     videos = [Episode(row, series[one]) for one, seen in begun + rest if one in series
               for row in sorted(library_now.get(one, []), key=lambda r: ((r["season"], r["episode"]) < tuple(seen), r["season"], r["episode"]))]
-    for video in itertools.chain(videos, all_movies()):
-        for language in ALWAYS:
-            for subtitle in subtitles(video, language)[:1]:
-                if state["passt"].get(key_of(video, language), {}).get("datei") != file_of(video, subtitle["path"]):
-                    yield video, language, subtitle["path"]
+    videos += all_movies()
+    unsure = lambda video, language: state["passt"].get(key_of(video, language), {}).get("ergebnis") == "unklar"
+    for again in (True, False):
+        for video in videos:
+            for language in ALWAYS:
+                if unsure(video, language) != again:
+                    continue
+                for subtitle in subtitles(video, language)[:1]:
+                    if still_open(state["passt"].get(key_of(video, language), {}), file_of(video, subtitle["path"])):
+                        yield video, language, subtitle["path"]
 
 def look_after(video, language, path):
     """Prüft eine Datei und richtet sie aus, wenn es nötig ist."""
-    stop = lambda: bool(wishes or quitting or evening_lock.locked())
+    stop = lambda: bool(wishes or quitting or halt or evening_lock.locked())
     title = "%s %s" % (video.title, language.upper())
     step("Prüft, ob es zum Ton passt", title=title)
-    result, said = sound_check(video, language, path, stop)
+    result, said, same = sound_check(video, language, path, stop)
     if stop():
         return
     if result is None:
@@ -601,10 +640,14 @@ def look_after(video, language, path):
             keep(video, language, path, "unklar", said)
         return time.sleep(20)
     if result == "daneben":
-        start, told = time.monotonic(), match_parts(video, language, path, stop)
-        if stop() or told.startswith(("abgebrochen", "LAPSE")):
+        start = time.monotonic()
+        tried_with.clear()
+        if same is not None:
+            step("Verschiebt alles um %s s" % ("%+.1f" % same).replace(".", ","))
+        told = same is not None and move_all(video, language, path, same) or match_parts(video, language, path, stop)
+        if told.startswith(("unsicher", "passt")) and stop() or told.startswith(("abgebrochen", "LAPSE")):
             return
-        result = "ausgerichtet" if told.endswith((" s", "verschoben")) else "passt" if told == "passt schon" else "unklar"
+        result = "ausgerichtet" if told.endswith((" s", "verschoben")) else "passt" if told.startswith("passt") else "unklar"
         entry = {"wann": time.strftime("%d.%m. %H:%M"), "ergebnis": told, "sekunden": round(time.monotonic() - start), "genau": list(tried_with)}
         change_state(lambda s: s["ton"].__setitem__(title, entry))
         finished(title, "Ton: " + told)
@@ -615,6 +658,10 @@ def sound_clerk():
     while True:
         time.sleep(2)
         try:
+            if halt:
+                # Was noch wartet, ist in der nächsten Nacht dran.
+                just_loaded.clear()
+                halt.clear()
             if wishes or quitting or evening_lock.locked() or not lapse_on():
                 continue
             job = None
@@ -622,14 +669,17 @@ def sound_clerk():
                 video, language = just_loaded[0]
                 video.again()
                 there, done = subtitles(video, language), read_state()["passt"].get(key_of(video, language), {})
-                if not there or done.get("datei") == file_of(video, there[0]["path"]):
+                if not there or not still_open(done, file_of(video, there[0]["path"])):
                     just_loaded.remove((video, language))
                     continue
                 job = video, language, there[0]["path"]
-            elif NIGHT[0] <= time.localtime().tm_hour < NIGHT[1]:
+            elif may_check(read_state()):
                 job = next(unchecked(read_state()), None)
+                if job is None and read_state()["hand"].get("was") == "an":
+                    change_state(lambda s: s.__setitem__("hand", {}))
             if job is None:
-                time.sleep(20)
+                nudge.wait(20)
+                nudge.clear()
                 continue
             with sound_lock:
                 try:
@@ -640,12 +690,38 @@ def sound_clerk():
             print("Ton ungeprüft:", repr(e), flush=True)
             time.sleep(60)
 
-def confirmed(before, after):
-    """Ob LAPSE das Ergebnis im Ganzen bestätigt. Hat es die alte Datei selbst
-    in Teile zerlegt, liegt deren Wert auch dann höher, wenn alles stimmt."""
-    share = 0.85 if (before.get("parts") or 1) > 1 else 1
-    return (after.get("verdict") == "solid" and abs(after["offset_ms"]) <= 600 and abs(after["ratio"] - 1) < 0.001
-            and after["sigma"] > share * (before.get("sigma") or 0))
+def is_right(told):
+    """Ob die Datei im Ganzen schon stimmt."""
+    return told.get("parts") == 1 and abs(told["offset_ms"]) <= 700 and abs(told["ratio"] - 1) < 0.001
+
+def share_right(lines, votes):
+    """Welcher Teil der Zeilen in einem Stück liegt, das genau zum Ton passt."""
+    good = [(start, end) for start, end, offset, _ in votes if abs(offset) <= 0.4]
+    return sum(any(start <= line[0] < end for start, end in good) for line in lines) / len(lines) if len(good) >= 12 else 0
+
+def confirmed(before, after, share):
+    """Ob LAPSE das Ergebnis bestätigt. Legt es sich im Ganzen nicht fest, zählt,
+    ob die einzelnen Stücke danach stimmen. Seine Werte vorher und nachher lassen
+    sich nicht vergleichen: Schon dieselbe Datei nur verschoben kommt auf andere.
+    Nur wenn sie vorher schon stimmte, muss es wenigstens besser werden."""
+    if abs(after.get("offset_ms", 9999)) > 600 or abs(after["ratio"] - 1) >= 0.001:
+        return False
+    if is_right(before) and after["sigma"] <= (before.get("sigma") or 0):
+        return False
+    return after.get("verdict") == "solid" or after.get("verdict") == "unsure" and share >= 0.6
+
+def move_all(video, language, path, offset):
+    """Überall fehlt gleich viel, dann reicht einmal verschieben. None, wenn LAPSE es nicht bestätigt."""
+    stream = next(iter(own_sound(video, language, path)), "")
+    lines = lines_of(path)
+    moved = shifted(lines, [offset] * len(lines))
+    after = ask_lapse(video, int(stream[2:]) if stream else None, moved)
+    if after.get("error") or after.get("verdict") != "solid" or abs(after["offset_ms"]) > 300 or abs(after["ratio"] - 1) >= 0.001:
+        return None
+    step("Speichert")
+    if lines_of(path) != lines:
+        return "abgebrochen, unverändert"
+    return ("%+.1f s" % offset).replace(".", ",") if put(video, language, path, moved) else "ließ sich nicht speichern"
 
 def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
     """Misst mit LAPSE stückweise und verschiebt jeden Abschnitt für sich. In einem
@@ -662,7 +738,7 @@ def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
         tried_with.append("LAPSE: " + str(before["error"])[:200])
         return "LAPSE antwortet nicht, unverändert"
 
-    known = {}
+    known, last = {}, []
 
     def ask_all(some, text):
         """Fragt drei zugleich, nichts doppelt. None, wenn jemand abgebrochen hat."""
@@ -686,6 +762,7 @@ def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
         votes = [(*span, told["offset_ms"] / 1000, told["sigma"]) for span, told in answers.items()
                  if told.get("ratio") == 1 and told.get("parts") == 1]
         tried_with.append("Stücke: " + " ".join("%d:%02d-%d:%02d=%+.1f(%.1f)" % (a // 60, a % 60, b // 60, b % 60, o, s) for a, b, o, s in sorted(votes) if abs(o) <= 60))
+        last[:] = [share_right(lines, votes)]
         found = steps_in(lines, votes)
         if not found:
             return None
@@ -746,12 +823,12 @@ def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
         return offsets
 
     moved, offsets = lines, [0] * len(lines)
-    for turn in range(3):
+    for turn in range(4):
         # Ein gutes Ergebnis zeigt beim nächsten Messen, was noch nicht stimmt.
         more = measure(moved)
         if more is False:
             return "abgebrochen, unverändert"
-        if more is None or max(map(abs, more)) < 0.4:
+        if more is None or max(map(abs, more)) < 0.4 or turn == 3:
             break
         offsets = [old + (new if not turn or abs(new) >= 0.3 else 0) for old, new in zip(offsets, more)]
         moved = shifted(lines, offsets)
@@ -766,8 +843,10 @@ def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
     after = ask_lapse(video, track, moved)
     tried_with.append("vorher %s, nachher %s" % tuple(
         {key: told.get(key) for key in ("mode", "offset_ms", "ratio", "sigma", "verdict", "parts")} for told in (before, after)))
-    if not confirmed(before, after):
-        return "unsicher, unverändert"
+    tried_with.append("Stücke, die danach stimmen: %d %%" % (100 * last[0]))
+    if not confirmed(before, after, last[0]):
+        # Fast richtig und nicht besser hinzubekommen: so lassen.
+        return "passt, unverändert" if is_right(before) and max(map(abs, offsets)) <= 1 else "unsicher, unverändert"
     step("Speichert")
     if lines_of(path) != lines:
         return "abgebrochen, unverändert"
@@ -1292,7 +1371,7 @@ def match_all(name, videos, language):
             step("Gleicht mit dem Ton ab", title="%s %s" % (video.title, language.upper()))
             told, done = match_sound(video, language, path), done + 1
         if lapse_on() and not told.startswith(("abgebrochen", "LAPSE")):
-            keep(video, language, path, "ausgerichtet" if told.endswith((" s", "verschoben")) else "passt" if told == "passt schon" else "unklar")
+            keep(video, language, path, "ausgerichtet" if told.endswith((" s", "verschoben")) else "passt" if told.startswith("passt") else "unklar")
         print("Abgleich:", video.title, language, told, round(time.monotonic() - start), "s", flush=True)
         entry = {"wann": time.strftime("%d.%m. %H:%M"), "ergebnis": told, "sekunden": round(time.monotonic() - start), "genau": list(tried_with)}
         change_state(lambda s: s["ton"].__setitem__("%s %s" % (video.title, language.upper()), entry))
@@ -1497,8 +1576,8 @@ summary i{font-style:normal;font-weight:400;font-size:13px;color:var(--leise);ma
 @media(max-width:799px){.serie>summary>span:not(.lade){flex:1 0 calc(100% - 70px)}.serie>summary i{margin-left:auto}}
 .balken{flex:0 0 100%;height:4px;border-radius:4px;background:#333b49;overflow:hidden}
 .balken u{display:block;height:100%;background:var(--gruen)}.fertig{color:var(--gruen)}.weg{display:none}
-.anbieter{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;background:var(--innen);border-radius:12px;padding:10px 14px;margin:6px 0}.anbieter b{flex:1}
-.anbieter span{font-size:14px}.anbieter .m{font-size:11px;margin:0}.fenster{flex:1 1 100%;display:grid;grid-template-columns:repeat(3,1fr);gap:12px;font-size:13px;color:var(--leise)}.fenster span{display:block;color:var(--text);font-variant-numeric:tabular-nums;margin-bottom:5px}.voll{background:var(--rot)!important}
+.anbieter{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;background:var(--innen);border-radius:12px;padding:10px 14px;margin:6px 0}.anbieter b{flex:1 0 auto}
+.anbieter span{font-size:14px}.anbieter .m{font-size:11px;margin:0}.fenster{flex:1 1 100%;display:grid;grid-template-columns:repeat(3,1fr);gap:12px;font-size:13px;color:var(--leise)}.fenster span{display:block;color:var(--text);font-variant-numeric:tabular-nums;margin-bottom:5px}.voll{background:var(--rot)!important}.knopf{padding:5px 12px;font-size:13px;white-space:nowrap}
 @media(max-width:1199px){#plan{max-height:70vh;overflow-y:auto}}
 @media(min-width:800px){main{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#links{grid-column:1}#mitte{grid-column:1}#rechts{grid-column:2;grid-row:1/span 2}}
 @media(min-width:1200px){body{height:100vh;display:flex;flex-direction:column;padding:20px 24px 0}
@@ -1533,6 +1612,8 @@ if(h!=alt){const n=document.createElement('div');n.innerHTML=h;gleich($('#stand'
  if(offen&&(!l||Date.now()-zuletzt>8000)){offen=false;zuletzt=Date.now();neu()}
  uhr=setTimeout(stand,document.hidden?15000:l?1000:4000)}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)stand()});
+async function ton(b,w){b.disabled=true;let ok=false;try{ok=(await fetch('/ton',{method:'POST',body:new URLSearchParams({was:w})})).ok}catch{}
+ b.disabled=false;alt='';if(!ok)alert('Ging nicht');stand()}
 async function stopp(b){b.disabled=true;try{await fetch('/stopp',{method:'POST'})}catch{}}
 document.addEventListener('click',async e=>{const b=e.target.closest('.lade,.k');if(!b)return;e.preventDefault();if(!b.dataset.was||b.classList.contains('an'))return;
  b.classList.add('an');let ok=false;try{ok=(await fetch('/hole',{method:'POST',body:new URLSearchParams({was:b.dataset.was})})).ok}catch{}
@@ -1690,14 +1771,17 @@ def show_sound(state):
     if to_check["offen"] is None:
         return "<h3>Prüfung am Ton</h3><p>Wird gezählt …</p>"
     left, every = to_check["offen"], to_check["alle"]
-    counts = collections.Counter(entry["ergebnis"] for entry in state["passt"].values())
-    unsure = sorted((entry["titel"] for entry in state["passt"].values() if entry["ergebnis"] == "unklar"), key=str.casefold)
-    now = NIGHT[0] <= time.localtime().tm_hour < NIGHT[1]
-    return ("<h3>Prüfung am Ton</h3><div class=anbieter><b>%s</b><span>%d von %d geprüft</span><div class=balken><u style='width:%d%%'></u></div>"
+    judged = [entry for entry in state["passt"].values() if not still_open(entry, entry["datei"])]
+    counts = collections.Counter(entry["ergebnis"] for entry in judged)
+    unsure = sorted((entry["titel"] for entry in judged if entry["ergebnis"] == "unklar"), key=str.casefold)
+    now, hand = may_check(state), state["hand"].get("was") == "an"
+    busy = now and left or live["titel"] and sound_lock.locked() and not wishes
+    press = "<button class=knopf onclick='ton(this,\"%s\")'>%s</button>" % (("aus", "Stoppen") if busy else ("an", "Jetzt starten")) if busy or left else ""
+    return ("<h3>Prüfung am Ton</h3><div class=anbieter><b>%s</b><span>%d von %d</span>%s<div class=balken><u style='width:%d%%'></u></div>"
             "<small style='flex:1 1 100%%'>%s</small></div>") % (
-        "Alles geprüft" if not left else "Noch %d" % left, every - left, every, 100 * (every - left) // every if every else 100,
+        "Alles geprüft" if not left else "Noch %d" % left, every - left, every, press, 100 * (every - left) // every if every else 100,
         e(" · ".join(["%d passten" % counts["passt"], "%d ausgerichtet" % counts["ausgerichtet"], "%d unklar" % counts["unklar"]]
-                     + ([] if not left else ["läuft bis %d Uhr" % NIGHT[1] if now else "weiter um %d Uhr" % NIGHT[0]])))
+                     + ([] if not left else ["läuft, bis alles geprüft ist" if hand else "läuft bis %d Uhr" % NIGHT[1] if now else "startet um %d Uhr von selbst" % NIGHT[0]])))
         + ("<br>Unklar, unverändert: " + e(", ".join(unsure[:8]) + (" …" if len(unsure) > 8 else "")) if unsure else ""))
 
 def show_live():
@@ -1857,6 +1941,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400, "unbekannt")
             if wish not in wishes:
                 wishes.append(wish)
+            return self.reply(204)
+        if self.path == "/ton":
+            what = parse_qs(body.decode("utf-8", "replace")).get("was", [""])[0]
+            if what not in ("an", "aus"):
+                return self.reply(400, "unbekannt")
+            by_hand(what)
             return self.reply(204)
         if self.path == "/stopp":
             wish_now["stopp"] = bool(wishes)
