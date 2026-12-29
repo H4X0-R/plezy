@@ -572,7 +572,7 @@ def sound_check(video, language, path, stop):
 
 sound_lock, just_loaded, quitting, trouble = threading.Lock(), [], [], {}
 # Steigt, wenn die Prüfung besser wird. Was vorher unklar blieb, kommt dann noch einmal dran.
-RULES = 10
+RULES = 11
 # Der Knopf auf der Übersicht: anhalten, was gerade läuft, und den Schreiber wecken.
 halt, nudge = [], threading.Event()
 
@@ -809,7 +809,7 @@ def is_near(told):
 def share_right(lines, votes):
     """Welcher Teil der Zeilen in einem Stück liegt, das genau zum Ton passt."""
     good = [(start, end) for start, end, offset, _ in votes if abs(offset) <= 0.4]
-    return sum(any(start <= line[0] < end for start, end in good) for line in lines) / len(lines) if len(good) >= 12 else 0
+    return sum(any(start <= line[0] < end for start, end in good) for line in lines) / len(lines) if len(good) >= 8 else 0
 
 def confirmed(before, after, share, most=99):
     """Ob LAPSE das Ergebnis bestätigt. Legt es sich im Ganzen nicht fest, zählt,
@@ -822,6 +822,9 @@ def confirmed(before, after, share, most=99):
         return False
     if is_right(before) and after["sigma"] <= (before.get("sigma") or 0):
         return False
+    if after.get("verdict") == "nothing":
+        # Kurze Folge, nur Synchronton: Das Ganze und die halbe Folge in Stücken sagen dasselbe.
+        return after.get("parts") == 1 and abs(after["offset_ms"]) <= 300 and share >= 0.5
     return after.get("verdict") == "solid" or after.get("verdict") == "unsure" and share >= (0.6 if most > 1 else 0.3)
 
 def move_all(video, language, path, offset):
