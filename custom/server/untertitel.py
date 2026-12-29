@@ -640,6 +640,13 @@ def sound_clerk():
             print("Ton ungeprüft:", repr(e), flush=True)
             time.sleep(60)
 
+def confirmed(before, after):
+    """Ob LAPSE das Ergebnis im Ganzen bestätigt. Hat es die alte Datei selbst
+    in Teile zerlegt, liegt deren Wert auch dann höher, wenn alles stimmt."""
+    share = 0.85 if (before.get("parts") or 1) > 1 else 1
+    return (after.get("verdict") == "solid" and abs(after["offset_ms"]) <= 600 and abs(after["ratio"] - 1) < 0.001
+            and after["sigma"] > share * (before.get("sigma") or 0))
+
 def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
     """Misst mit LAPSE stückweise und verschiebt jeden Abschnitt für sich. In einem
     Stück gemessen streckt LAPSE lieber die ganze Datei. Geschrieben wird nur, wenn
@@ -759,8 +766,7 @@ def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
     after = ask_lapse(video, track, moved)
     tried_with.append("vorher %s, nachher %s" % tuple(
         {key: told.get(key) for key in ("mode", "offset_ms", "ratio", "sigma", "verdict", "parts")} for told in (before, after)))
-    if not (after.get("verdict") == "solid" and abs(after["offset_ms"]) <= 600 and abs(after["ratio"] - 1) < 0.001
-            and after["sigma"] > (before.get("sigma") or 0)):
+    if not confirmed(before, after):
         return "unsicher, unverändert"
     step("Speichert")
     if lines_of(path) != lines:
