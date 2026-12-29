@@ -551,8 +551,8 @@ def sound_check(video, language, path, stop):
                                                        " ".join("%+.1f(%.1f)" % vote[2:] for vote in votes))
     # Eine halbe Sekunde merkt niemand, auch LAPSE teilt manchmal wegen weniger.
     right = max(map(abs, whole.get("offsets") or [whole["offset_ms"]])) <= 700 and abs(whole["ratio"] - 1) < 0.001
-    # Über eine Minute daneben und auch in Stücken nirgends Einigkeit.
-    foreign = "fremd" if (whole["verdict"] == "nothing" and abs(whole["offset_ms"]) > 60000 and len(votes) >= 5
+    # Über eine Minute daneben oder keine zwei Stücke einig, und die meisten weit weg.
+    foreign = "fremd" if (whole["verdict"] == "nothing" and (abs(whole["offset_ms"]) > 60000 or not found) and len(votes) >= 5
                           and sum(abs(vote[2]) <= 60 for vote in votes) * 2 < len(votes)) else None
     if found and max(map(abs, found[0])) > 0.7 or whole["verdict"] == "solid" and not right:
         near = [vote[2] for vote in votes if abs(vote[2]) <= 60]
@@ -572,7 +572,7 @@ def sound_check(video, language, path, stop):
 
 sound_lock, just_loaded, quitting, trouble = threading.Lock(), [], [], {}
 # Steigt, wenn die Prüfung besser wird. Was vorher unklar blieb, kommt dann noch einmal dran.
-RULES = 6
+RULES = 8
 # Der Knopf auf der Übersicht: anhalten, was gerade läuft, und den Schreiber wecken.
 halt, nudge = [], threading.Event()
 
@@ -616,6 +616,9 @@ def keep(video, language, path, result, said="", again=False, really=""):
         entry["erneut"] = today()
     if really:
         entry["folge"] = really
+    if compared:
+        entry["vergleiche"] = " ".join(compared)
+        compared.clear()
     change_state(lambda s: s["passt"].__setitem__(key_of(video, language), entry))
     to_check["wann"] = 0
 
@@ -638,9 +641,12 @@ def unchecked(state):
                     if still_open(state["passt"].get(key_of(video, language), {}), file_of(video, subtitle["path"])):
                         yield video, language, subtitle["path"]
 
+compared = []
+
 def really_is(video, language, stop):
     """Welche andere Folge der Staffel in diesem Video steckt: die, deren
     Untertitel zum Ton passt. Leer, wenn keine."""
+    compared.clear()
     if video.kind != "episode":
         return ""
     season, number = video.row["season"], video.row["episode"]
@@ -653,7 +659,7 @@ def really_is(video, language, stop):
             step("Vergleicht mit dem Untertitel von Folge %d" % row["episode"])
             stream = next(iter(own_sound(video, language, subtitle["path"])), "")
             told = ask_lapse(video, int(stream[2:]) if stream else None, lines_of(subtitle["path"]))
-            print("Vergleich:", video.title, "mit", other.title, told.get("verdict"), told.get("offset_ms"), told.get("sigma"), flush=True)
+            compared.append("E%02d %s %.1f(%.1f)" % (row["episode"], told.get("verdict") or told.get("error"), (told.get("offset_ms") or 0) / 1000, told.get("sigma") or 0))
             if told.get("verdict") == "solid" and abs(told["offset_ms"]) <= 60000:
                 return "S%02dE%02d" % (season, row["episode"])
     return ""
