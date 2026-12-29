@@ -556,7 +556,9 @@ def sound_check(video, language, path, stop):
                           and sum(abs(vote[2]) <= 60 for vote in votes) * 2 < len(votes)) else None
     if found and max(map(abs, found[0])) > 0.7 or whole["verdict"] == "solid" and not right:
         near = [vote[2] for vote in votes if abs(vote[2]) <= 60]
-        same = whole["verdict"] == "solid" and whole.get("parts") == 1 and abs(whole["ratio"] - 1) < 0.001 and len(near) >= 5
+        # Bei Synchronton passt oft nur wenig wörtlich. Drei Stücke auf dieselbe
+        # Viertelsekunde wie das Ganze sind bei einer halben Stunde Spielraum kein Zufall.
+        same = whole.get("parts") == 1 and abs(whole["ratio"] - 1) < 0.001 and len(near) >= {"solid": 5, "unsure": 3}.get(whole["verdict"], 999)
         middle = whole["offset_ms"] / 1000
         return "daneben", said, middle if same and all(abs(one - middle) <= 0.25 for one in near) else foreign
     # LAPSE sucht eine Viertelstunde in beide Richtungen. Landet es im Ganzen und
@@ -570,7 +572,7 @@ def sound_check(video, language, path, stop):
 
 sound_lock, just_loaded, quitting, trouble = threading.Lock(), [], [], {}
 # Steigt, wenn die Prüfung besser wird. Was vorher unklar blieb, kommt dann noch einmal dran.
-RULES = 4
+RULES = 5
 # Der Knopf auf der Übersicht: anhalten, was gerade läuft, und den Schreiber wecken.
 halt, nudge = [], threading.Event()
 
@@ -790,7 +792,7 @@ def move_all(video, language, path, offset):
     lines = lines_of(path)
     moved = shifted(lines, [offset] * len(lines))
     after = ask_lapse(video, int(stream[2:]) if stream else None, moved)
-    if after.get("error") or after.get("verdict") != "solid" or abs(after["offset_ms"]) > 300 or abs(after["ratio"] - 1) >= 0.001:
+    if after.get("error") or after.get("verdict") not in ("solid", "unsure") or abs(after["offset_ms"]) > 300 or abs(after["ratio"] - 1) >= 0.001:
         return None
     step("Speichert")
     if lines_of(path) != lines:
