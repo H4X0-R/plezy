@@ -43,7 +43,7 @@ def read_state():
     except (OSError, ValueError):
         state = {}
     for key, empty in (("serien", {}), ("filme", {}), ("sprachen", {}), ("wahl", {}),
-                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {}), ("hand", {}), ("getauscht", {})):
+                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {}), ("hand", {}), ("getauscht", {}), ("vertauscht", {})):
         state.setdefault(key, empty)
     # Bis Ende 2026 stand die Sprache bei der Serie.
     for key, seen in state["serien"].items():
@@ -317,6 +317,12 @@ def languages_of(kind, row):
             found[subtitle["code2"]] = found.get(subtitle["code2"], False) or beside
     return found
 
+def wanted_for(kind, row):
+    """Welche Untertitel es geben soll. Eine Folge, die nur deutschen Ton hat,
+    braucht keinen englischen. Nennt Bazarr den Ton nicht, gelten beide."""
+    spoken = {one.get("code2") for one in row.get("audio_language") or []}
+    return ("de",) if kind == "episode" and spoken == {"de"} else ALWAYS
+
 def has(video, language):
     return language in languages_of(video.kind, video.row)
 
@@ -564,7 +570,10 @@ def sound_check(video, language, path, stop):
     # LAPSE sucht eine Viertelstunde in beide Richtungen. Landet es im Ganzen und
     # in einem Stück bei null, ist das kein Zufall, auch wenn es sich nicht festlegt.
     agreed = right and any(abs(vote[2]) <= 0.7 for vote in votes)
-    return "passt" if found or whole["verdict"] == "solid" or agreed else "unklar", said, foreign
+    if found or whole["verdict"] == "solid" or agreed:
+        return "passt", said, None
+    # Was auf die Schnelle nicht zu klären ist, misst die genaue Prüfung nach.
+    return "unklar" if foreign else "daneben", said, foreign
 
 # Von selbst ------------------------------------------------------------
 # Alles Neue gleich nach dem Laden, der Bestand nachts: erst die schnelle Prüfung,
@@ -572,7 +581,7 @@ def sound_check(video, language, path, stop):
 
 sound_lock, just_loaded, quitting, trouble = threading.Lock(), [], [], {}
 # Steigt, wenn die Prüfung besser wird. Was vorher unklar blieb, kommt dann noch einmal dran.
-RULES = 11
+RULES = 12
 # Der Knopf auf der Übersicht: anhalten, was gerade läuft, und den Schreiber wecken.
 halt, nudge = [], threading.Event()
 
@@ -634,7 +643,7 @@ def unchecked(state):
     unsure = lambda video, language: state["passt"].get(key_of(video, language), {}).get("ergebnis") == "unklar"
     for again in (True, False):
         for video in videos:
-            for language in ALWAYS:
+            for language in wanted_for(video.kind, video.row):
                 if unsure(video, language) != again:
                     continue
                 for subtitle in subtitles(video, language)[:1]:
@@ -643,26 +652,60 @@ def unchecked(state):
 
 compared = []
 
+def saved_file(key):
+    return os.path.join(DATA, "vertauscht-%s.json" % key.replace(" ", "-"))
+
+def saved_lines(key):
+    try:
+        with open(saved_file(key), encoding="utf-8") as f:
+            return [tuple(line) for line in json.load(f)["zeilen"]]
+    except (OSError, ValueError, KeyError):
+        return []
+
 def really_is(video, language, stop):
     """Welche andere Folge der Staffel in diesem Video steckt: die, deren
-    Untertitel zum Ton passt. Leer, wenn keine."""
+    Untertitel zum Ton passt, und dessen Zeilen. Leer, wenn keine."""
     compared.clear()
     if video.kind != "episode":
-        return ""
+        return "", []
     season, number = video.row["season"], video.row["episode"]
-    rows = [row for row in library(600).get(video.series["sonarrSeriesId"], []) if row["season"] == season and row["episode"] != number]
+    stream = ""
+    for subtitle in subtitles(video, language)[:1]:
+        stream = next(iter(own_sound(video, language, subtitle["path"])), "")
+    rows = [row for row in library(600).get(video.series["sonarrSeriesId"], []) if row["season"] == season]
     for row in sorted(rows, key=lambda row: abs(row["episode"] - number)):
         other = Episode(row, video.series)
-        for subtitle in subtitles(other, language)[:1]:
+        # Was dort vor einem Tausch lag, könnte hierher gehören, auch das eigene von früher.
+        texts = [saved_lines(key_of(other, language))]
+        if row["episode"] != number:
+            texts[:0] = [lines_of(subtitle["path"]) for subtitle in subtitles(other, language)[:1]]
+        for lines in texts:
             if stop():
-                return ""
+                return "", []
+            if len(lines) < 30:
+                continue
             step("Vergleicht mit dem Untertitel von Folge %d" % row["episode"])
-            stream = next(iter(own_sound(video, language, subtitle["path"])), "")
-            told = ask_lapse(video, int(stream[2:]) if stream else None, lines_of(subtitle["path"]))
+            told = ask_lapse(video, int(stream[2:]) if stream else None, lines)
             compared.append("E%02d %s %.1f(%.1f)" % (row["episode"], told.get("verdict") or told.get("error"), (told.get("offset_ms") or 0) / 1000, told.get("sigma") or 0))
             if told.get("verdict") == "solid" and abs(told["offset_ms"]) <= 60000:
-                return "S%02dE%02d" % (season, row["episode"])
-    return ""
+                return "S%02dE%02d" % (season, row["episode"]), lines
+    return "", []
+
+def take_over(video, language, path, really, lines):
+    """Gibt dem Video den Untertitel, der zu seinem Ton passt. Der bisherige
+    bleibt aufgehoben, ein anderes Video braucht ihn vermutlich."""
+    key = key_of(video, language)
+    if read_state()["vertauscht"].get(key, {}).get("von") == really:
+        return False
+    if not os.path.exists(saved_file(key)):
+        with open(saved_file(key) + ".neu", "w", encoding="utf-8") as f:
+            json.dump({"pfad": path, "zeilen": lines_of(path)}, f, ensure_ascii=False)
+        os.replace(saved_file(key) + ".neu", saved_file(key))
+    step("Nimmt den Untertitel von " + really)
+    if not put(video, language, path, lines):
+        return False
+    change_state(lambda s: (s["vertauscht"].__setitem__(key, {"titel": "%s %s" % (video.title, language.upper()), "von": really}), s["passt"].pop(key, None)))
+    return True
 
 def kept_file(key):
     return os.path.join(DATA, "gesichert-%s.json" % key.replace(" ", "-"))
@@ -740,14 +783,17 @@ def look_after(video, language, path):
         entry = {"wann": time.strftime("%d.%m. %H:%M"), "ergebnis": told, "sekunden": round(time.monotonic() - start), "genau": list(tried_with)}
         change_state(lambda s: s["ton"].__setitem__(title, entry))
         finished(title, "Ton: " + told)
-    again, really = False, ""
+    again, really, right = False, "", []
     if result == "unklar" and same == "fremd":
-        really = really_is(video, language, stop)
+        really, right = really_is(video, language, stop)
         if stop():
             return
     if really:
-        # Der Untertitel stimmt, das Video heißt nur falsch. Ob es jemand
-        # umbenannt hat, zeigt die nächste Nacht: Die Namen sind danach dieselben.
+        # Video oder Untertitel ist falsch nummeriert. Zum Ton passen soll es
+        # so oder so, geprüft wird es danach wie jedes andere.
+        if take_over(video, language, path, really, right):
+            forget_swap(key_of(video, language))
+            return finished(title, "war vertauscht, hat jetzt den Untertitel von " + really)
         again = True
         forget_swap(key_of(video, language))
         finished(title, "das Video ist in Wirklichkeit " + really)
@@ -1317,7 +1363,7 @@ def fresh_movies(state):
 
 def in_all(state, video, series_id=None):
     """Das Video in jeder der festen Sprachen, außer die Serie soll nichts laden."""
-    return [(video, language) for language in ALWAYS if state["wahl"].get(str(series_id)) != ""]
+    return [(video, language) for language in wanted_for(video.kind, video.row) if state["wahl"].get(str(series_id)) != ""]
 
 def newest_series():
     try:
@@ -1548,7 +1594,7 @@ def fulfil(wish):
         name += " " + only.upper()
     if sound:
         return {"neu": fresh_all, "andere": others_all}.get(sound, match_all)(name, videos, only)
-    jobs = [(video, language) for video in videos for language in ALWAYS if only in ("", language) and not has(video, language)]
+    jobs = [(video, language) for video in videos for language in wanted_for(video.kind, video.row) if only in ("", language) and not has(video, language)]
     loaded, missed, ended = 0, 0, ""
     if jobs and limit_reached():
         # Vielleicht ist der neue Tag schon da, wie auf Anfrage.
@@ -1788,15 +1834,17 @@ def chip(wish, code, text, kind="n"):
 def sound_chip(wish, code, text, kind=""):
     return "<button class='m %s k' data-was='%s.%s.ton' title='%s mit dem Ton abgleichen'>%s</button>" % (kind, e(wish), code, LANGUAGES[code], e(text))
 
-def show_marks(found, wish):
-    """Beide Sprachen. Was fehlt, lässt sich anklicken und laden, eine Datei abgleichen."""
+def show_marks(kind, row, wish):
+    """Die nötigen Sprachen und was sonst da ist. Was fehlt, lässt sich anklicken und laden, eine Datei abgleichen."""
+    found, needed = marks(kind, row), wanted_for(kind, row)
     return "".join(chip(wish, code, code.upper()) if code not in found else sound_chip(wish, code, code.upper()) if found[code]
-                   else "<span class='m e'>%s</span>" % code.upper() for code in ALWAYS)
+                   else "<span class='m e'>%s</span>" % code.upper() for code in ALWAYS if code in needed or code in found)
 
 def missing(kind, rows):
     """Wie viele Untertitel noch fehlen, je Sprache. Extras zählen nicht, für die wird nie etwas geladen."""
-    found = [marks(kind, row) for row in rows if kind == "movie" or row["season"]]
-    return {code: sum(code not in some for some in found) for code in ALWAYS}, len(found)
+    found = [(marks(kind, row), wanted_for(kind, row)) for row in rows if kind == "movie" or row["season"]]
+    return ({code: sum(code in needed and code not in some for some, needed in found) for code in ALWAYS},
+            len(found), sum(len(needed) for _, needed in found))
 
 def by_day(entries, why):
     """Verlauf, je Tag zum Aufklappen, der letzte Tag ist offen."""
@@ -1899,6 +1947,7 @@ def show_sound(state):
         "Alles geprüft" if not left else "Noch %d" % left, every - left, every, press, 100 * (every - left) // every if every else 100,
         e(" · ".join(["%d passten" % counts["passt"], "%d ausgerichtet" % counts["ausgerichtet"], "%d unklar" % counts["unklar"]]
                      + ([] if not left else ["läuft, bis alles geprüft ist" if hand else "läuft bis %d Uhr" % NIGHT[1] if now else "startet um %d Uhr von selbst" % NIGHT[0]])))
+        + ("<br>Folge falsch nummeriert, Untertitel passend getauscht: " + e(", ".join("%s (ist wohl %s)" % (one["titel"], one["von"]) for one in list(state["vertauscht"].values())[-8:])) if state["vertauscht"] else "")
         + ("<br>Unklar, unverändert: " + e(", ".join(unsure[:8]) + (" …" if len(unsure) > 8 else "")) if unsure else ""))
 
 def show_live():
@@ -1950,7 +1999,7 @@ def show_library():
     movies = [(m, missing("movie", [m.row])) for m in all_movies()]
     movies.sort(key=lambda one: (-left(one[1]), one[0].title.lower()))
     def row(s, counts):
-        (lacks, number), all_ = counts, len(ALWAYS) * counts[1]
+        lacks, number, all_ = counts
         if not number:
             state = "nur Extras"
         elif not left(counts):
@@ -1969,7 +2018,7 @@ def show_library():
             + "<h3>Serien · %d von %d fertig</h3>" % (done(series), sum(bool(counts[1]) for _, counts in series))
             + "".join(row(*one) for one in series)
             + "<h3>Filme · %d von %d fertig</h3>" % (done(movies), len(movies))
-            + "".join("<div class=z data-name='%s'>%s<div>%s</div><div class=r>%s</div></div>" % (e(m.title.lower()), button("film-%d" % m.id, left(counts)), e(m.title), show_marks(marks("movie", m.row), "film-%d" % m.id))
+            + "".join("<div class=z data-name='%s'>%s<div>%s</div><div class=r>%s</div></div>" % (e(m.title.lower()), button("film-%d" % m.id, left(counts)), e(m.title), show_marks("movie", m.row, "film-%d" % m.id))
                       for m, counts in movies))
 
 def show_series(series_id):
@@ -1977,15 +2026,18 @@ def show_series(series_id):
     for row in library(300).get(series_id, []):
         seasons.setdefault(row["season"], []).append(row)
     def state(season, rows):
-        found = [marks("episode", row) for row in rows]
-        count = lambda code: sum(code in some for some in found)
-        return "".join(chip("staffel-%d-%d" % (series_id, season), code, "%s %d/%d" % (code.upper(), count(code), len(rows))) if count(code) < len(rows)
-                       else sound_chip("staffel-%d-%d" % (series_id, season), code, "%s %d/%d" % (code.upper(), len(rows), len(rows)), "e")
-                       if any(some.get(code) for some in found) else "<span class='m e'>%s %d/%d</span>" % (code.upper(), len(rows), len(rows))
-                       for code in ALWAYS)
-    lacks = lambda rows: any(code not in marks("episode", row) for row in rows for code in ALWAYS)
+        def one(code):
+            # Wer die Sprache nicht braucht, zählt nur mit, wenn sie trotzdem da ist.
+            found = [some.get(code) for some in (marks("episode", row) for row in rows if code in wanted_for("episode", row) or code in marks("episode", row))]
+            has_it = sum(beside is not None for beside in found)
+            if not found:
+                return ""
+            text, wish = "%s %d/%d" % (code.upper(), has_it, len(found)), "staffel-%d-%d" % (series_id, season)
+            return chip(wish, code, text) if has_it < len(found) else sound_chip(wish, code, text, "e") if any(found) else "<span class='m e'>%s</span>" % text
+        return "".join(one(code) for code in ALWAYS)
+    lacks = lambda rows: any(code not in marks("episode", row) for row in rows for code in wanted_for("episode", row))
     return "".join(fold("Staffel %d" % season if season else "Extras", state(season, rows),
-                        "".join(line("%d. %s" % (row["episode"], row["title"]), "", show_marks(marks("episode", row), "folge-%d-%d" % (series_id, row["sonarrEpisodeId"])),
+                        "".join(line("%d. %s" % (row["episode"], row["title"]), "", show_marks("episode", row, "folge-%d-%d" % (series_id, row["sonarrEpisodeId"])),
                                      button("folge-%d-%d" % (series_id, row["sonarrEpisodeId"]), lacks([row]))) for row in rows),
                         left=button("staffel-%d-%d" % (series_id, season), lacks(rows)))
                    for season, rows in sorted(seasons.items(), key=lambda one: one[0] or 10000))
