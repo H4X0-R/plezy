@@ -566,7 +566,7 @@ def sound_check(video, language, path, stop):
 
 sound_lock, just_loaded, quitting, trouble = threading.Lock(), [], [], {}
 # Steigt, wenn die Prüfung besser wird. Was vorher unklar blieb, kommt dann noch einmal dran.
-RULES = 2
+RULES = 3
 # Der Knopf auf der Übersicht: anhalten, was gerade läuft, und den Schreiber wecken.
 halt, nudge = [], threading.Event()
 
@@ -694,21 +694,27 @@ def is_right(told):
     """Ob die Datei im Ganzen schon stimmt."""
     return told.get("parts") == 1 and abs(told["offset_ms"]) <= 700 and abs(told["ratio"] - 1) < 0.001
 
+def is_near(told):
+    """Ob keine Stelle mehr als eine Sekunde daneben liegt."""
+    return max(map(abs, told.get("offsets") or [told["offset_ms"]])) <= 1000 and abs(told["offset_ms"]) <= 700 and abs(told["ratio"] - 1) < 0.001
+
 def share_right(lines, votes):
     """Welcher Teil der Zeilen in einem Stück liegt, das genau zum Ton passt."""
     good = [(start, end) for start, end, offset, _ in votes if abs(offset) <= 0.4]
     return sum(any(start <= line[0] < end for start, end in good) for line in lines) / len(lines) if len(good) >= 12 else 0
 
-def confirmed(before, after, share):
+def confirmed(before, after, share, most=99):
     """Ob LAPSE das Ergebnis bestätigt. Legt es sich im Ganzen nicht fest, zählt,
     ob die einzelnen Stücke danach stimmen. Seine Werte vorher und nachher lassen
     sich nicht vergleichen: Schon dieselbe Datei nur verschoben kommt auf andere.
-    Nur wenn sie vorher schon stimmte, muss es wenigstens besser werden."""
+    Nur wenn sie vorher schon stimmte, muss es wenigstens besser werden. Wird
+    nirgends mehr als eine Sekunde verschoben ([most]), reicht ein Drittel: Wo
+    niemand deutlich spricht, lässt sich nichts messen."""
     if abs(after.get("offset_ms", 9999)) > 600 or abs(after["ratio"] - 1) >= 0.001:
         return False
     if is_right(before) and after["sigma"] <= (before.get("sigma") or 0):
         return False
-    return after.get("verdict") == "solid" or after.get("verdict") == "unsure" and share >= 0.6
+    return after.get("verdict") == "solid" or after.get("verdict") == "unsure" and share >= (0.6 if most > 1 else 0.3)
 
 def move_all(video, language, path, offset):
     """Überall fehlt gleich viel, dann reicht einmal verschieben. None, wenn LAPSE es nicht bestätigt."""
@@ -844,9 +850,9 @@ def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
     tried_with.append("vorher %s, nachher %s" % tuple(
         {key: told.get(key) for key in ("mode", "offset_ms", "ratio", "sigma", "verdict", "parts")} for told in (before, after)))
     tried_with.append("Stücke, die danach stimmen: %d %%" % (100 * last[0]))
-    if not confirmed(before, after, last[0]):
+    if not confirmed(before, after, last[0], max(map(abs, offsets))):
         # Fast richtig und nicht besser hinzubekommen: so lassen.
-        return "passt, unverändert" if is_right(before) and max(map(abs, offsets)) <= 1 else "unsicher, unverändert"
+        return "passt, unverändert" if is_near(before) and max(map(abs, offsets)) <= 1 else "unsicher, unverändert"
     step("Speichert")
     if lines_of(path) != lines:
         return "abgebrochen, unverändert"
