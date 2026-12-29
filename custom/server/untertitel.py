@@ -572,7 +572,7 @@ def sound_check(video, language, path, stop):
 
 sound_lock, just_loaded, quitting, trouble = threading.Lock(), [], [], {}
 # Steigt, wenn die Prüfung besser wird. Was vorher unklar blieb, kommt dann noch einmal dran.
-RULES = 9
+RULES = 10
 # Der Knopf auf der Übersicht: anhalten, was gerade läuft, und den Schreiber wecken.
 halt, nudge = [], threading.Event()
 
