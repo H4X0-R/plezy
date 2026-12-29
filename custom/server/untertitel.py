@@ -572,7 +572,7 @@ def sound_check(video, language, path, stop):
 
 sound_lock, just_loaded, quitting, trouble = threading.Lock(), [], [], {}
 # Steigt, wenn die Prüfung besser wird. Was vorher unklar blieb, kommt dann noch einmal dran.
-RULES = 5
+RULES = 6
 # Der Knopf auf der Übersicht: anhalten, was gerade läuft, und den Schreiber wecken.
 halt, nudge = [], threading.Event()
 
@@ -609,11 +609,13 @@ def file_of(video, path):
     """Woran zu sehen ist, dass Video und Untertitel noch dieselben sind."""
     return name_of(video.row["path"]) + " | " + name_of(path)
 
-def keep(video, language, path, result, said="", again=False):
+def keep(video, language, path, result, said="", again=False, really=""):
     entry = {"titel": "%s %s" % (video.title, language.upper()), "datei": file_of(video, path),
              "wann": time.strftime("%d.%m. %H:%M"), "ergebnis": result, "genau": said, "regeln": RULES}
     if again:
         entry["erneut"] = today()
+    if really:
+        entry["folge"] = really
     change_state(lambda s: s["passt"].__setitem__(key_of(video, language), entry))
     to_check["wann"] = 0
 
@@ -635,6 +637,26 @@ def unchecked(state):
                 for subtitle in subtitles(video, language)[:1]:
                     if still_open(state["passt"].get(key_of(video, language), {}), file_of(video, subtitle["path"])):
                         yield video, language, subtitle["path"]
+
+def really_is(video, language, stop):
+    """Welche andere Folge der Staffel in diesem Video steckt: die, deren
+    Untertitel zum Ton passt. Leer, wenn keine."""
+    if video.kind != "episode":
+        return ""
+    season, number = video.row["season"], video.row["episode"]
+    rows = [row for row in library(600).get(video.series["sonarrSeriesId"], []) if row["season"] == season and row["episode"] != number]
+    for row in sorted(rows, key=lambda row: abs(row["episode"] - number)):
+        other = Episode(row, video.series)
+        for subtitle in subtitles(other, language)[:1]:
+            if stop():
+                return ""
+            step("Vergleicht mit dem Untertitel von Folge %d" % row["episode"])
+            stream = next(iter(own_sound(video, language, subtitle["path"])), "")
+            told = ask_lapse(video, int(stream[2:]) if stream else None, lines_of(subtitle["path"]))
+            print("Vergleich:", video.title, "mit", other.title, told.get("verdict"), told.get("offset_ms"), told.get("sigma"), flush=True)
+            if told.get("verdict") == "solid" and abs(told["offset_ms"]) <= 60000:
+                return "S%02dE%02d" % (season, row["episode"])
+    return ""
 
 def kept_file(key):
     return os.path.join(DATA, "gesichert-%s.json" % key.replace(" ", "-"))
@@ -712,8 +734,16 @@ def look_after(video, language, path):
         entry = {"wann": time.strftime("%d.%m. %H:%M"), "ergebnis": told, "sekunden": round(time.monotonic() - start), "genau": list(tried_with)}
         change_state(lambda s: s["ton"].__setitem__(title, entry))
         finished(title, "Ton: " + told)
-    again = False
+    again, really = False, ""
     if result == "unklar" and same == "fremd":
+        really = really_is(video, language, stop)
+        if stop():
+            return
+    if really:
+        # Der Untertitel stimmt, das Video heißt nur falsch.
+        forget_swap(key_of(video, language))
+        finished(title, "das Video ist in Wirklichkeit " + really)
+    elif result == "unklar" and same == "fremd":
         done = swap(video, language, path)
         if done:
             finished(title, "passte nicht zum Video, andere Fassung geladen")
@@ -721,7 +751,7 @@ def look_after(video, language, path):
         path, again = next((s["path"] for s in subtitles(video, language)), path), done is None
     elif result != "unklar":
         forget_swap(key_of(video, language))
-    keep(video, language, path, result, said, again)
+    keep(video, language, path, result, said, again, really)
     print("Ton:", title, result, said, flush=True)
 
 def sound_clerk():
@@ -1849,7 +1879,7 @@ def show_sound(state):
     left, every = to_check["offen"], to_check["alle"]
     judged = [entry for entry in state["passt"].values() if not still_open(entry, entry["datei"])]
     counts = collections.Counter(entry["ergebnis"] for entry in judged)
-    unsure = sorted((entry["titel"] for entry in judged if entry["ergebnis"] == "unklar"), key=str.casefold)
+    unsure = sorted((entry["titel"] + (" (Video ist %s)" % entry["folge"] if entry.get("folge") else "") for entry in judged if entry["ergebnis"] == "unklar"), key=str.casefold)
     now, hand = may_check(state), state["hand"].get("was") == "an"
     busy = now and left or live["titel"] and sound_lock.locked() and not wishes
     press = "<button class=knopf onclick='ton(this,\"%s\")'>%s</button>" % (("aus", "Stoppen") if busy else ("an", "Jetzt starten")) if busy or left else ""
