@@ -2974,6 +2974,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
                 }
               : null,
           localPosterPath: localPosterPath,
+          onAttention: widget.isOffline ? null : (has) => _prewarmEpisode(has ? episode : null),
           onTap: () async {
             await navigateToVideoPlayerWithRefresh(
               context,

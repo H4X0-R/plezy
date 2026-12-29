@@ -910,6 +910,21 @@ void main() {
               '-1',
               'sub-files=${_fixedLengthPathList([english, french])},sid=no,secondary-sid=no',
             ]);
+
+            // Custom fork: one of them is on this device already.
+            calls.clear();
+            await player.open(
+              Media('https://example.test/movie.mkv'),
+              externalSubtitles: const [
+                SubtitleTrack(id: 'external-en', uri: english, title: 'English', language: 'eng', codec: 'srt'),
+                SubtitleTrack(id: 'external-fr', uri: french, title: 'French Forced', language: 'fra', codec: 'ass'),
+              ],
+              subtitleCopies: {english: '/cache/0.srt'},
+            );
+            expect(
+              _loadfileArgs(calls).last,
+              'sub-files=${_fixedLengthPathList(['/cache/0.srt', french])},sid=no,secondary-sid=no',
+            );
             expect(_commandCalls(calls, 'sub-add'), isEmpty);
           } finally {
             await player.dispose();

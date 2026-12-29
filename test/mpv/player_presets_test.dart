@@ -137,6 +137,28 @@ void main() {
     });
   });
 
+  test('on a TV the place to start goes with the file as well', () async {
+    await withPlayer((player, calls) async {
+      player.relaysWrites = true;
+      await player.open(const Media('http://plex/1', start: Duration(milliseconds: 1248581)));
+      await player.open(const Media('http://plex/2'));
+      expect(writes(calls).where((write) => write.startsWith('start=')), isEmpty);
+      final loads = commands(calls).where((args) => args.first == 'loadfile').toList();
+      expect(loads.first.last, contains(',start=1248.581,'));
+      expect(loads.last.last, isNot(contains('start=')));
+    });
+  });
+
+  test('passthrough set ahead is taken back when the page wants none', () async {
+    await withPlayer((player, calls) async {
+      player.preset('audio-spdif', 'ac3');
+      player.relaysWrites = true;
+      await player.setAudioNormalization(true);
+      await pumpEventQueue();
+      expect(writes(calls), containsAllInOrder(['audio-spdif=ac3', 'audio-spdif=']));
+    });
+  });
+
   test('elsewhere headers are still sent on their own', () async {
     await withPlayer((player, calls) async {
       await player.open(const Media('http://plex/1', headers: {'X-Plex-Token': 'abc'}));
@@ -154,6 +176,9 @@ void main() {
     expect(names.toSet(), hasLength(names.length));
     expect(presets, contains(('sub-pos', '90')));
     expect(presets, contains(('volume-max', '150')));
+    expect(presets, contains(('demuxer-hysteresis-secs', '0')));
+    await settings.write(SettingsService.mpvConfigText, 'demuxer-hysteresis-secs=2');
+    expect([for (final (name, _) in playerPresets(settings)) name], isNot(contains('demuxer-hysteresis-secs')));
     expect(names.indexOf('volume-max'), lessThan(names.indexOf('volume')));
   });
 

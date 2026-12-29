@@ -76,6 +76,23 @@ class MediaFileWarmer {
   final Completer<void> _abort = Completer<void>();
   int _bytesRead = 0;
 
+  /// While a video plays, the server now and then ends a second connection in
+  /// the middle of an answer.
+  static const int _maxBreaks = 3;
+  static const Duration _afterBreak = Duration(milliseconds: 400);
+  int _breaks = 0;
+
+  /// How often reading had to go on over a new connection.
+  int get breaks => _breaks;
+
+  /// Whether to go on after [error].
+  Future<bool> _goesOnAfter(Object error) async {
+    if (isCancelled || error is StateError || _breaks >= _maxBreaks) return false;
+    _breaks++;
+    await Future.any([Future<void>.delayed(_afterBreak * _breaks), _abort.future]);
+    return true;
+  }
+
   /// How long the server took to answer each request. The first one includes
   /// connecting; a disk that has to find the place first shows up in the rest.
   final List<Duration> answers = [];
@@ -243,7 +260,13 @@ class MediaFileWarmer {
         ..headers.addAll(headers)
         ..headers['Range'] = 'bytes=$at-${blockEnd - 1}';
       final clock = Stopwatch()..start();
-      final response = await client.send(request);
+      final http.StreamedResponse response;
+      try {
+        response = await client.send(request);
+      } catch (e) {
+        if (await _goesOnAfter(e)) continue;
+        rethrow;
+      }
       answers.add(clock.elapsed);
       clock.reset();
       _waiting
@@ -261,16 +284,23 @@ class MediaFileWarmer {
         ..contentType ??= response.headers['content-type'];
       final add = entry.pieceAt(at, resume: resume);
       var received = 0;
-      await for (final chunk in response.stream) {
-        if (isCancelled) break;
-        if (received == 0) _endWait();
-        add(chunk is Uint8List ? chunk : Uint8List.fromList(chunk));
-        received += chunk.length;
-        _bytesRead += chunk.length;
+      var broken = false;
+      try {
+        await for (final chunk in response.stream) {
+          if (isCancelled) break;
+          if (received == 0) _endWait();
+          add(chunk is Uint8List ? chunk : Uint8List.fromList(chunk));
+          received += chunk.length;
+          _bytesRead += chunk.length;
+        }
+      } catch (e) {
+        _endWait();
+        if (!await _goesOnAfter(e)) rethrow;
+        broken = true;
       }
       _endWait();
-      _receiving += clock.elapsed;
-      if (received == 0) return;
+      if (!broken) _receiving += clock.elapsed;
+      if (received == 0 && !broken) return;
       at += received;
     }
   }

@@ -969,12 +969,13 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
   }
 
   @protected
-  void setExternalSubtitleMetadata(List<SubtitleTrack>? externalSubtitles) {
+  void setExternalSubtitleMetadata(List<SubtitleTrack>? externalSubtitles, {Map<String, String> copies = const {}}) {
     final metadataByUri = <String, List<SubtitleTrack>>{};
     for (final subtitle in externalSubtitles ?? const <SubtitleTrack>[]) {
       final uri = subtitle.uri;
       if (uri != null && uri.isNotEmpty) {
-        (metadataByUri[uri] ??= <SubtitleTrack>[]).add(subtitle);
+        // Custom fork: the player names the file it opened.
+        (metadataByUri[copies[uri] ?? uri] ??= <SubtitleTrack>[]).add(subtitle);
       }
     }
     _externalSubtitleMetadataByUri = metadataByUri;

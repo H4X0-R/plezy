@@ -327,7 +327,9 @@ Future<bool?> navigateToVideoPlayer(
 }) async {
   final launchClock = Stopwatch()..start();
   final prewarmed = PlaybackPrewarmer.instance.describe(metadata);
-  PlaybackPrewarmer.instance.videoStarts();
+  PlaybackPrewarmer.instance
+    ..acceptAnswerFor(metadata)
+    ..videoStarts();
   final watchTogether = isOffline || watchTogetherCopy == null ? null : context.read<WatchTogetherProvider?>();
   // A launch for the Watch Together room is stale once the room moved on.
   bool launchCurrent() =>

@@ -1,5 +1,13 @@
 import '../utils/subtitle_color.dart';
+import '../utils/stream_buffer_sizing.dart';
 import 'settings_service.dart';
+
+/// What a film played as it is needs of the connection, as mpv's own options.
+/// The player page writes the same; see `_applyNetworkStreamTuning`.
+const directPlayReconnect =
+    'reconnect=1,reconnect_on_network_error=1,reconnect_on_http_error=503,'
+    'reconnect_streamed=1,reconnect_delay_max=600';
+const directPlayTimeout = '60';
 
 /// Custom fork: the mpv options a spare player on a TV is given while it
 /// waits, so the page finds them done; see [SparePlayer].
@@ -17,7 +25,19 @@ List<(String, String)> playerPresets(SettingsService settings) {
   ).replaceFirst('#', '');
   final int maxVolume = settings.read(SettingsService.maxVolume);
   final double volume = settings.read(SettingsService.volume).clamp(0.0, maxVolume.toDouble());
+  final hysteresis = demuxerHysteresisSecs(
+    uncachedLocalFile: false,
+    customMpvConfig: SettingsService.parseMpvConfigText(settings.read(SettingsService.mpvConfigText)),
+  );
   return [
+    // The first three have the core write its decoder options, once each.
+    ('dv-conversion-mode', settings.read(SettingsService.dvConversionMode).nativeValue),
+    ('hdr-sdr-conversion', settings.read(SettingsService.hdrSdrConversion).nativeValue),
+    ('dolby-vision-output', settings.read(SettingsService.disableDolbyVision) ? 'no' : 'yes'),
+    if (hysteresis != null) ('demuxer-hysteresis-secs', hysteresis),
+    ('stream-lavf-o', directPlayReconnect),
+    ('network-timeout', directPlayTimeout),
+    ('demuxer-lavf-o', ''),
     ('sub-ass', 'yes'),
     ('msg-level', settings.read(SettingsService.enableDebugLogging) ? 'all=debug,ffmpeg/video=warn' : 'all=error'),
     ('hwdec', settings.read(SettingsService.enableHardwareDecoding) ? 'mediacodec,mediacodec-copy' : 'no'),

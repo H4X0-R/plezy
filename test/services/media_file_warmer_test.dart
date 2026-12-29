@@ -56,6 +56,42 @@ void main() {
   ]);
   StartCacheEntry open() => StartCacheEntry(Uri.parse('http://10.0.0.1/film.mp4'));
 
+  test('goes on where a connection broke, and gives up in the end', () async {
+    const size = 300 * 1024;
+    final asked = <String>[];
+    http.Client server({required int breaks}) => MockClient.streaming((request, _) async {
+      final range = request.headers['Range']!;
+      asked.add(range);
+      final start = int.parse(RegExp(r'bytes=(\d+)').firstMatch(range)!.group(1)!);
+      Stream<List<int>> body() async* {
+        if (asked.length > breaks) {
+          yield Uint8List(size - start);
+          return;
+        }
+        yield Uint8List(1000);
+        throw http.ClientException('Connection closed while receiving data');
+      }
+
+      return http.StreamedResponse(body(), 206, headers: {'content-range': 'bytes $start-${size - 1}/$size'});
+    });
+
+    var entry = open();
+    final warmer = MediaFileWarmer(client: server(breaks: 2), entry: entry);
+    await warmer.run();
+    expect(asked.take(3), ['bytes=0-524287', 'bytes=1000-${size - 1}', 'bytes=2000-${size - 1}']);
+    expect(entry.availableFrom(0), size);
+    expect(warmer.breaks, 2);
+
+    asked.clear();
+    entry = open();
+    await expectLater(
+      MediaFileWarmer(client: server(breaks: 99), entry: entry).run(),
+      throwsA(isA<http.ClientException>()),
+    );
+    expect(asked, hasLength(4));
+    expect(entry.availableFrom(0), 4000);
+  });
+
   test('finds the index behind the video and the place to resume from', () async {
     final first = head.length + 16;
     final moov = mp4Film(seconds: seconds, offset: first, picture: picture);

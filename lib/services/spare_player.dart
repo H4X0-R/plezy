@@ -41,11 +41,12 @@ class SparePlayer {
 
   /// Time for the page that asked to finish building. A TV has mpv started off
   /// the app's own thread, and the next video may come within seconds.
-  static Duration get _settle => Duration(milliseconds: onTv ? 400 : 1200);
+  /// The app is only just opening the first time.
+  Duration get _settle => Duration(milliseconds: onTv ? 400 : (_handedOver == null ? 1200 : 500));
 
   /// How often and how long to look whether the last video has closed.
-  static Duration get _postpone => Duration(milliseconds: onTv ? 200 : 1200);
-  static int get _maxPostponed => onTv ? 60 : 10;
+  static const _postpone = Duration(milliseconds: 200);
+  static const _maxPostponed = 60;
   static const _rehearsalLimit = Duration(seconds: 6);
   static const _patience = Duration(seconds: 3);
 
@@ -188,6 +189,13 @@ class SparePlayer {
     // page sends.
     for (final (name, value) in playerPresets(settings)) {
       player.preset(name, value);
+    }
+    if (settings.read(SettingsService.audioPassthrough)) {
+      unawaited(
+        player
+            .presetPassthrough(unless: () => _isGone(player))
+            .catchError((Object e) => appLogger.d('Passthrough not preset', error: e)),
+      );
     }
     return true;
   }

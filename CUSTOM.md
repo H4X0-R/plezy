@@ -274,13 +274,14 @@ Fernseher.
   schon währenddessen und mit `video-size-hint` gleich in der Größe des Bildes.
   Sonst ändert Android sie unter dem ersten Bild und hält dabei die App auf.
 - **Vorab eingestellt (Fernseher, mpv)**: Der Player auf Vorrat bekommt die immer
-  gleichen Einstellungen (Untertitel, Lautstärke, Decoder) schon beim Warten
+  gleichen Einstellungen (Untertitel, Lautstärke, Decoder, Verbindung, Dolby
+  Vision, durchgeleiteter Ton) schon beim Warten
   (`lib/services/player_presets.dart`). Die Player-Seite schreibt weiter alle,
   `setProperty` lässt nur aus, was denselben Wert schon hat. Fehlt dort eine
   Zeile, kostet das nur Zeit. „Vorab eingestellt“ im Starttext sagt, wie viele
   das waren. Vorher hielten sie mpv nach dem Klick rund 0,1 s auf.
 - **Header mit der Datei (Fernseher, mpv)**: Statt rund zehn einzelner Befehle
-  gehen sie als Option mit `loadfile` hinaus. Hat ein Player das einmal getan,
+  gehen sie als Option mit `loadfile` hinaus, die Startstelle ebenso. Hat ein Player das einmal getan,
   bleibt er dabei: mpv stellt am Ende der Datei die alte Liste wieder her und
   löscht damit, was für die nächste schon eingetragen war. Im Starttext werden
   sie ausgeblendet, denn sie enthalten das Token.
@@ -369,6 +370,21 @@ Fernseher.
     er bekannt ist): nacheinander die ersten 5 Titel in „Weiterschauen“.
     Fernseher und PC: Die Karte, die 500 ms Fokus hat (am PC auch unter der
     Maus), kommt sofort dran; der dafür unterbrochene Titel gleich danach.
+  - Folgenliste der Detailseite: die Folge, auf der Maus oder Fokus 200 ms ruhen
+    (`onAttention` in `episode_card.dart`, `_prewarmEpisode`).
+  - Untertiteldateien neben dem Video holt es gleich mit
+    (`lib/services/start_subtitles.dart`, Ordner `start_subtitles` im App-Cache,
+    gelten 30 Minuten). mpv öffnet sie sonst nacheinander vor dem Start, je 50 ms,
+    beim ersten Auto-Sync 0,5 s. mpv bekommt den Pfad (`subtitleCopies` in
+    `player_native.dart`), die Spur behält ihre Plex-Adresse. Im Starttext:
+    „Untertitel vorgeladen: 2 von 2“.
+  - Was Plex zur Datei sagte, gilt beim Start eines vorgewärmten Titels 30 statt
+    5 Minuten (`acceptAnswerFor`), außer die App folgt der Spurwahl des Servers.
+    Kommt die Karte wieder in den Fokus, fragt die App nach 2 Minuten neu
+    (Fernseher: 4).
+  - Bricht Plex eine Antwort mittendrin ab (kam vor, während ein Video lief), liest
+    es nach kurzer Pause dort weiter, höchstens dreimal. Im Starttext:
+    „…-mal abgerissen“.
   - Nur Plex im Heimnetz und Originalqualität, nicht über Mobilfunk, nicht bei
     Downloads. Dieselbe Datei frühestens nach 30 Minuten wieder, außer Datei
     oder Fortsetzen-Stelle haben sich geändert.

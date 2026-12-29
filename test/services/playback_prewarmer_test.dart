@@ -32,6 +32,9 @@ class _Server {
   static const size = 300 * 1024;
   final HttpServer files;
 
+  /// Films the server was asked about, one entry per request.
+  final List<String> asked = [];
+
   /// Films whose file was asked for, one entry per request.
   final List<String> read = [];
   final Map<String, Completer<void>> holdAnswers = {};
@@ -66,6 +69,7 @@ class _Server {
 
   Future<http.Response> answer(http.Request request) async {
     final film = request.url.pathSegments.last;
+    asked.add(film);
     await holdAnswers[film]?.future;
     return http.Response(
       jsonEncode({
@@ -79,7 +83,16 @@ class _Server {
                 {
                   'id': 1,
                   'Part': [
-                    {'id': 1, 'key': '/library/parts/$film/1/film.bin', 'container': 'avi'},
+                    {
+                      'id': 1,
+                      'key': '/library/parts/$film/1/film.bin',
+                      'container': 'avi',
+                      'exists': true,
+                      'accessible': true,
+                      'Stream': [
+                        {'id': 1, 'streamType': 1, 'codec': 'mpeg4'},
+                      ],
+                    },
                   ],
                 },
               ],
@@ -241,6 +254,38 @@ void main() {
     await until(tester, () => isDone(rested));
     expect(prewarmer.describe(rested), contains('Kachel im Fokus'));
     expect(prewarmer.describe(passed), contains('nicht angefragt'));
+  });
+
+  testWidgets('a page reads what the mouse rests on', (tester) async {
+    final context = await page(tester);
+    final first = film();
+    final episode = film();
+    prewarmer.start(context, owner: 'detail', items: [first]);
+    prewarmer.focusOn(context, episode, owner: 'detail', rest: const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 100));
+    prewarmer.focusOn(context, null, owner: 'detail');
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(prewarmer.describe(episode), contains('nicht angefragt'));
+    prewarmer.focusOn(context, episode, owner: 'detail', rest: const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 250));
+    await until(tester, () => isDone(episode) && isDone(first));
+  });
+
+  testWidgets('what the server said when it was read ahead serves the start', (tester) async {
+    final context = await page(tester);
+    final item = film();
+    prewarmer.start(context, owner: 'home', items: [item]);
+    await until(tester, () => isDone(item));
+    expect(server.asked, [item.id]);
+    await tester.runAsync(() => db.customStatement('UPDATE api_cache SET cached_at = cached_at - 600'));
+    final client = context.read<MultiServerProvider>().getPlexClientForServer(ServerId('server-1'))!;
+
+    prewarmer.acceptAnswerFor(item);
+    await tester.runAsync(() => client.getVideoPlaybackData(item.id));
+    expect(server.asked, hasLength(1));
+    // Once only: a second try asks.
+    await tester.runAsync(() => client.getVideoPlaybackData(item.id));
+    expect(server.asked, hasLength(2));
   });
 
   testWidgets('says when the file itself took its time', (tester) async {

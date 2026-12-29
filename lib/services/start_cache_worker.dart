@@ -23,6 +23,7 @@ typedef WarmProgress = ({
   Duration longestWait,
   double? megabitsPerSecond,
   bool hasResume,
+  int breaks,
 });
 
 /// How reading a file ahead ended. [held] names every file the cache holds
@@ -91,6 +92,7 @@ class _LocalWorker implements StartCacheWorker {
     longestWait: warmer.longestWait,
     megabitsPerSecond: warmer.megabitsPerSecond,
     hasResume: warmer.resumeRange != null,
+    breaks: warmer.breaks,
   );
 
   @override
@@ -263,6 +265,7 @@ class _IsolatedWorker implements StartCacheWorker {
               longestWait: Duration.zero,
               megabitsPerSecond: null,
               hasResume: false,
+              breaks: 0,
             ),
             cancelled: false,
             error: 'start cache isolate not available',

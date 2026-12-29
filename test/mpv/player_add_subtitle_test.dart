@@ -62,6 +62,21 @@ void main() {
     );
   }
 
+  test('opened from a copy on this device it keeps its server address', () async {
+    await withPlayer((player, commands) async {
+      await player.open(
+        Media('https://example.test/film.mkv'),
+        externalSubtitles: [added],
+        subtitleCopies: {address: file},
+      );
+      player.handlePlayerEvent('start-file', const {});
+      player.handlePropertyChange('track-list', [row(1, file)]);
+      final track = player.state.tracks.subtitle.single;
+      expect(track.uri, address);
+      expect(track.title, 'Deutsch (SRT)');
+    });
+  });
+
   test('is added without being selected and keeps its server address', () async {
     await withPlayer(
       (player, commands) async {

@@ -134,6 +134,13 @@ extension _MediaDetailPlaybackTracksStatus on _MediaDetailScreenState {
     if (_playbackTargetItem(metadata) case final target?) _prewarmPlayback(target);
   }
 
+  /// Custom fork: the episode in the list under the mouse or with the focus is
+  /// the next to be read, null when there is none any more.
+  void _prewarmEpisode(MediaItem? episode) {
+    if (!_canUseDetail || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    PlaybackPrewarmer.instance.focusOn(context, episode, owner: this, rest: const Duration(milliseconds: 200));
+  }
+
   /// Custom fork: has the server read what Play is about to need.
   void _prewarmPlayback(MediaItem item) {
     if (!_canUseDetail || !(ModalRoute.of(context)?.isCurrent ?? true)) return;

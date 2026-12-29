@@ -790,7 +790,15 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
   }) async {
     // Custom fork: sent together, waited for once.
     final writes = <Future<void>>[];
-    void set(String name, String value) => writes.add(player.setProperty(name, value));
+    void set(String name, String value) {
+      // A TV's core carries the writes out in order, so nothing waits for them
+      // here, and what it still has from the last video is left out.
+      if (SparePlayer.onTv && player is PlayerNative) {
+        if (!player.holdsPreset(name, value)) player.preset(name, value);
+        return;
+      }
+      writes.add(player.setProperty(name, value));
+    }
 
     final hysteresis = demuxerHysteresisSecs(
       uncachedLocalFile: isLocalMedia && readsUncachedLocalFile(videoUrl, platform: defaultTargetPlatform),
@@ -810,11 +818,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       // comma-separated option string. While ffmpeg retries, mpv reports
       // buffering, which also makes the server-online reconnect hook in
       // _wirePlayerStreams reachable.
-      set(
-        'stream-lavf-o',
-        'reconnect=1,reconnect_on_network_error=1,reconnect_on_http_error=503,'
-            'reconnect_streamed=1,reconnect_delay_max=600',
-      );
+      set('stream-lavf-o', directPlayReconnect);
     } else {
       set('stream-lavf-o', '');
     }
@@ -834,7 +838,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       set('demuxer-lavf-o', 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1');
     } else {
       // mpv's documented default network-timeout.
-      set('network-timeout', '60');
+      set('network-timeout', directPlayTimeout);
       set('demuxer-lavf-o', '');
     }
 
@@ -973,6 +977,20 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
         ? await _startCacheUrl(videoUrl, outcome: outcome, run: run)
         : videoUrl;
     if (!shouldContinue()) return const _MediaOpenResult(didOpen: false);
+    // Custom fork: subtitles from this device as far as they were fetched ahead.
+    final subtitles = PlaybackPrewarmer.instance.subtitles;
+    final subtitleUrls = [for (final track in externalSubtitlesAtOpen ?? const <SubtitleTrack>[]) ?track.uri];
+    final subtitleCopies = player is PlayerNative ? subtitles.pathsOf(subtitleUrls) : const <String, String>{};
+    if (subtitleUrls.isNotEmpty) {
+      trace.note('Untertitel vorgeladen', '${subtitleCopies.length} von ${subtitleUrls.length}');
+    }
+    if (subtitleCopies.isNotEmpty) {
+      unawaited(
+        outcome.firstFrame.then((shown) {
+          if (!shown) subtitles.forget(subtitleCopies.keys);
+        }),
+      );
+    }
     final media = Media(openUrl, start: timing.mediaStart, headers: headers);
     final sidecarOpenGuard = MpvSidecarOpenGuard.armIfNeeded(outcome: outcome, subtitles: externalSubtitlesAtOpen);
     // Both call sites check [shouldContinue] on the statement before, with no
@@ -1000,6 +1018,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
           timelineOffset: timing.timelineOffset,
           startAtKeyframe: startAtKeyframe,
           audioTrack: audioTrack,
+          subtitleCopies: subtitleCopies,
         );
       }
       return player.open(

@@ -196,14 +196,14 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
   /// produces one.
   static String _escapePathListEntry(String value, String separator) => value.replaceAll(separator, '\\$separator');
 
-  static String? _externalSubtitlesLoadfileOption(List<SubtitleTrack>? externalSubtitles) {
+  static String? _externalSubtitlesLoadfileOption(List<SubtitleTrack>? externalSubtitles, Map<String, String> copies) {
     final separator = Platform.isWindows ? ';' : ':';
     final escapedUris = externalSubtitles
         ?.map((subtitle) => subtitle.uri)
         .whereType<String>()
         .where((uri) => uri.isNotEmpty)
         .toSet()
-        .map((uri) => _escapePathListEntry(uri, separator))
+        .map((uri) => _escapePathListEntry(copies[uri] ?? uri, separator))
         .toList();
     if (escapedUris == null || escapedUris.isEmpty) return null;
 
@@ -394,6 +394,9 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
   ///
   /// [audioTrack] is mpv's number of the audio track to begin with. Selecting
   /// another one later works as ever.
+  ///
+  /// [subtitleCopies] names the files on this device that hold the same as the
+  /// addresses of [externalSubtitles]. The tracks keep their address.
   @override
   Future<int?> open(
     Media media, {
@@ -405,6 +408,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
     bool startLivePlaylistFromBeginning = false,
     bool startAtKeyframe = false,
     int? audioTrack,
+    Map<String, String> subtitleCopies = const {},
   }) async {
     if (_nativeCoreUnavailable) return null;
     await _ensureInitialized();
@@ -425,7 +429,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
     configureTimeline(duration: timelineDuration, offset: timelineOffset);
     clearTracks();
     deferTrackListUntilLoadStarts();
-    setExternalSubtitleMetadata(externalSubtitles);
+    setExternalSubtitleMetadata(externalSubtitles, copies: subtitleCopies);
     resetPlaybackProgress(startPosition);
     setSeekable(false);
 
@@ -443,6 +447,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
         startLivePlaylistFromBeginning: startLivePlaylistFromBeginning,
         startAtKeyframe: startAtKeyframe,
         audioTrack: audioTrack,
+        subtitleCopies: subtitleCopies,
       );
     } catch (_) {
       // Nothing loaded: no `start-file` will release the track-list gate, and
@@ -484,6 +489,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
     required bool startLivePlaylistFromBeginning,
     required bool startAtKeyframe,
     required int? audioTrack,
+    required Map<String, String> subtitleCopies,
   }) async {
     // Rebuild the header list via `change-list` items — a plain
     // `setProperty('http-header-fields', joined)` splits on commas inside
@@ -552,7 +558,8 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
           appLogger.w('MPV: pre-open playback default $name not applied', error: e);
         }),
       );
-      sendDefault('start', start);
+      // With the file as well where the headers go with it.
+      if (!_headersInLoadfile) sendDefault('start', start);
       // Prevents race condition that can freeze the video decoder on Android (issue #226).
       if (!play) sendDefault('pause', 'yes');
     }
@@ -564,7 +571,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
 
     final loadfileArgs = ['loadfile', uri, 'replace'];
     final loadfileOptions = <String>[
-      ?_externalSubtitlesLoadfileOption(externalSubtitles),
+      ?_externalSubtitlesLoadfileOption(externalSubtitles, subtitleCopies),
       // The audio core also passes the headers file-local. After a gapless
       // advance the playing entry's own header list is file-local, and mpv
       // restores the list it replaced when that entry ends — after the
@@ -572,6 +579,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
       // would open this file with an older track's headers, possibly another
       // server's.
       if (headersInLoadfile) _httpHeaderFieldsLoadfileOption(media.headers ?? const {}),
+      if (!audioOnly && _headersInLoadfile && start != 'none') 'start=$start',
       // Suppress mpv's own default subtitle selection so it cannot race the
       // server-backed TrackManager decision. File-local, never a property
       // write: writing `sid` while the outgoing file is still loaded
@@ -991,6 +999,18 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
     );
   }
 
+  /// Whether [preset] wrote [value] and nothing has changed it since.
+  bool holdsPreset(String name, String value) => _presets[name] == value;
+
+  /// [preset] for what `setAudioPassthrough(true)` is going to write, unless
+  /// [unless] says by then that the page has this player.
+  Future<void> presetPassthrough({required bool Function() unless}) async {
+    final codecs = await _resolvePassthroughCodecs();
+    if (!unless() && !_nativeCoreUnavailable) preset(_passthroughOption, codecs);
+  }
+
+  static const _passthroughOption = 'audio-spdif';
+
   @override
   Future<void> setProperty(String name, String value) {
     if (_presets.isNotEmpty) {
@@ -1364,7 +1384,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
     // directions: leave passthrough before `af` is written below, and when
     // normalization turns off with passthrough requested, `af` is cleared
     // before `audio-spdif` is rewritten at the end.
-    if (_passthroughActive && !passthroughShouldBeActive) {
+    if ((_passthroughActive || _presets.containsKey(_passthroughOption)) && !passthroughShouldBeActive) {
       await _applyPassthrough(false);
     }
     if (_currentRate != target.rate) {
@@ -1402,7 +1422,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
   }
 
   Future<void> _applyPassthrough(bool enabled) async {
-    await setProperty('audio-spdif', enabled ? await _resolvePassthroughCodecs() : '');
+    await setProperty(_passthroughOption, enabled ? await _resolvePassthroughCodecs() : '');
     if (_nativeCoreUnavailable) return;
 
     // audio-spdif is the authoritative transition. Publish only after mpv

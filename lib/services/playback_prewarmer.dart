@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../media/ids.dart';
 import '../media/media_item.dart';
 import '../media/media_kind.dart';
+import '../media/media_source_info.dart';
 import '../models/plex/plex_video_playback_data.dart';
 import '../models/shader_preset.dart';
 import '../models/transcode_quality_preset.dart';
@@ -31,6 +32,7 @@ import 'settings_service.dart';
 import 'spare_player.dart';
 import 'start_cache_worker.dart';
 import 'start_circumstances.dart';
+import 'start_subtitles.dart';
 
 /// Custom fork: reads the start of the files Play is likely to open next, so
 /// the picture comes up from memory (see [MediaFileWarmer], [StartCacheWorker]): the
@@ -56,8 +58,18 @@ class PlaybackPrewarmer {
   /// A server that fails this often in a row is left alone.
   static const _maxFailures = 2;
 
+  /// What the server said about an item, tracks included, is asked for again
+  /// when its card comes up after this long.
+  static Duration get _answerLasts => Duration(minutes: _onTv ? 4 : 2);
+
+  /// Item → when the server last told of it, and by which client.
+  final Map<String, ({DateTime at, PlexClient client})> _answers = {};
+
   /// What was read, for the player.
   late final StartCacheWorker cache = _createCache();
+
+  /// The subtitle files next to the videos.
+  final StartSubtitles subtitles = StartSubtitles();
 
   static final int _maxCacheBytes =
       (_onTv ? 48 : (defaultTargetPlatform == TargetPlatform.android ? 112 : 256)) * 1024 * 1024;
@@ -168,7 +180,8 @@ class PlaybackPrewarmer {
     final stops = _stops;
     final version = await resolveSavedMediaVersionFor(target.item);
     // The page was left or a video started in the meantime.
-    if (stops != _stops || _isWarm(target, version)) return;
+    if (stops != _stops) return;
+    if (_isWarm(target, version)) return _refreshAnswer(target, version);
     final itemKey = target.item.globalKey;
     final running = _job;
     if (running == null) {
@@ -194,7 +207,7 @@ class PlaybackPrewarmer {
   /// when the focus has left. A page with a list of its own in [start] is the
   /// [owner]. Others name themselves as [from], and only a TV reads for them;
   /// they have to call [focusLeft] when they go.
-  void focusOn(BuildContext context, MediaItem? item, {Object? owner, Object? from}) {
+  void focusOn(BuildContext context, MediaItem? item, {Object? owner, Object? from, Duration rest = _focusRest}) {
     assert((owner == null) != (from == null));
     _resting?.timer.cancel();
     _resting = null;
@@ -202,7 +215,7 @@ class PlaybackPrewarmer {
     if (owner == null && !_onTv) return;
     _resting = (
       owner: owner ?? from!,
-      timer: Timer(_focusRest, () {
+      timer: Timer(rest, () {
         _resting = null;
         if (!context.mounted) return;
         if (owner == null) {
@@ -245,6 +258,7 @@ class PlaybackPrewarmer {
       // The server answers at once and then has to get at the file.
       if (progress != null && progress.longestWait >= _slowData) 'Daten erst nach ${seconds(progress.longestWait)}',
       if (progress?.megabitsPerSecond case final speed?) '${speed.round()} Mbit/s',
+      if (progress != null && progress.breaks > 0) '${progress.breaks}-mal abgerissen',
       if (record.page case final page?) 'von $page',
       if (record.position > Duration.zero)
         progress?.hasResume ?? false
@@ -493,6 +507,49 @@ class PlaybackPrewarmer {
     if (!job.isCancelled && job.read.isNotEmpty) await _rehearse(job.read);
   }
 
+  /// Asks the server again about an item whose file is still here, so that play
+  /// need not. Nothing else is read.
+  Future<void> _refreshAnswer(_PrewarmTarget target, ResolvedMediaVersionPreference? version) async {
+    final _PrewarmTarget(:client, :item, :position) = target;
+    final last = _answers[item.globalKey];
+    if (last != null && DateTime.now().difference(last.at) < _answerLasts) return;
+    _answers[item.globalKey] = (at: DateTime.now(), client: client);
+    try {
+      final data = await client.getVideoPlaybackData(
+        item.id,
+        mediaIndex: version?.index ?? 0,
+        selectedMediaSourceId: version?.sourceId,
+        preferredVersionSignature: version?.signature,
+        position: position > Duration.zero ? position : null,
+        forceRefresh: true,
+      );
+      await _fetchSubtitles(client, data);
+    } catch (e) {
+      if (last == null) {
+        _answers.remove(item.globalKey);
+      } else {
+        _answers[item.globalKey] = last;
+      }
+      appLogger.d('Item ${item.id} not refreshed', error: e);
+    }
+  }
+
+  Future<void> _fetchSubtitles(PlexClient client, PlexVideoPlaybackData data) => subtitles.fetch([
+    for (final row in data.mediaInfo?.subtitleTracks ?? const <MediaSubtitleTrack>[])
+      if (row.isExternal)
+        if (client.externalSubtitleSidecar(row)?.track.uri case final url?) (url: url, codec: row.codec),
+  ], download: client.downloadExternalSubtitle);
+
+  /// [item] starts: what the server said when it was read ahead still does,
+  /// rather than have the start wait for the same again. A choice of tracks
+  /// made on this device since counts, and a second try asks the server.
+  void acceptAnswerFor(MediaItem item) {
+    final answer = _answers[item.globalKey];
+    if (answer == null || DateTime.now().difference(answer.at) >= _again) return;
+    if (SettingsService.instanceOrNull?.read(SettingsService.followServerTrackSelections) ?? true) return;
+    answer.client.acceptOlderPlaybackData(item.id, _again);
+  }
+
   static String _keyOf(_PrewarmTarget target, ResolvedMediaVersionPreference? version) =>
       '${target.item.globalKey}:${version?.index ?? 0}:${version?.sourceId}';
 
@@ -527,6 +584,7 @@ class PlaybackPrewarmer {
       if (stopped()) return true;
       if (_isWarm(target, version)) {
         job.files.add(_warmed[_keyOf(target, version)]!.held);
+        if (!target.keepServerAnswer) await _refreshAnswer(target, version);
         if (target.keepServerAnswer) client.acceptOlderPlaybackData(item.id, _followsWithin);
         return true;
       }
@@ -558,6 +616,9 @@ class PlaybackPrewarmer {
         finish('nein, Server nicht im Heimnetz');
         return true;
       }
+      _answers[item.globalKey] = (at: DateTime.now(), client: client);
+      // Beside the film: the server may have to work on them for a while.
+      unawaited(_fetchSubtitles(client, data));
 
       // A version stacked across several files resumes inside one of them.
       final partStart = data.mediaInfo?.partTimeline?.current.start ?? Duration.zero;

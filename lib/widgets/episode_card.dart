@@ -35,6 +35,9 @@ class EpisodeCard extends StatefulWidget {
   final MediaItem episode;
   final MediaServerClient? client;
   final VoidCallback onTap;
+
+  /// Custom fork: the mouse or the focus has come to the card, or left it.
+  final ValueChanged<bool>? onAttention;
   final Future<void> Function(MediaItem source)? onRefresh;
   final Future<void> Function()? onListRefresh;
   final bool autofocus;
@@ -48,6 +51,7 @@ class EpisodeCard extends StatefulWidget {
     required this.episode,
     this.client,
     required this.onTap,
+    this.onAttention,
     this.onRefresh,
     this.onListRefresh,
     this.autofocus = false,
@@ -178,6 +182,7 @@ class _EpisodeCardState extends State<EpisodeCard> with ContextMenuTapMixin<Epis
           onSelect: _handleTap,
           onLongPress: showContextMenuFromTap,
           disableScale: true,
+          onFocusChange: widget.onAttention,
           child: MediaContextMenu(
             key: contextMenuKey,
             item: episode,
@@ -190,6 +195,7 @@ class _EpisodeCardState extends State<EpisodeCard> with ContextMenuTapMixin<Epis
               borderRadius: BorderRadius.circular(FocusTheme.defaultBorderRadius),
               onTap: _handleTap,
               canRequestFocus: false,
+              onHover: widget.onAttention,
               onTapDown: storeTapPosition,
               onLongPress: showContextMenuFromTap,
               onSecondaryTapDown: storeTapPosition,
