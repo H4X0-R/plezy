@@ -1,6 +1,6 @@
 # Nimmt die Untertitel-Wünsche der App an und reicht sie an Bazarr weiter.
 # Um 23:30 Uhr lädt es mit dem Rest vom Tageslimit auf Vorrat: http://10.1.1.3:8097
-import base64, calendar, concurrent.futures, datetime, decimal, email, html, io, itertools, json, os, pickle, re, sqlite3, threading, time
+import base64, calendar, collections, concurrent.futures, datetime, decimal, email, html, io, itertools, json, os, pickle, re, sqlite3, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode
@@ -12,6 +12,8 @@ DATABASE = os.environ.get("BAZARR_DB", "/bazarr-db/bazarr.db")
 BAZARR = os.environ.get("BAZARR", "http://bazarr:6767").rstrip("/")
 AT = os.environ.get("UHRZEIT", "23:30")
 PORT = int(os.environ.get("PORT", "8097"))
+# In diesen Stunden prüft es auch, was schon länger da ist.
+NIGHT = [int(hour) for hour in os.environ.get("NACHTS", "0-8").split("-")]
 # So viele Suchen je Abend, damit nicht die ganze Sammlung durchläuft,
 # und so lange Ruhe für etwas, wozu es nichts gab.
 MAX_TRIES, REST_DAYS = int(os.environ.get("VERSUCHE", "300")), 7
@@ -41,7 +43,7 @@ def read_state():
     except (OSError, ValueError):
         state = {}
     for key, empty in (("serien", {}), ("filme", {}), ("sprachen", {}), ("wahl", {}),
-                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("plex", ""), ("tempo", {}), ("ton", {})):
+                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {})):
         state.setdefault(key, empty)
     # Bis Ende 2026 stand die Sprache bei der Serie.
     for key, seen in state["serien"].items():
@@ -110,6 +112,12 @@ def config(section):
                 key, _, value = line.strip().partition(":")
                 found[key] = value.strip().strip("'").strip('"')
     return found
+
+def lapse_on():
+    try:
+        return config("subsync").get("engine") == "lapse"
+    except OSError:
+        return False
 
 def fetch(url, key, method="GET", timeout=30, form=None):
     data = urlencode(form, doseq=True).encode() if form else None
@@ -386,6 +394,9 @@ def load(video, language):
                     fit_pace(video, language, path)
                 except (Problem, KeyError, TypeError, ValueError) as e:
                     print("Tempo ungeprüft:", video.title, language, repr(e), flush=True)
+                change_state(lambda s: s["passt"].pop(key_of(video, language), None))
+                # Was jemand gerade sehen will, zuerst.
+                just_loaded.insert(len(just_loaded) if evening_lock.locked() else 0, (video, language))
                 return {**new[0], "von": row.get("provider") or ""}
             refuse(video, language, path, row)
             step("Hatte zu wenig Zeilen, sucht den nächsten")
@@ -515,7 +526,120 @@ def put(video, language, path, lines):
             pass
     return False
 
-def match_parts(video, language, path):
+def sound_check(video, language, path, stop):
+    """Grob und schnell, ob die Datei zum Ton passt: im Ganzen und in Stücken von
+    acht Minuten. passt, daneben, unklar oder None, dazu was gemessen wurde."""
+    stream = next(iter(own_sound(video, language, path)), "")
+    track, lines = int(stream[2:]) if stream else None, lines_of(path)
+    if len(lines) < 30:
+        return "unklar", "zu wenig Zeilen"
+    whole = ask_lapse(video, track, lines)
+    if whole.get("error"):
+        return None, str(whole["error"])[:200]
+    pieces = [[line for line in lines if at <= line[0] < at + 480] for at in range(0, int(lines[-1][0]), 240)]
+    pieces = [piece for piece in pieces if len(piece) >= 20]
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        answers = list(pool.map(lambda piece: {} if stop() else ask_lapse(video, track, piece), pieces))
+    if stop():
+        return None, "unterbrochen"
+    votes = [(piece[0][0], piece[-1][1], told["offset_ms"] / 1000, told["sigma"]) for piece, told in zip(pieces, answers)
+             if told.get("sigma") and told.get("ratio") == 1 and told.get("parts") == 1]
+    found = steps_in(lines, votes)
+    said = "ganz %s %+.2f s x%.4f (%.1f), Teile: %s" % (whole["verdict"], whole["offset_ms"] / 1000, whole["ratio"], whole["sigma"],
+                                                       " ".join("%+.1f(%.1f)" % vote[2:] for vote in votes))
+    # Eine halbe Sekunde merkt niemand, auch LAPSE teilt manchmal wegen weniger.
+    right = max(map(abs, whole.get("offsets") or [whole["offset_ms"]])) <= 700 and abs(whole["ratio"] - 1) < 0.001
+    if found and max(map(abs, found[0])) > 0.7 or whole["verdict"] == "solid" and not right:
+        return "daneben", said
+    return "passt" if found or whole["verdict"] == "solid" else "unklar", said
+
+# Von selbst ------------------------------------------------------------
+# Alles Neue gleich nach dem Laden, der Bestand nachts: erst die schnelle Prüfung,
+# ausgerichtet wird nur, was nicht zum Ton passt. Jede Datei kommt einmal dran.
+
+sound_lock, just_loaded, quitting, trouble = threading.Lock(), [], [], {}
+
+def key_of(video, language):
+    return "%s %s %s" % (video.kind, video.id, language)
+
+def file_of(video, path):
+    """Woran zu sehen ist, dass Video und Untertitel noch dieselben sind."""
+    return name_of(video.row["path"]) + " | " + name_of(path)
+
+def keep(video, language, path, result, said=""):
+    entry = {"titel": "%s %s" % (video.title, language.upper()), "datei": file_of(video, path),
+             "wann": time.strftime("%d.%m. %H:%M"), "ergebnis": result, "genau": said}
+    change_state(lambda s: s["passt"].__setitem__(key_of(video, language), entry))
+
+def unchecked(state):
+    """Was noch niemand am Ton geprüft hat: angefangene Serien zuerst, ab der letzten Folge."""
+    library_now, series = library(600), {s["sonarrSeriesId"]: s for s in all_series()}
+    begun = [(s["sonarrSeriesId"], (seen["staffel"], seen["folge"])) for s, seen in begun_series(state)]
+    rest = [(one, (0, 0)) for one in library_now if one not in dict(begun)]
+    videos = [Episode(row, series[one]) for one, seen in begun + rest if one in series
+              for row in sorted(library_now.get(one, []), key=lambda r: ((r["season"], r["episode"]) < tuple(seen), r["season"], r["episode"]))]
+    for video in itertools.chain(videos, all_movies()):
+        for language in ALWAYS:
+            for subtitle in subtitles(video, language)[:1]:
+                if state["passt"].get(key_of(video, language), {}).get("datei") != file_of(video, subtitle["path"]):
+                    yield video, language, subtitle["path"]
+
+def look_after(video, language, path):
+    """Prüft eine Datei und richtet sie aus, wenn es nötig ist."""
+    stop = lambda: bool(wishes or quitting or evening_lock.locked())
+    title = "%s %s" % (video.title, language.upper())
+    step("Prüft, ob es zum Ton passt", title=title)
+    result, said = sound_check(video, language, path, stop)
+    if stop():
+        return
+    if result is None:
+        # LAPSE ist weg oder kommt mit dieser Datei nicht zurecht.
+        trouble[key_of(video, language)] = trouble.get(key_of(video, language), 0) + 1
+        print("Ton ungeprüft:", title, said, flush=True)
+        if trouble[key_of(video, language)] > 2:
+            keep(video, language, path, "unklar", said)
+        return time.sleep(20)
+    if result == "daneben":
+        start, told = time.monotonic(), match_parts(video, language, path, stop)
+        if stop() or told.startswith(("abgebrochen", "LAPSE")):
+            return
+        result = "ausgerichtet" if told.endswith((" s", "verschoben")) else "passt" if told == "passt schon" else "unklar"
+        entry = {"wann": time.strftime("%d.%m. %H:%M"), "ergebnis": told, "sekunden": round(time.monotonic() - start), "genau": list(tried_with)}
+        change_state(lambda s: s["ton"].__setitem__(title, entry))
+        finished(title, "Ton: " + told)
+    keep(video, language, path, result, said)
+    print("Ton:", title, result, said, flush=True)
+
+def sound_clerk():
+    while True:
+        time.sleep(2)
+        try:
+            if wishes or quitting or evening_lock.locked() or not lapse_on():
+                continue
+            job = None
+            if just_loaded:
+                video, language = just_loaded[0]
+                video.again()
+                there, done = subtitles(video, language), read_state()["passt"].get(key_of(video, language), {})
+                if not there or done.get("datei") == file_of(video, there[0]["path"]):
+                    just_loaded.remove((video, language))
+                    continue
+                job = video, language, there[0]["path"]
+            elif NIGHT[0] <= time.localtime().tm_hour < NIGHT[1]:
+                job = next(unchecked(read_state()), None)
+            if job is None:
+                time.sleep(20)
+                continue
+            with sound_lock:
+                try:
+                    look_after(*job)
+                finally:
+                    live.update(titel="", schritt="", prozent=None)
+        except Exception as e:
+            print("Ton ungeprüft:", repr(e), flush=True)
+            time.sleep(60)
+
+def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
     """Misst mit LAPSE stückweise und verschiebt jeden Abschnitt für sich. In einem
     Stück gemessen streckt LAPSE lieber die ganze Datei. Geschrieben wird nur, wenn
     LAPSE das Ergebnis danach im Ganzen bestätigt."""
@@ -525,7 +649,7 @@ def match_parts(video, language, path):
     if len(lines) < 30:
         return "zu wenig Zeilen, unverändert"
     step("Hört die Tonspur ab" + where)
-    before, pieces = ask_lapse(video, track, lines), pieces_of(lines)
+    before = ask_lapse(video, track, lines)
     if before.get("error"):
         tried_with.append("LAPSE: " + str(before["error"])[:200])
         return "LAPSE antwortet nicht, unverändert"
@@ -539,82 +663,97 @@ def match_parts(video, language, path):
             asked = {pool.submit(ask_lapse, video, track, piece): key for key, piece in some.items() if key not in answers}
             for i, one in enumerate(concurrent.futures.as_completed(asked), 1):
                 step(text + where, 100 * i // len(asked))
-                if wish_now["stopp"]:
+                if stop():
                     pool.shutdown(cancel_futures=True)
                     return None
                 if one.result().get("sigma"):
                     answers[asked[one]] = known[tuple(some[asked[one]])] = one.result()
         return answers
 
-    answers = ask_all(pieces, "Misst Abschnitt für Abschnitt")
-    if answers is None:
-        return "abgebrochen, unverändert"
-    votes = [(*span, told["offset_ms"] / 1000, told["sigma"]) for span, told in answers.items()
-             if told.get("ratio") == 1 and told.get("parts") == 1]
-    tried_with.append("Stücke: " + " ".join("%d:%02d-%d:%02d=%+.1f(%.1f)" % (a // 60, a % 60, b // 60, b % 60, o, s) for a, b, o, s in sorted(votes) if abs(o) <= 60))
-    found = steps_in(lines, votes)
-    if not found:
-        return "unsicher, unverändert"
-    offsets, levels = found
-    def settle(changes):
-        """Rückt die Schnitte dorthin, wo es am besten passt. False nach einem Abbruch."""
-        reached = {}
-        for _ in range(3):
-            # Liegt der beste Schnitt weit weg, von dort aus noch einmal.
-            tries = {(i, k): piece for i in changes for k, piece in cuts_around(lines, offsets, i).items()}
-            answers = ask_all(tries, "Sucht die genauen Schnitte")
+    def measure(lines):
+        """Der Versatz jeder Zeile. None, wenn nichts klar ist, False nach einem Abbruch."""
+        answers = ask_all(pieces_of(lines), "Misst Abschnitt für Abschnitt")
+        if answers is None:
+            return False
+        votes = [(*span, told["offset_ms"] / 1000, told["sigma"]) for span, told in answers.items()
+                 if told.get("ratio") == 1 and told.get("parts") == 1]
+        tried_with.append("Stücke: " + " ".join("%d:%02d-%d:%02d=%+.1f(%.1f)" % (a // 60, a % 60, b // 60, b % 60, o, s) for a, b, o, s in sorted(votes) if abs(o) <= 60))
+        found = steps_in(lines, votes)
+        if not found:
+            return None
+        offsets, levels = found
+
+        def settle(changes):
+            """Rückt die Schnitte dorthin, wo es am besten passt. False nach einem Abbruch."""
+            for _ in range(3):
+                # Liegt der beste Schnitt weit weg, von dort aus noch einmal.
+                tries = {(i, k): piece for i in changes for k, piece in cuts_around(lines, offsets, i).items()}
+                answers = ask_all(tries, "Sucht die genauen Schnitte")
+                if answers is None:
+                    return False
+                again = []
+                for i in changes:
+                    # Am richtigen Schnitt liegen die meisten Zeilen dort, wo jemand spricht.
+                    fits = {k: told["confidence"] for (j, k), told in answers.items() if j == i and abs(told["offset_ms"]) <= 700}
+                    if not fits or offsets[i] == offsets[i - 1]:
+                        continue
+                    k, left, right = max(fits, key=fits.get), offsets[i - 1], offsets[i]
+                    tried_with.append("Schnitt bei %d:%02d: %s" % (lines[k][0] // 60, lines[k][0] % 60, ", ".join(
+                        "%d:%02d=%.3f" % (lines[j][0] // 60, lines[j][0] % 60, fits[j]) for j in sorted(fits))))
+                    # Nur im selben Ausschnitt vergleichbar. Hätte LAPSE es hier lieber ganz woanders, bleibt es im Zweifel.
+                    if k != i and fits[k] <= answers.get((i, i), {}).get("confidence", 0) or any(offsets[j] not in (left, right) for j in range(min(i, k), max(i, k))):
+                        continue
+                    for j in range(min(i, k), max(i, k)):
+                        offsets[j] = left if j < k else right
+                    if abs(lines[k][0] - lines[i][0]) > 60:
+                        again.append(k)
+                if not again:
+                    break
+                changes = again
+            return True
+
+        cuts = lambda: [i for i in range(1, len(lines)) if offsets[i] != offsets[i - 1]]
+        if not settle(cuts()):
+            return False
+        for _ in range(4):
+            # Kurze Abschnitte gehen zwischen langen unter. Der beste Zweifel gewinnt, dann von vorn.
+            doubts = doubts_in(lines, offsets, levels)[:30]
+            if not doubts:
+                break
+            tries = {(doubt, new): with_step(lines, offsets, doubt if new else None, doubt[:2]) for doubt in doubts for new in (False, True)}
+            answers = ask_all(tries, "Prüft fragliche Abschnitte")
             if answers is None:
                 return False
-            again = []
-            for i in changes:
-                # Am richtigen Schnitt liegen die meisten Zeilen dort, wo jemand spricht.
-                fits = {k: told["confidence"] for (j, k), told in answers.items() if j == i and abs(told["offset_ms"]) <= 700}
-                if not fits or offsets[i] == offsets[i - 1]:
-                    continue
-                k, left, right = max(fits, key=fits.get), offsets[i - 1], offsets[i]
-                tried_with.append("Schnitt bei %d:%02d: %s" % (lines[k][0] // 60, lines[k][0] % 60, ", ".join(
-                    "%d:%02d=%.3f" % (lines[j][0] // 60, lines[j][0] % 60, fits[j]) for j in sorted(fits))))
-                if fits[k] <= reached.get(i, 0) or any(offsets[j] not in (left, right) for j in range(min(i, k), max(i, k))):
-                    continue
-                reached[k] = fits[k]
-                for j in range(min(i, k), max(i, k)):
-                    offsets[j] = left if j < k else right
-                if abs(lines[k][0] - lines[i][0]) > 60:
-                    again.append(k)
-            if not again:
+            # Hätte LAPSE es lieber woanders, zählt das nur gegen die neue Stufe.
+            fit = lambda key: answers[key]["confidence"] if key in answers and (not key[1] or abs(answers[key]["offset_ms"]) <= 700) else 0
+            gains = {doubt: (fit((doubt, True)) - fit((doubt, False))) * len(tries[doubt, True]) for doubt in doubts if fit((doubt, True)) and fit((doubt, False))}
+            tried_with.append("Zweifel: " + ", ".join("%d:%02d-%d:%02d %+.1f: %.3f statt %.3f" % (
+                lines[a][0] // 60, lines[a][0] % 60, lines[b - 1][1] // 60, lines[b - 1][1] % 60, o, fit(((a, b, o), True)), fit(((a, b, o), False))) for a, b, o in doubts))
+            a, b, offset = max(gains, key=gains.get) if gains else (0, 0, 0)
+            if not gains or gains[a, b, offset] < 0.8:
                 break
-            changes = again
-        return True
+            offsets[a:b] = [offset] * (b - a)
+            if not settle([i for i in (a, b) if i in cuts()]):
+                return False
+        return offsets
 
-    cuts = lambda: [i for i in range(1, len(lines)) if offsets[i] != offsets[i - 1]]
-    if not settle(cuts()):
-        return "abgebrochen, unverändert"
-    for _ in range(4):
-        # Kurze Abschnitte gehen zwischen langen unter. Der beste Zweifel gewinnt, dann von vorn.
-        doubts = doubts_in(lines, offsets, levels)[:30]
-        if not doubts:
-            break
-        tries = {(doubt, new): with_step(lines, offsets, doubt if new else None, doubt[:2]) for doubt in doubts for new in (False, True)}
-        answers = ask_all(tries, "Prüft fragliche Abschnitte")
-        if answers is None:
+    moved, offsets = lines, [0] * len(lines)
+    for turn in range(3):
+        # Ein gutes Ergebnis zeigt beim nächsten Messen, was noch nicht stimmt.
+        more = measure(moved)
+        if more is False:
             return "abgebrochen, unverändert"
-        # Hätte LAPSE es lieber woanders, zählt das nur gegen die neue Stufe.
-        fit = lambda key: answers[key]["confidence"] if key in answers and (not key[1] or abs(answers[key]["offset_ms"]) <= 700) else 0
-        gains = {doubt: (fit((doubt, True)) - fit((doubt, False))) * len(tries[doubt, True]) for doubt in doubts if fit((doubt, True)) and fit((doubt, False))}
-        tried_with.append("Zweifel: " + ", ".join("%d:%02d-%d:%02d %+.1f: %.3f statt %.3f" % (
-            lines[a][0] // 60, lines[a][0] % 60, lines[b - 1][1] // 60, lines[b - 1][1] % 60, o, fit(((a, b, o), True)), fit(((a, b, o), False))) for a, b, o in doubts))
-        a, b, offset = max(gains, key=gains.get) if gains else (0, 0, 0)
-        if not gains or gains[a, b, offset] < 0.8:
+        if more is None or max(map(abs, more)) < 0.4:
             break
-        offsets[a:b] = [offset] * (b - a)
-        if not settle([i for i in (a, b) if i in cuts()]):
-            return "abgebrochen, unverändert"
-    starts = [i for i in range(len(lines)) if not i or offsets[i] != offsets[i - 1]]
+        offsets = [old + (new if not turn or abs(new) >= 0.3 else 0) for old, new in zip(offsets, more)]
+        moved = shifted(lines, offsets)
+    if more is None and not turn:
+        return "unsicher, unverändert"
+    starts = [i for i in range(len(lines)) if not i or abs(offsets[i] - offsets[i - 1]) > 0.05]
     said = ["ab %d:%02d %+.1f s" % (lines[i][0] // 60, lines[i][0] % 60, offsets[i]) for i in starts]
     tried_with.append(", ".join(said))
     if max(map(abs, offsets)) < 0.4:
         return "passt schon"
-    moved = shifted(lines, offsets)
     step("Prüft das Ergebnis" + where)
     after = ask_lapse(video, track, moved)
     tried_with.append("vorher %s, nachher %s" % tuple(
@@ -623,6 +762,8 @@ def match_parts(video, language, path):
             and after["sigma"] > (before.get("sigma") or 0)):
         return "unsicher, unverändert"
     step("Speichert")
+    if lines_of(path) != lines:
+        return "abgebrochen, unverändert"
     if not put(video, language, path, moved):
         return "ließ sich nicht speichern"
     return "%d Abschnitte einzeln verschoben" % len(starts) if len(starts) > 1 else ("%+.1f s" % offsets[0]).replace(".", ",")
@@ -744,7 +885,7 @@ def match_sound(video, language, path):
     """Zweimal, denn Bazarr ist sich auch sicher, wenn es rät: Stimmt das erste
     Ergebnis, bleibt beim zweiten nichts mehr zu tun. Sonst kommt die Datei neu."""
     tried_with.clear()
-    if config("subsync").get("engine") == "lapse":
+    if lapse_on():
         return match_parts(video, language, path)
     for track in [""] + own_sound(video, language, path):
         first = moved_by_sound(video, language, path, track)
@@ -1140,7 +1281,11 @@ def match_all(name, videos, language):
         wish_now.update(titel="%s %s, Abgleich mit dem Ton" % (video.title, language.upper()), offen=len(jobs) - i)
         start = time.monotonic()
         step("Gleicht mit dem Ton ab", title="%s %s" % (video.title, language.upper()))
-        told, done = match_sound(video, language, path), done + 1
+        with sound_lock:
+            step("Gleicht mit dem Ton ab", title="%s %s" % (video.title, language.upper()))
+            told, done = match_sound(video, language, path), done + 1
+        if lapse_on() and not told.startswith(("abgebrochen", "LAPSE")):
+            keep(video, language, path, "ausgerichtet" if told.endswith((" s", "verschoben")) else "passt" if told == "passt schon" else "unklar")
         print("Abgleich:", video.title, language, told, round(time.monotonic() - start), "s", flush=True)
         entry = {"wann": time.strftime("%d.%m. %H:%M"), "ergebnis": told, "sekunden": round(time.monotonic() - start), "genau": list(tried_with)}
         change_state(lambda s: s["ton"].__setitem__("%s %s" % (video.title, language.upper()), entry))
@@ -1282,7 +1427,10 @@ def renew(mine):
             print("Neue Fassung nicht brauchbar, die alte läuft weiter:", repr(e), flush=True)
             mine = now
             continue
-        for lock in (evening_lock, wish_lock, load_lock, heard_lock, state_lock):
+        for lock in (evening_lock, wish_lock):
+            lock.acquire()
+        quitting.append(True)
+        for lock in (sound_lock, load_lock, heard_lock, state_lock):
             lock.acquire()
         print("Neue Fassung da, Neustart", flush=True)
         time.sleep(1)
@@ -1512,6 +1660,15 @@ def show_limits(loaded, entries):
             else show_windows(entries) if name == "subsource" else ""))
     return "<h3>Tageslimit</h3>" + ("".join(rows) or "<p>In Bazarr ist kein Anbieter eingeschaltet.</p>")
 
+def show_sound(state):
+    counts = collections.Counter(entry["ergebnis"] for entry in state["passt"].values())
+    if not counts and not just_loaded:
+        return ""
+    unsure = sorted((entry["titel"] for entry in state["passt"].values() if entry["ergebnis"] == "unklar"), key=str.casefold)
+    return "<p>Am Ton geprüft: %d, davon %d ausgerichtet, %d unklar%s%s</p>" % (
+        sum(counts.values()), counts["ausgerichtet"], counts["unklar"], ", %d neue warten" % len(just_loaded) if just_loaded else "",
+        "<br><small>Unklar, unverändert: %s</small>" % e(", ".join(unsure[:8]) + (" …" if len(unsure) > 8 else "")) if unsure else "")
+
 def show_live():
     """Der grüne Kasten, solange gesucht, geladen oder abgeglichen wird."""
     busy = wishes or evening_lock.locked() or live["titel"]
@@ -1544,7 +1701,7 @@ def show_state():
             + ("<p>Per Knopf: %s</p>" % e(state["knopf"]) if state["knopf"] else "")
             + ("<p>Tempo der vorhandenen Untertitel (Videos mit 25 Bildern/s): %d geprüft, %d umgerechnet</p>" % (
                 len(state["tempo"]["geprueft"]), len(state["tempo"]["umgerechnet"])) if state["tempo"].get("geprueft") else "")
-            + "<p>Letzter Lauf: %s<br>Letzte Wiedergabe, die Plex gemeldet hat: %s</p>" % (
+            + show_sound(state) + "<p>Letzter Lauf: %s<br>Letzte Wiedergabe, die Plex gemeldet hat: %s</p>" % (
                 e(state["abend"] or "noch nie"), e(state["plex"] or "noch nie")))
 
 def show_plan():
@@ -1702,6 +1859,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     threading.Thread(target=clock, daemon=True).start()
     threading.Thread(target=wish_clerk, daemon=True).start()
+    threading.Thread(target=sound_clerk, daemon=True).start()
     threading.Thread(target=fit_once, daemon=True).start()
     threading.Thread(target=renew, args=(source(),), daemon=True).start()
     print("Untertitel auf Port", PORT, "Bazarr:", BAZARR, "Vorrat um", AT, flush=True)

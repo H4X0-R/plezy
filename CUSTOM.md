@@ -468,6 +468,12 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   erst, wenn LAPSE das Ergebnis im Ganzen bestätigt. Mit ffsubsync
   (`match_sound`) gibt es nur einen Versatz für alles, zur Kontrolle zweimal;
   widerspricht sich das, kommt die Datei neu.
+  Das geschieht auch von selbst (`sound_clerk`): Neues gleich nach dem Laden,
+  der Bestand nachts (`NACHTS`, 0 bis 8 Uhr), angefangene Serien zuerst. Erst
+  eine schnelle Prüfung (rund 30 s), ausgerichtet (rund 5 Minuten) wird nur, was
+  mehr als 0,7 s danebenliegt. Jede Datei kommt einmal dran (`passt` in
+  `stand.json`), eine neu geladene wieder. Ein Klick auf der Seite oder der
+  Abendlauf unterbricht es, danach fängt die Datei von vorn an.
   `folge-….en.andere` (nur per POST an `/hole`) schreibt alle Fassungen auf, die
   die Anbieter haben.
   Der grüne Kasten zeigt live, was gerade geschieht, auch wenn es die App oder
