@@ -13,7 +13,7 @@ BAZARR = os.environ.get("BAZARR", "http://bazarr:6767").rstrip("/")
 AT = os.environ.get("UHRZEIT", "23:30")
 PORT = int(os.environ.get("PORT", "8097"))
 # In diesen Stunden prüft es auch, was schon länger da ist.
-NIGHT = [int(hour) for hour in os.environ.get("NACHTS", "0-8").split("-")]
+NIGHT = [int(hour) for hour in os.environ.get("NACHTS", "2-8").split("-")]
 # So viele Suchen je Abend, damit nicht die ganze Sammlung durchläuft,
 # und so lange Ruhe für etwas, wozu es nichts gab.
 MAX_TRIES, REST_DAYS = int(os.environ.get("VERSUCHE", "300")), 7
