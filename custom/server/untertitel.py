@@ -906,6 +906,12 @@ def share_right(lines, votes):
     good = [(start, end) for start, end, offset, _ in votes if abs(offset) <= 0.4]
     return sum(any(start <= line[0] < end for start, end in good) for line in lines) / len(lines) if len(good) >= 8 else 0
 
+def is_steady(lines, votes):
+    """Ob sechs Stücke, über den Film verteilt, auf den Punkt stimmen. LAPSE sucht
+    eine Viertelstunde in beide Richtungen, das ist kein Zufall."""
+    good = [start for start, _, offset, _ in votes if abs(offset) <= 0.3]
+    return len(good) >= 6 and max(good) - min(good) >= 0.6 * lines[-1][0]
+
 def confirmed(before, after, share, most=99):
     """Ob LAPSE das Ergebnis bestätigt. Legt es sich im Ganzen nicht fest, zählt,
     ob die einzelnen Stücke danach stimmen. Seine Werte vorher und nachher lassen
@@ -1098,23 +1104,32 @@ def match_at(video, language, path, stop, guess):
                 return False
         return offsets
 
-    if pace_here != 1 and before.get("parts") == 1:
+    quiet = is_long(lines) and before["verdict"] == "unsure" and pace_here == 1 == before["ratio"] and abs(before["offset_ms"]) <= 60000
+    if quiet or pace_here != 1 and before.get("parts") == 1:
         # Nur anderes Tempo und überall derselbe Versatz: gleich so, wenn es überall stimmt.
+        # In lauten Filmen ist an vielen Stellen nichts zu messen, da kommen die
+        # brauchbaren Antworten langsam.
+        quick = limit[:]
+        limit[:] = [lambda: 60] if quiet else quick
         offset = before["offset_ms"] / 1000
         moved = shifted(lines, [offset] * len(lines))
         pieces = [[line for line in moved if at <= line[0] < at + 480] for at in range(0, int(moved[-1][0]), 240)]
-        answers = ask_all({(piece[0][0], piece[-1][1]): piece for piece in pieces if len(piece) >= 20}, "Prüft das Tempo")
+        answers = ask_all({(piece[0][0], piece[-1][1]): piece for piece in pieces if len(piece) >= 20}, "Prüft das Tempo" if pace_here != 1 else "Prüft den Versatz")
+        limit[:] = quick
         if answers is None:
             return "abgebrochen, unverändert"
         votes = [(*span, told["offset_ms"] / 1000, told["sigma"]) for span, told in answers.items() if told.get("ratio") == 1 and told.get("parts") == 1]
         found = steps_in(moved, votes)
-        after = ask_lapse(video, track, moved) if found and max(map(abs, found[0])) <= 0.4 and share_right(moved, votes) >= 0.85 else {}
+        fits = share_right(moved, votes) >= 0.85 or quiet and is_steady(moved, votes)
+        after = ask_lapse(video, track, moved) if found and max(map(abs, found[0])) <= 0.4 and fits else {}
         tried_with.append("Nur Tempo und %+.1f s: %d %% stimmen, nachher %s" % (offset, 100 * share_right(moved, votes), after.get("verdict")))
-        if after.get("sigma") and confirmed(before, after, 1):
+        if after.get("sigma") and confirmed(before, after, 1) and (not quiet or after["verdict"] != "nothing"):
             step("Speichert")
             if lines_of(path) != original:
                 return "abgebrochen, unverändert"
-            return ("Tempo umgerechnet, %+.1f s" % offset).replace(".", ",") if put(video, language, path, moved) else "ließ sich nicht speichern"
+            if pace_here == 1 and abs(offset) < 0.4:
+                return "passt schon"
+            return (("Tempo umgerechnet, " if pace_here != 1 else "") + "%+.1f s" % offset).replace(".", ",") if put(video, language, path, moved) else "ließ sich nicht speichern"
 
     moved, offsets = lines, [0] * len(lines)
     for turn in range(4):
