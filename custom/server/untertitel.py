@@ -416,9 +416,22 @@ def load(video, language):
 def srt(lines):
     return "\n".join("%d\n%s --> %s\n%s\n" % (i, stamp(round(a * 1000)), stamp(round(b * 1000)), said) for i, (a, b, said) in enumerate(lines, 1))
 
-def ask_lapse(video, track, lines):
+answered = collections.deque(maxlen=30)
+
+def is_long(lines):
+    return lines[-1][0] > 4500
+
+def patience():
+    """Wie lange eine Antwort zu einem Stück dauern darf. Findet LAPSE nichts Klares,
+    probiert es am ganzen Film alles durch, das dauert zehnmal so lange und hilft
+    selten. Gemessen am schnellen Viertel der letzten Antworten, falls der Server viel zu tun hat."""
+    return max(8, 3 * sorted(answered)[len(answered) // 4]) if len(answered) >= 4 else 20
+
+def ask_lapse(video, track, lines, limit=None):
     """Fragt LAPSE selbst nach ein paar Zeilen (von, bis, Text). Was es antwortet,
-    schreibt niemand in eine Datei."""
+    schreibt niemand in eine Datei. Nach [limit] Sekunden ist Schluss, dann gibt es
+    keine Antwort. LAPSE hört auf, sobald niemand mehr zuhört."""
+    start = time.monotonic()
     body = json.dumps({"video": video.row["path"], "subtitle": base64.b64encode(srt(lines).encode("utf-8")).decode(), "filename": "stueck.srt",
                        "audio_track": track, "no_embedded": track is not None})
     try:
@@ -426,7 +439,10 @@ def ask_lapse(video, track, lines):
         with urlopen(request, timeout=120) as response:
             for line in response:
                 told = json.loads(line) if line.strip() else {}
+                if limit and time.monotonic() - start > limit and "done" not in told:
+                    return {}
                 if "done" in told or "error" in told:
+                    answered.append(time.monotonic() - start) if limit else None
                     return told.get("done") or {"error": told["error"]}
     except (OSError, ValueError, KeyError) as e:
         return {"error": repr(e)}
@@ -439,11 +455,11 @@ def lines_of(path):
 def pieces_of(lines):
     """Stücke zum Messen: gleich lange, und welche von Pause zu Pause, denn dort liegen die Schnitte."""
     end, spans = lines[-1][0] + 1, []
-    for size in (180, 300):
+    for size in (300, 480) if is_long(lines) else (180, 300):
         spans += [(at, at + size) for at in range(0, int(end), size // 2)]
     breaks = [0] + [b[0] for a, b in zip(lines, lines[1:]) if b[0] - a[1] >= 9] + [end]
     for i, at in enumerate(breaks):
-        spans += [(at, to) for to in breaks[i + 1:] if 90 <= to - at <= 240]
+        spans += [(at, to) for to in breaks[i + 1:] if 90 <= to - at <= 240 and not is_long(lines)]
     pieces = [[line for line in lines if at <= line[0] < to] for at, to in spans]
     return {(piece[0][0], piece[-1][1]): piece for piece in pieces if len(piece) >= 15}
 
@@ -451,8 +467,12 @@ def steps_in(lines, votes):
     """Der Versatz jeder Zeile und die Stufen dazu mit ihren Stücken, oder None. [votes] sind Stücke: von, bis, Versatz,
     Stärke. Ein Stück allein kann sich irren, deshalb zählt nur, worin sich zwei
     einig sind. Zu wechseln kostet etwas, in einer langen Pause weniger."""
+    # Weiter als eine Minute nur, wenn sich mehrere starke Stücke einig sind: Dann
+    # fehlt im Video eine Szene, oder es hat eine mehr.
+    strong = [v[2] for v in votes if v[3] >= 5]
+    close = lambda vote: abs(vote[2]) <= 60 or sum(abs(one - vote[2]) <= 0.3 for one in strong) >= 4
     levels = []
-    for vote in sorted((v for v in votes if abs(v[2]) <= 60), key=lambda v: -v[3]):
+    for vote in sorted((v for v in votes if close(v)), key=lambda v: -v[3]):
         level = next((level for level in levels if abs(level[0][2] - vote[2]) <= 0.3), None)
         level.append(vote) if level else levels.append([vote])
     alone = [(level[0][2], level) for level in levels if len(level) == 1]
@@ -547,7 +567,8 @@ def sound_check(video, language, path, stop):
     pieces = [[line for line in lines if at <= line[0] < at + 480] for at in range(0, int(lines[-1][0]), 240)]
     pieces = [piece for piece in pieces if len(piece) >= 20]
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
-        answers = list(pool.map(lambda piece: {} if stop() else ask_lapse(video, track, piece), pieces))
+        limit = [patience] if is_long(lines) and whole["verdict"] == "solid" else []
+        answers = list(pool.map(lambda piece: {} if stop() else ask_lapse(video, track, piece, *(one() for one in limit)), pieces))
     if stop():
         return None, "unterbrochen", None
     votes = [(piece[0][0], piece[-1][1], told["offset_ms"] / 1000, told["sigma"]) for piece, told in zip(pieces, answers)
@@ -581,7 +602,7 @@ def sound_check(video, language, path, stop):
 
 sound_lock, just_loaded, quitting, trouble = threading.Lock(), [], [], {}
 # Steigt, wenn die Prüfung besser wird. Was vorher unklar blieb, kommt dann noch einmal dran.
-RULES = 13
+RULES = 14
 # Der Knopf auf der Übersicht: anhalten, was gerade läuft, und den Schreiber wecken.
 halt, nudge = [], threading.Event()
 
@@ -886,13 +907,55 @@ def move_all(video, language, path, offset):
         return "abgebrochen, unverändert"
     return ("%+.1f s" % offset).replace(".", ",") if put(video, language, path, moved) else "ließ sich nicht speichern"
 
+RATES = [a / b for a in (23.976, 24, 25) for b in (23.976, 24, 25) if a != b]
+
 def pace_of(told):
     """Womit die Zeiten malzunehmen sind, wenn der Untertitel für eine andere
     Bildrate gemacht ist, sonst 1. Schnitte verfälschen, was LAPSE misst, ein wenig."""
-    if told.get("verdict") != "solid" or abs(told["ratio"] - 1) < 0.025:
+    if told.get("verdict") != "solid":
+        return 1
+    for one in RATES:
+        if abs(told["ratio"] - one) < 0.00005:
+            return one
+    if abs(told["ratio"] - 1) < 0.025:
         return 1
     near = min((23.976 / 25, 25 / 23.976), key=lambda one: abs(told["ratio"] / one - 1))
     return near if abs(told["ratio"] / near - 1) < 0.012 else 1
+
+def without_missing(lines, offsets, ask_all):
+    """Die verschobenen Zeilen ohne die einer Szene, die im Video fehlt. Sonst
+    stünden sie dort über denen davor oder danach. None nach einem Abbruch."""
+    kept = [(line, offset) for line, offset in zip(lines, offsets)]
+    for i in range(len(lines) - 1, 0, -1):
+        left, right = offsets[i - 1], offsets[i]
+        first = next((k + 1 for k in range(i - 1, -1, -1) if offsets[k] != left), 0)
+        last = next((k for k in range(i, len(lines)) if offsets[k] != right), len(lines))
+        # Nur zwischen zwei langen Abschnitten, ein kurzer kann sich verschätzt haben.
+        if right - left > -10 or lines[i - 1][0] - lines[first][0] < 300 or lines[last - 1][0] - lines[i][0] < 300:
+            continue
+        # Die Szene fehlt an einer Stelle im Video, gesucht unter den längsten Pausen.
+        low, high = lines[i][0] + right, lines[i][0] + left
+        places = sorted((k for k in range(1, len(lines)) if low - 5 <= lines[k][0] + left <= high + 5 or low - 5 <= lines[k][0] + right <= high + 5),
+                        key=lambda k: lines[k - 1][1] - lines[k][0])[:16]
+        cuts = {lines[k][0] + offset - 0.05 for k in places for offset in (left, right) if low - 5 <= lines[k][0] + offset <= high + 5}
+        def around(at):
+            some = [(line, left) for line in lines if line[0] + left < at] + [(line, right) for line in lines if line[0] + right >= at]
+            return [(a + o, b + o, text) for (a, b, text), o in some if low - 150 <= a + o <= high + 150]
+        answers = ask_all({at: around(at) for at in cuts}, "Sucht die fehlende Szene")
+        if answers is None:
+            return None
+        fits = {at: told["confidence"] for at, told in answers.items() if abs(told["offset_ms"]) <= 700}
+        if not fits:
+            continue
+        at = max(fits, key=fits.get)
+        tried_with.append("Szene fehlt bei %d:%02d, %d s: %s" % (at // 60, at % 60, left - right, ", ".join("%d:%02d=%.3f" % (one // 60, one % 60, fits[one]) for one in sorted(fits))))
+        # Nur die Zeilen auf diesen beiden Stufen, die übrigen Schnitte bleiben.
+        for k in range(first, last):
+            line = lines[k]
+            if kept[k] != (line, offsets[k]):
+                continue  # gehört schon zu einem Schnitt weiter hinten
+            kept[k] = (line, left) if line[0] + left < at else (line, right) if line[0] + right >= at else None
+    return [(max(0, a + o), max(0, b + o), text) for (a, b, text), o in filter(None, kept)]
 
 def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
     """Misst mit LAPSE stückweise und verschiebt jeden Abschnitt für sich. In einem
@@ -914,13 +977,13 @@ def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
         tried_with.append("Tempo %.4f, gerechnet mit %.4f" % (before["ratio"], pace_here))
         lines = [(a * pace_here, b * pace_here, text) for a, b, text in lines]
 
-    known, last = {}, []
+    known, last, limit = {}, [], [patience] if is_long(lines) else []
 
     def ask_all(some, text):
         """Fragt drei zugleich, nichts doppelt. None, wenn jemand abgebrochen hat."""
         answers = {key: known[tuple(piece)] for key, piece in some.items() if tuple(piece) in known}
         with concurrent.futures.ThreadPoolExecutor(3) as pool:
-            asked = {pool.submit(ask_lapse, video, track, piece): key for key, piece in some.items() if key not in answers}
+            asked = {pool.submit(ask_lapse, video, track, piece, *(one() for one in limit)): key for key, piece in some.items() if key not in answers}
             for i, one in enumerate(concurrent.futures.as_completed(asked), 1):
                 step(text + where, 100 * i // len(asked))
                 if stop():
@@ -998,10 +1061,32 @@ def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
                 return False
         return offsets
 
+    if pace_here != 1 and before.get("parts") == 1:
+        # Nur anderes Tempo und überall derselbe Versatz: gleich so, wenn es überall stimmt.
+        offset = before["offset_ms"] / 1000
+        moved = shifted(lines, [offset] * len(lines))
+        pieces = [[line for line in moved if at <= line[0] < at + 480] for at in range(0, int(moved[-1][0]), 240)]
+        answers = ask_all({(piece[0][0], piece[-1][1]): piece for piece in pieces if len(piece) >= 20}, "Prüft das Tempo")
+        if answers is None:
+            return "abgebrochen, unverändert"
+        votes = [(*span, told["offset_ms"] / 1000, told["sigma"]) for span, told in answers.items() if told.get("ratio") == 1 and told.get("parts") == 1]
+        found = steps_in(moved, votes)
+        after = ask_lapse(video, track, moved) if found and max(map(abs, found[0])) <= 0.4 and share_right(moved, votes) >= 0.85 else {}
+        tried_with.append("Nur Tempo und %+.1f s: %d %% stimmen, nachher %s" % (offset, 100 * share_right(moved, votes), after.get("verdict")))
+        if after.get("sigma") and confirmed(before, after, 1):
+            step("Speichert")
+            if lines_of(path) != original:
+                return "abgebrochen, unverändert"
+            return ("Tempo umgerechnet, %+.1f s" % offset).replace(".", ",") if put(video, language, path, moved) else "ließ sich nicht speichern"
+
     moved, offsets = lines, [0] * len(lines)
     for turn in range(4):
         # Ein gutes Ergebnis zeigt beim nächsten Messen, was noch nicht stimmt.
         more = measure(moved)
+        if more is None and not turn and limit:
+            # Zu wenig Klares: auch auf die langsamen Antworten warten.
+            limit[:] = [lambda: 60]
+            more = measure(moved)
         if more is False:
             return "abgebrochen, unverändert"
         if more is None or max(map(abs, more)) < 0.4 or turn == 3:
@@ -1015,6 +1100,9 @@ def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
     tried_with.append(", ".join(said))
     if max(map(abs, offsets)) < 0.4 and pace_here == 1:
         return "passt schon"
+    moved = without_missing(lines, offsets, ask_all)
+    if moved is None:
+        return "abgebrochen, unverändert"
     step("Prüft das Ergebnis" + where)
     after = ask_lapse(video, track, moved)
     tried_with.append("vorher %s, nachher %s" % tuple(
