@@ -318,10 +318,10 @@ def languages_of(kind, row):
     return found
 
 def wanted_for(kind, row):
-    """Welche Untertitel es geben soll. Eine Folge, die nur deutschen Ton hat,
+    """Welche Untertitel es geben soll. Ein Video, das nur deutschen Ton hat,
     braucht keinen englischen. Nennt Bazarr den Ton nicht, gelten beide."""
     spoken = {one.get("code2") for one in row.get("audio_language") or []}
-    return ("de",) if kind == "episode" and spoken == {"de"} else ALWAYS
+    return ("de",) if spoken == {"de"} else ALWAYS
 
 def has(video, language):
     return language in languages_of(video.kind, video.row)
