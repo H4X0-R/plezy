@@ -1183,6 +1183,10 @@ def fit_everything():
             continue
         for language in ALWAYS:
             for subtitle in subtitles(video, language):
+                # Was schon am Ton geprüft ist, stimmt, auch wenn es länger ist als das Video.
+                known = read_state()["passt"].get(key_of(video, language), {})
+                if known.get("datei") == file_of(video, subtitle["path"]) and known.get("ergebnis") in ("passt", "ausgerichtet"):
+                    continue
                 try:
                     with load_lock:
                         found = fit_pace(video, language, subtitle["path"]) if origin(video, language, subtitle["path"]) else None
