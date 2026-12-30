@@ -529,8 +529,31 @@ def with_step(lines, offsets, doubt=None, around=None):
     keep = [k for k in range(len(lines)) if lines[low][0] - 100 <= lines[k][0] <= lines[high - 1][0] + 100]
     return shifted([lines[k] for k in keep], [offset if a <= k < b else offsets[k] for k in keep])
 
+def in_place(video, language, path, lines):
+    """Rechnet die Datei an Ort und Stelle um: anderes Tempo und überall derselbe
+    Versatz. Mehr kann Bazarr nicht, sonst False."""
+    old = lines_of(path)
+    for a, b in [(1, 1)] + [(a, b) for a in (23.976, 24, 25) for b in (23.976, 24, 25) if a != b]:
+        offsets = [new[0] - at[0] * a / b for at, new in zip(old, lines)][1:]
+        if len(old) == len(lines) and max(offsets) - min(offsets) < 0.1:
+            break
+    else:
+        return False
+    offset = round(sum(offsets) / len(offsets) * 1000)
+    does = ["change_FPS(from=%s,to=%s)" % (float(a), float(b))] if a != b else []
+    if offset:
+        sign, rest = (1 if offset > 0 else -1), abs(offset)
+        does.append("shift_offset(h=%d,m=%d,s=%d,ms=%d)" % tuple(sign * part for part in (rest // 3600000, rest // 60000 % 60, rest // 1000 % 60, rest % 1000)))
+    for action in does:
+        bazarr("subtitles", {"action": action, "language": language, "path": path, "type": video.kind, "id": video.id,
+                             "forced": "False", "hi": "False"}, "PATCH")
+    return abs(lines_of(path)[-1][0] - lines[-1][0]) < 0.3
+
 def put(video, language, path, lines):
     """Ersetzt die Datei über Bazarr, wie ein Untertitel, den jemand hochlädt."""
+    if not path.lower().endswith(tuple(".%s%s.srt" % (language, more) for more in ("", ".hi", ".sdh", ".cc"))):
+        # Bazarr legte sonst eine zweite daneben, etwa .de.srt neben .deu.srt.
+        return in_place(video, language, path, lines)
     hi = next((bool(s.get("hi")) for s in subtitles(video, language) if s["path"] == path), path.lower().endswith(".hi.srt"))
     ids = {"radarrid": video.id} if video.kind == "movie" else {"seriesid": video.series["sonarrSeriesId"], "episodeid": video.id}
     mark, body = "plezy" + os.urandom(12).hex(), b""
@@ -579,7 +602,7 @@ def sound_check(video, language, path, stop):
     # Eine halbe Sekunde merkt niemand, auch LAPSE teilt manchmal wegen weniger.
     right = max(map(abs, whole.get("offsets") or [whole["offset_ms"]])) <= 700 and abs(whole["ratio"] - 1) < 0.001
     # Über eine Minute daneben oder keine zwei Stücke einig, und die meisten weit weg.
-    foreign = "fremd" if (whole["verdict"] == "nothing" and (abs(whole["offset_ms"]) > 60000 or not found) and len(votes) >= 5
+    foreign = "fremd" if (whole["verdict"] != "solid" and (abs(whole["offset_ms"]) > 60000 or not found and (whole["verdict"] == "nothing" or whole["ratio"] != 1)) and len(votes) >= 5
                           and sum(abs(vote[2]) <= 60 for vote in votes) * 2 < len(votes)) else None
     if found and max(map(abs, found[0])) > 0.7 or whole["verdict"] == "solid" and not right:
         near = [vote[2] for vote in votes if abs(vote[2]) <= 60]
@@ -594,7 +617,7 @@ def sound_check(video, language, path, stop):
     if found or whole["verdict"] == "solid" or agreed:
         return "passt", said, None
     # Was auf die Schnelle nicht zu klären ist, misst die genaue Prüfung nach.
-    return "unklar" if foreign else "daneben", said, foreign
+    return "unklar" if foreign and whole["verdict"] == "nothing" else "daneben", said, foreign
 
 # Von selbst ------------------------------------------------------------
 # Alles Neue gleich nach dem Laden, der Bestand nachts: erst die schnelle Prüfung,
@@ -602,7 +625,7 @@ def sound_check(video, language, path, stop):
 
 sound_lock, just_loaded, quitting, trouble = threading.Lock(), [], [], {}
 # Steigt, wenn die Prüfung besser wird. Was vorher unklar blieb, kommt dann noch einmal dran.
-RULES = 14
+RULES = 15
 # Der Knopf auf der Übersicht: anhalten, was gerade läuft, und den Schreiber wecken.
 halt, nudge = [], threading.Event()
 
@@ -789,8 +812,10 @@ def look_after(video, language, path):
         # LAPSE ist weg oder kommt mit dieser Datei nicht zurecht.
         trouble[key_of(video, language)] = trouble.get(key_of(video, language), 0) + 1
         print("Ton ungeprüft:", title, said, flush=True)
-        if trouble[key_of(video, language)] > 2:
-            keep(video, language, path, "unklar", said)
+        slow = "took longer" in said
+        if slow or trouble[key_of(video, language)] > 2:
+            # Zu langsam war es meist nur, weil der Server viel zu tun hatte: morgen wieder.
+            keep(video, language, path, "unklar", said, slow)
         return time.sleep(20)
     if result == "daneben":
         start = time.monotonic()
@@ -909,15 +934,15 @@ def move_all(video, language, path, offset):
 
 RATES = [a / b for a in (23.976, 24, 25) for b in (23.976, 24, 25) if a != b]
 
-def pace_of(told):
+def pace_of(told, sure=True):
     """Womit die Zeiten malzunehmen sind, wenn der Untertitel für eine andere
     Bildrate gemacht ist, sonst 1. Schnitte verfälschen, was LAPSE misst, ein wenig."""
-    if told.get("verdict") != "solid":
+    if told.get("verdict") != "solid" and sure:
         return 1
     for one in RATES:
         if abs(told["ratio"] - one) < 0.00005:
             return one
-    if abs(told["ratio"] - 1) < 0.025:
+    if abs(told["ratio"] - 1) < 0.025 or not sure:
         return 1
     near = min((23.976 / 25, 25 / 23.976), key=lambda one: abs(told["ratio"] / one - 1))
     return near if abs(told["ratio"] / near - 1) < 0.012 else 1
@@ -958,6 +983,12 @@ def without_missing(lines, offsets, ask_all):
     return [(max(0, a + o), max(0, b + o), text) for (a, b, text), o in filter(None, kept)]
 
 def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
+    """Gleicht ab. Vermutet LAPSE nur, dass das Tempo nicht stimmt, wird das zuerst versucht."""
+    guess = []
+    told = match_at(video, language, path, stop, guess)
+    return match_at(video, language, path, stop, None) if guess and told.startswith("unsicher") and not stop() else told
+
+def match_at(video, language, path, stop, guess):
     """Misst mit LAPSE stückweise und verschiebt jeden Abschnitt für sich. In einem
     Stück gemessen streckt LAPSE lieber die ganze Datei. Geschrieben wird nur, wenn
     LAPSE das Ergebnis danach im Ganzen bestätigt."""
@@ -973,6 +1004,9 @@ def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
         return "LAPSE antwortet nicht, unverändert"
     # Im falschen Tempo passt kein Stück, also erst umrechnen, dann messen.
     pace_here, original = pace_of(before), lines
+    if guess is not None and pace_here == 1 and pace_of(before, False) != 1:
+        pace_here = pace_of(before, False)
+        guess.append(pace_here)
     if pace_here != 1:
         tried_with.append("Tempo %.4f, gerechnet mit %.4f" % (before["ratio"], pace_here))
         lines = [(a * pace_here, b * pace_here, text) for a, b, text in lines]
