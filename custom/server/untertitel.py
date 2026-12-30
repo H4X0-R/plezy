@@ -908,9 +908,12 @@ def share_right(lines, votes):
 
 def is_steady(lines, votes):
     """Ob sechs Stücke, über den Film verteilt, auf den Punkt stimmen. LAPSE sucht
-    eine Viertelstunde in beide Richtungen, das ist kein Zufall."""
+    eine Viertelstunde in beide Richtungen, das ist kein Zufall. Sind sich woanders
+    auch Stücke einig, ist es eine andere Schnittfassung."""
     good = [start for start, _, offset, _ in votes if abs(offset) <= 0.3]
-    return len(good) >= 6 and max(good) - min(good) >= 0.6 * lines[-1][0]
+    others = [offset for _, _, offset, _ in votes if abs(offset) > 0.3]
+    rivals = max((sum(abs(one - other) <= 0.3 for other in others) for one in others), default=0)
+    return len(good) >= 6 and max(good) - min(good) >= 0.6 * lines[-1][0] and rivals < 3
 
 def confirmed(before, after, share, most=99):
     """Ob LAPSE das Ergebnis bestätigt. Legt es sich im Ganzen nicht fest, zählt,
@@ -1110,7 +1113,7 @@ def match_at(video, language, path, stop, guess):
         # In lauten Filmen ist an vielen Stellen nichts zu messen, da kommen die
         # brauchbaren Antworten langsam.
         quick = limit[:]
-        limit[:] = [lambda: 60] if quiet else quick
+        limit[:] = [lambda: 120] if quiet else quick
         offset = before["offset_ms"] / 1000
         moved = shifted(lines, [offset] * len(lines))
         pieces = [[line for line in moved if at <= line[0] < at + 480] for at in range(0, int(moved[-1][0]), 240)]
@@ -1119,9 +1122,13 @@ def match_at(video, language, path, stop, guess):
         if answers is None:
             return "abgebrochen, unverändert"
         votes = [(*span, told["offset_ms"] / 1000, told["sigma"]) for span, told in answers.items() if told.get("ratio") == 1 and told.get("parts") == 1]
-        found = steps_in(moved, votes)
-        fits = share_right(moved, votes) >= 0.85 or quiet and is_steady(moved, votes)
-        after = ask_lapse(video, track, moved) if found and max(map(abs, found[0])) <= 0.4 and fits else {}
+        if quiet:
+            tried_with.append("%d Antworten auf %d Stücke: " % (len(answers), len(pieces)) + " ".join("%d:%02d=%+.1f(%.1f)" % (a // 60, a % 60, o, s) for a, _, o, s in sorted(votes)))
+            fits = is_steady(moved, votes)
+        else:
+            found = steps_in(moved, votes)
+            fits = found and max(map(abs, found[0])) <= 0.4 and share_right(moved, votes) >= 0.85
+        after = ask_lapse(video, track, moved) if fits else {}
         tried_with.append("Nur Tempo und %+.1f s: %d %% stimmen, nachher %s" % (offset, 100 * share_right(moved, votes), after.get("verdict")))
         if after.get("sigma") and confirmed(before, after, 1) and (not quiet or after["verdict"] != "nothing"):
             step("Speichert")
