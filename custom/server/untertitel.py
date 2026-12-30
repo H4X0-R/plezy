@@ -431,7 +431,7 @@ def ask_lapse(video, track, lines, limit=None):
     """Fragt LAPSE selbst nach ein paar Zeilen (von, bis, Text). Was es antwortet,
     schreibt niemand in eine Datei. Nach [limit] Sekunden ist Schluss, dann gibt es
     keine Antwort. LAPSE hört auf, sobald niemand mehr zuhört."""
-    start = time.monotonic()
+    start, far = time.monotonic(), ""
     body = json.dumps({"video": video.row["path"], "subtitle": base64.b64encode(srt(lines).encode("utf-8")).decode(), "filename": "stueck.srt",
                        "audio_track": track, "no_embedded": track is not None})
     try:
@@ -439,11 +439,12 @@ def ask_lapse(video, track, lines, limit=None):
         with urlopen(request, timeout=120) as response:
             for line in response:
                 told = json.loads(line) if line.strip() else {}
+                far = "%s %s %%" % (told["phase"], told.get("progress")) if told.get("phase") else far
                 if limit and time.monotonic() - start > limit and "done" not in told:
                     return {}
                 if "done" in told or "error" in told:
                     answered.append(time.monotonic() - start) if limit else None
-                    return told.get("done") or {"error": told["error"]}
+                    return told.get("done") or {"error": "%s (%s)" % (told["error"], far)}
     except (OSError, ValueError, KeyError) as e:
         return {"error": repr(e)}
     return {"error": "keine Antwort"}
@@ -814,8 +815,10 @@ def look_after(video, language, path):
         print("Ton ungeprüft:", title, said, flush=True)
         slow = "took longer" in said
         if slow or trouble[key_of(video, language)] > 2:
-            # Zu langsam war es meist nur, weil der Server viel zu tun hatte: morgen wieder.
-            keep(video, language, path, "unklar", said, slow)
+            # Vielleicht hatte nur der Server viel zu tun: morgen noch einmal, danach nicht mehr.
+            before = read_state()["passt"].get(key_of(video, language), {})
+            again = slow and not (before.get("erneut", today()) != today() and "took longer" in before.get("genau", ""))
+            keep(video, language, path, "unklar", said, again)
         return time.sleep(20)
     if result == "daneben":
         start = time.monotonic()
