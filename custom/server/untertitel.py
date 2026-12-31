@@ -1,5 +1,5 @@
 # Nimmt die Untertitel-Wünsche der App an und reicht sie an Bazarr weiter.
-# Um 23:30 Uhr lädt es mit dem Rest vom Tageslimit auf Vorrat: http://10.1.1.3:8097
+# Kommt ein Film oder eine Folge dazu, sucht es sofort. Um 23:30 Uhr lädt es mit dem Rest vom Tageslimit auf Vorrat: http://10.1.1.3:8097
 import base64, calendar, collections, concurrent.futures, datetime, decimal, email, html, io, itertools, json, os, pickle, re, sqlite3, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
@@ -43,7 +43,7 @@ def read_state():
     except (OSError, ValueError):
         state = {}
     for key, empty in (("serien", {}), ("filme", {}), ("sprachen", {}), ("wahl", {}),
-                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {}), ("hand", {}), ("getauscht", {}), ("vertauscht", {})):
+                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("neues", ""), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {}), ("hand", {}), ("getauscht", {}), ("vertauscht", {})):
         state.setdefault(key, empty)
     # Bis Ende 2026 stand die Sprache bei der Serie.
     for key, seen in state["serien"].items():
@@ -1793,7 +1793,11 @@ def others_all(name, videos, language):
             json.dump({"datei": name_of(video.row["path"]), "fassungen": found}, f, ensure_ascii=False)
     change_state(lambda s: s.__setitem__("knopf", "%s: %d Fassungen gefunden" % (name, len(found)) if videos else "unbekannt"))
 
+# Aufträge für etwas Neues, die niemand angeklickt hat, und woran einer vorzeitig endete.
+newcomers = {}
+
 def fulfil(wish):
+    new = wish in newcomers
     what, _, only = wish.partition(".")
     only, _, sound = only.partition(".")
     name, videos = videos_of(what)
@@ -1820,15 +1824,19 @@ def fulfil(wish):
             loaded += 1
         except Problem as e:
             problem, result = e, str(e)
-        note(video.title, language, result, "Knopf", time.monotonic() - start, by)
+        note(video.title, language, result, "neu" if new else "Knopf", time.monotonic() - start, by)
         if result == "keiner":
             missed += 1
-            nothing("%s %s %s" % (video.kind, video.id, language), problem)
+            # Zu Neuem gibt es oft erst Stunden später etwas, da sucht der Abend noch einmal.
+            if not new:
+                nothing("%s %s %s" % (video.kind, video.id, language), problem)
         elif problem:
             ended = RESULTS.get(result, result)
+            if new:
+                newcomers[wish] = result
             break
     said = ", ".join(["%d geladen" % loaded] + (["%d nicht gefunden" % missed] if missed else []) + ([ended] if ended else []))
-    change_state(lambda s: s.__setitem__("knopf", "%s: %s" % (name or "unbekannt", said if jobs else "fehlt nichts")))
+    change_state(lambda s: s.__setitem__("neues" if new else "knopf", (time.strftime("%d.%m. %H:%M, ") if new else "") + "%s: %s" % (name or "unbekannt", said if jobs else "fehlt nichts")))
 
 def run_wishes():
     """Arbeitet ab, was angeklickt wurde. Der Auftrag bleibt bis zum Ende in der Liste."""
@@ -1838,8 +1846,12 @@ def run_wishes():
                 fulfil(wishes[0])
             except Exception as e:
                 print("Auftrag abgebrochen:", wishes[0], repr(e), flush=True)
+                if wishes[0] in newcomers:
+                    newcomers[wishes[0]] = "bazarr"
                 change_state(lambda s: s.__setitem__("knopf", "Bazarr antwortet nicht"))
             finally:
+                if wish_now["stopp"]:
+                    newcomers.update(dict.fromkeys(newcomers, "abgebrochen"))
                 wishes.pop(0)
                 if wish_now["stopp"]:
                     wishes.clear()
@@ -1851,6 +1863,77 @@ def wish_clerk():
         if wishes:
             run_wishes()
         time.sleep(0.3)
+
+# Neu dazugekommen ----------------------------------------------------
+# Bazarr erfährt von Radarr und Sonarr sofort, was dazukam. Hier steht, was
+# schon bekannt ist, mit dem Pfad: Eine bessere Fassung zählt auch als neu.
+# Was verschwindet, bleibt stehen, sonst wäre nach einem Ausfall alles neu.
+
+KNOWN = os.path.join(DATA, "bekannt.json")
+
+def known_videos():
+    try:
+        with open(KNOWN, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+def keep_known(known):
+    with open(KNOWN + ".neu", "w", encoding="utf-8") as f:
+        json.dump(known, f, ensure_ascii=False)
+    os.replace(KNOWN + ".neu", KNOWN)
+
+def newly_there(before):
+    """Was seit dem letzten Mal dazukam: Auftrag und Pfad, Filme zuerst, Folgen
+    der Reihe nach. [before] merkt sich die Zahl der Folgen je Serie: Alle
+    Folgen zu lesen dauert, das geschieht nur, wenn sich etwas tut, und alle zehn Minuten."""
+    there = {wish_for(movie): movie.row["path"] for movie in all_movies()}
+    counts = {series["sonarrSeriesId"]: series.get("episodeFileCount") for series in all_series()}
+    if counts != before.get("zahl") or time.time() - before.get("seit", 0) > 600:
+        before.update(zahl=counts, seit=time.time(), folgen=library())
+    there.update({"folge-%d-%d" % (series, row["sonarrEpisodeId"]): row["path"] for series, rows in before["folgen"].items()
+                  if series in counts for row in rows})
+    known = known_videos()
+    if known is None:
+        # Beim allerersten Mal ist nichts neu.
+        keep_known(there)
+        return []
+    return [(wish, path) for wish, path in there.items() if known.get(wish) != path]
+
+def greet(new):
+    """Sucht für alles Neue. Ist das Tageslimit voll oder drückt jemand auf
+    Abbrechen, bleibt der Rest für den Abend."""
+    silent = {"folge-%s-" % key for key, language in read_state()["wahl"].items() if language == ""}
+    for i, (wish, path) in enumerate(new):
+        known = known_videos() or {}
+        keep_known({**known, wish: path})
+        if wish.startswith(tuple(silent)):
+            continue
+        newcomers[wish] = ""
+        wishes.append(wish)
+        while wish in wishes:
+            time.sleep(0.2)
+        ended = newcomers.pop(wish)
+        if ended == "bazarr":
+            # Später noch einmal, dieses hier auch.
+            return keep_known(known)
+        if ended:
+            return keep_known({**known, **dict(new)})
+
+def doorman():
+    before, waiting = {}, set()
+    while True:
+        try:
+            new = newly_there(before)
+            # Erst beim zweiten Blick: Bis dahin weiß Bazarr, was im Video steckt.
+            ripe = [one for one in new if one in waiting]
+            waiting = set(new)
+            if ripe:
+                print("Neu dazugekommen:", len(ripe), flush=True)
+                greet(ripe)
+        except Exception as e:
+            print("Neues nicht nachgesehen:", repr(e), flush=True)
+        time.sleep(30)
 
 def clock():
     done = None
@@ -2187,6 +2270,7 @@ def show_state():
             + show_limits(loaded, state["liste"]) + show_sound(state)
             + show_live() + ("<ul id=fertig>%s</ul>" % "".join("<li><small>%s</small> %s <span>%s</span></li>" % (e(at), e(title), e(result))
                                                              for _, at, title, result in just_done) if just_done else "")
+            + ("<p>Neu dazugekommen: %s</p>" % e(state["neues"]) if state["neues"] else "")
             + ("<p>Per Knopf: %s</p>" % e(state["knopf"]) if state["knopf"] else "")
             + ("<p>Tempo der vorhandenen Untertitel (Videos mit 25 Bildern/s): %d geprüft, %d umgerechnet</p>" % (
                 len(state["tempo"]["geprueft"]), len(state["tempo"]["umgerechnet"])) if state["tempo"].get("geprueft") else "")
@@ -2263,7 +2347,7 @@ def page():
     loaded = [entry for entry in state["liste"] if entry["ergebnis"] == "geladen"]
     asked = [entry for entry in state["liste"] if entry["grund"] == "Anfrage"]
     missed = [entry for entry in state["liste"] if entry["grund"] != "Anfrage" and entry["ergebnis"] != "geladen"]
-    reason = lambda entry: {"Abend": "Vorrat", "Knopf": "per Knopf"}.get(entry["grund"], entry["grund"])
+    reason = lambda entry: {"Abend": "Vorrat", "Knopf": "per Knopf", "neu": "neu dazugekommen"}.get(entry["grund"], entry["grund"])
     result = lambda entry: RESULTS.get(entry["ergebnis"], entry["ergebnis"])
     return ("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
             "<title>Plezy Untertitel</title><style>" + STYLE + "</style><h1>Plezy Untertitel</h1><main>"
@@ -2357,6 +2441,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     threading.Thread(target=clock, daemon=True).start()
     threading.Thread(target=wish_clerk, daemon=True).start()
+    threading.Thread(target=doorman, daemon=True).start()
     threading.Thread(target=sound_clerk, daemon=True).start()
     threading.Thread(target=fit_once, daemon=True).start()
     threading.Thread(target=renew, args=(source(),), daemon=True).start()
