@@ -430,16 +430,20 @@ def patience():
 def ask_lapse(video, track, lines, limit=None):
     """Fragt LAPSE selbst nach ein paar Zeilen (von, bis, Text). Was es antwortet,
     schreibt niemand in eine Datei. Nach [limit] Sekunden ist Schluss, dann gibt es
-    keine Antwort. LAPSE hört auf, sobald niemand mehr zuhört."""
+    keine Antwort. LAPSE hört auf, sobald niemand mehr zuhört. [track] ist die
+    Nummer der Tonspur, oder "s:0" für einen Untertitel im Video."""
     start, far = time.monotonic(), ""
-    body = json.dumps({"video": video.row["path"], "subtitle": base64.b64encode(srt(lines).encode("utf-8")).decode(), "filename": "stueck.srt",
-                       "audio_track": track, "no_embedded": track is not None})
+    where = {"sub_track": int(track[2:])} if isinstance(track, str) else {"audio_track": track, "no_embedded": track is not None}
+    body = json.dumps({"video": video.row["path"], "subtitle": base64.b64encode(srt(lines).encode("utf-8")).decode(), "filename": "stueck.srt", **where})
     try:
         request = Request(config("subsync")["lapse_url"].rstrip("/") + "/api/sync", body.encode(), headers={"Content-Type": "application/json"})
         with urlopen(request, timeout=120) as response:
             for line in response:
                 told = json.loads(line) if line.strip() else {}
                 far = "%s %s %%" % (told["phase"], told.get("progress")) if told.get("phase") else far
+                if quitting:
+                    # Eine neue Fassung wartet. Ein langer Film hielte sie sonst eine halbe Stunde auf.
+                    return {"error": "unterbrochen"}
                 if limit and time.monotonic() - start > limit and "done" not in told:
                     return {}
                 if "done" in told or "error" in told:
@@ -823,12 +827,15 @@ def look_after(video, language, path):
     if result == "daneben":
         start = time.monotonic()
         tried_with.clear()
+        other_cut.clear()
         if same not in (None, "fremd"):
             step("Verschiebt alles um %s s" % ("%+.1f" % same).replace(".", ","))
         told = same not in (None, "fremd") and move_all(video, language, path, same) or match_parts(video, language, path, stop)
         if told.startswith(("unsicher", "passt")) and stop() or told.startswith(("abgebrochen", "LAPSE")):
             return
         result = "ausgerichtet" if told.endswith((" s", "verschoben")) else "passt" if told.startswith("passt") else "unklar"
+        if result == "unklar" and other_cut:
+            same = "fremd"
         entry = {"wann": time.strftime("%d.%m. %H:%M"), "ergebnis": told, "sekunden": round(time.monotonic() - start), "genau": list(tried_with)}
         change_state(lambda s: s["ton"].__setitem__(title, entry))
         finished(title, "Ton: " + told)
@@ -915,6 +922,9 @@ def is_steady(lines, votes):
     rivals = max((sum(abs(one - other) <= 0.3 for other in others) for one in others), default=0)
     return len(good) >= 6 and max(good) - min(good) >= 0.6 * lines[-1][0] and rivals < 3
 
+# Ob die letzte Messung eine andere Schnittfassung gezeigt hat.
+other_cut = []
+
 def confirmed(before, after, share, most=99):
     """Ob LAPSE das Ergebnis bestätigt. Legt es sich im Ganzen nicht fest, zählt,
     ob die einzelnen Stücke danach stimmen. Seine Werte vorher und nachher lassen
@@ -923,6 +933,11 @@ def confirmed(before, after, share, most=99):
     nirgends mehr als eine Sekunde verschoben ([most]), reicht ein Drittel: Wo
     niemand deutlich spricht, lässt sich nichts messen."""
     if abs(after.get("offset_ms", 9999)) > 600 or abs(after["ratio"] - 1) >= 0.001:
+        return False
+    if max(map(abs, after.get("offsets") or [0])) > 1500 and share < 0.3:
+        # Im Ganzen sicher, aber viele Stellen liegen weiter daneben: eine andere
+        # Schnittfassung. Da hilft eher ein anderer Untertitel.
+        other_cut.append(True)
         return False
     if is_right(before) and after["sigma"] <= (before.get("sigma") or 0):
         return False
@@ -996,20 +1011,37 @@ def without_missing(lines, offsets, ask_all):
 
 def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
     """Gleicht ab. Vermutet LAPSE nur, dass das Tempo nicht stimmt, wird das zuerst versucht."""
-    guess = []
+    guess, told = [], ""
+    own_sound(video, language, path)
+    first = next(iter(inside), None)
+    # Bei Filmen zuerst am Untertitel im Video: Dort gibt es weder Musik noch
+    # Synchronsprecher. Bei Folgen klappt der Ton gut, da nur zur Not.
+    if first and is_long(lines_of(path)):
+        told = match_at(video, language, path, stop, None, first)
+        if stop() or not told.startswith(("unsicher", "LAPSE")):
+            return told
     told = match_at(video, language, path, stop, guess)
-    return match_at(video, language, path, stop, None) if guess and told.startswith("unsicher") and not stop() else told
+    if guess and told.startswith("unsicher") and not stop():
+        told = match_at(video, language, path, stop, None)
+    if first and told.startswith("unsicher") and not stop() and not is_long(lines_of(path)):
+        own_sound(video, language, path)
+        told = match_at(video, language, path, stop, None, first)
+    return told
 
-def match_at(video, language, path, stop, guess):
+def match_at(video, language, path, stop, guess, line_up=None):
     """Misst mit LAPSE stückweise und verschiebt jeden Abschnitt für sich. In einem
     Stück gemessen streckt LAPSE lieber die ganze Datei. Geschrieben wird nur, wenn
     LAPSE das Ergebnis danach im Ganzen bestätigt."""
     stream = next(iter(own_sound(video, language, path)), "")
-    track, where = int(stream[2:]) if stream else None, ", " + LANGUAGE_OF_SOUND[stream] if stream else ""
+    sound = track = int(stream[2:]) if stream else None
+    where = ", " + LANGUAGE_OF_SOUND[stream] if stream else ""
+    if line_up:
+        track, where = line_up, ", Untertitel im Video"
+        tried_with.append("Am Untertitel im Video, " + line_up)
     lines = lines_of(path)
     if len(lines) < 30:
         return "zu wenig Zeilen, unverändert"
-    step("Hört die Tonspur ab" + where)
+    step("Liest den Untertitel im Video" if line_up else "Hört die Tonspur ab" + where)
     before = ask_lapse(video, track, lines)
     if before.get("error"):
         tried_with.append("LAPSE: " + str(before["error"])[:200])
@@ -1023,7 +1055,7 @@ def match_at(video, language, path, stop, guess):
         tried_with.append("Tempo %.4f, gerechnet mit %.4f" % (before["ratio"], pace_here))
         lines = [(a * pace_here, b * pace_here, text) for a, b, text in lines]
 
-    known, last, limit = {}, [], [patience] if is_long(lines) else []
+    known, last, limit = {}, [], [patience] if is_long(lines) and not line_up else []
 
     def ask_all(some, text):
         """Fragt drei zugleich, nichts doppelt. None, wenn jemand abgebrochen hat."""
@@ -1107,7 +1139,7 @@ def match_at(video, language, path, stop, guess):
                 return False
         return offsets
 
-    quiet = is_long(lines) and before["verdict"] == "unsure" and pace_here == 1 == before["ratio"] and abs(before["offset_ms"]) <= 60000
+    quiet = not line_up and is_long(lines) and before["verdict"] == "unsure" and pace_here == 1 == before["ratio"] and abs(before["offset_ms"]) <= 60000
     if quiet or pace_here != 1 and before.get("parts") == 1:
         # Nur anderes Tempo und überall derselbe Versatz: gleich so, wenn es überall stimmt.
         # In lauten Filmen ist an vielen Stellen nichts zu messen, da kommen die
@@ -1163,6 +1195,12 @@ def match_at(video, language, path, stop, guess):
     if moved is None:
         return "abgebrochen, unverändert"
     step("Prüft das Ergebnis" + where)
+    if line_up:
+        # Der Ton darf nicht deutlich widersprechen: Auch im Video kann ein falscher Untertitel stecken.
+        heard_it = ask_lapse(video, sound, moved)
+        tried_with.append("Der Ton dazu: " + repr({key: heard_it.get(key) for key in ("offset_ms", "ratio", "sigma", "verdict", "parts")}))
+        if heard_it.get("error") or heard_it.get("verdict") == "solid" and (abs(heard_it["offset_ms"]) > 1000 or abs(heard_it["ratio"] - 1) >= 0.001):
+            return "unsicher, unverändert"
     after = ask_lapse(video, track, moved)
     tried_with.append("vorher %s, nachher %s" % tuple(
         {key: told.get(key) for key in ("mode", "offset_ms", "ratio", "sigma", "verdict", "parts")} for told in (before, after)))
@@ -1238,6 +1276,9 @@ def drop(video, language, path):
 # In wie viele Abschnitte LAPSE eine Datei zuletzt geteilt hat, jeder rückt für sich.
 parts_of = {}
 
+# Vollständige Untertitel, die im Video selbst stecken.
+inside = []
+
 # Womit die Übersicht eine Tonspur nennt.
 LANGUAGE_OF_SOUND = {}
 
@@ -1253,6 +1294,8 @@ def own_sound(video, language, path):
                       [track.get("language") for track in known.get("embedded_subtitles_tracks") or [] if not track.get("forced")]))
     name = {"de": "German", "en": "English"}.get(language)
     LANGUAGE_OF_SOUND.clear()
+    inside[:] = [track["stream"] for track in known.get("embedded_subtitles_tracks") or [] if not track.get("forced") and track.get("language") in ("German", "English")
+                 and re.fullmatch(r"s:\d+", str(track.get("stream")))]
     LANGUAGE_OF_SOUND.update({track["stream"]: {"German": "deutsche Spur", "English": "englische Spur"}.get(track.get("language"), "Spur " + track["stream"][2:]) for track in tracks})
     return [track["stream"] for track in tracks if track.get("language") == name][:2]
 
