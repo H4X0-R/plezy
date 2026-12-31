@@ -682,18 +682,21 @@ def keep(video, language, path, result, said="", again=False, really=""):
 
 def unchecked(state):
     """Was am Ton zu prüfen ist: zuerst, was früher unklar blieb, dann
-    angefangene Serien ab der letzten Folge."""
+    angefangene Serien ab der letzten Folge. Womit LAPSE in einer halben Stunde
+    nicht fertig wurde, hielte alles andere auf und kommt zuletzt."""
     library_now, series = library(600), {s["sonarrSeriesId"]: s for s in all_series()}
     begun = [(s["sonarrSeriesId"], (seen["staffel"], seen["folge"])) for s, seen in begun_series(state)]
     rest = [(one, (0, 0)) for one in library_now if one not in dict(begun)]
     videos = [Episode(row, series[one]) for one, seen in begun + rest if one in series
               for row in sorted(library_now.get(one, []), key=lambda r: ((r["season"], r["episode"]) < tuple(seen), r["season"], r["episode"]))]
     videos += all_movies()
-    unsure = lambda video, language: state["passt"].get(key_of(video, language), {}).get("ergebnis") == "unklar"
-    for again in (True, False):
+    def turn(video, language):
+        entry = state["passt"].get(key_of(video, language), {})
+        return 1 if entry.get("ergebnis") != "unklar" else 2 if "took longer" in entry.get("genau", "") else 0
+    for now in (0, 1, 2):
         for video in videos:
             for language in wanted_for(video.kind, video.row):
-                if unsure(video, language) != again:
+                if turn(video, language) != now:
                     continue
                 for subtitle in subtitles(video, language)[:1]:
                     if still_open(state["passt"].get(key_of(video, language), {}), file_of(video, subtitle["path"])):
