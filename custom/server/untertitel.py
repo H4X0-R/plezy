@@ -681,10 +681,11 @@ def keep(video, language, path, result, said="", again=False, really=""):
     change_state(lambda s: s["passt"].__setitem__(key_of(video, language), entry))
     to_check["wann"] = 0
 
-def unchecked(state):
+def unchecked(state, only_new=False):
     """Was am Ton zu prüfen ist: zuerst, was früher unklar blieb, dann
     angefangene Serien ab der letzten Folge. Womit LAPSE in einer halben Stunde
-    nicht fertig wurde, hielte alles andere auf und kommt zuletzt."""
+    nicht fertig wurde, hielte alles andere auf und kommt zuletzt. [only_new]:
+    nur, was noch nie geprüft wurde."""
     library_now, series = library(600), {s["sonarrSeriesId"]: s for s in all_series()}
     begun = [(s["sonarrSeriesId"], (seen["staffel"], seen["folge"])) for s, seen in begun_series(state)]
     rest = [(one, (0, 0)) for one in library_now if one not in dict(begun)]
@@ -694,7 +695,7 @@ def unchecked(state):
     def turn(video, language):
         entry = state["passt"].get(key_of(video, language), {})
         return 1 if entry.get("ergebnis") != "unklar" else 2 if "took longer" in entry.get("genau", "") else 0
-    for now in (0, 1, 2):
+    for now in (1,) if only_new else (0, 1, 2):
         for video in videos:
             for language in wanted_for(video.kind, video.row):
                 if turn(video, language) != now:
@@ -891,6 +892,9 @@ def sound_clerk():
                 job = next(unchecked(read_state()), None)
                 if job is None and read_state()["hand"].get("was") == "an":
                     change_state(lambda s: s.__setitem__("hand", {}))
+            elif time.time() >= read_state()["hand"].get("bis", 0):
+                # Neues wartet nicht auf die Nacht, auch nicht nach einem Neustart.
+                job = next(unchecked(read_state(), True), None)
             if job is None:
                 nudge.wait(20)
                 nudge.clear()
@@ -2275,7 +2279,8 @@ def show_sound(state):
             "<small style='flex:1 1 100%%'>%s</small></div>") % (
         "Alles geprüft" if not left else "Noch %d" % left, every - left, every, press, 100 * (every - left) // every if every else 100,
         e(" · ".join(["%d passten" % counts["passt"], "%d ausgerichtet" % counts["ausgerichtet"], "%d unklar" % counts["unklar"]]
-                     + ([] if not left else ["läuft, bis alles geprüft ist" if hand else "läuft bis %d Uhr" % NIGHT[1] if now else "startet um %d Uhr von selbst" % NIGHT[0]])))
+                     + ([] if not left else ["läuft, bis alles geprüft ist" if hand else "läuft bis %d Uhr" % NIGHT[1] if now
+                                                 else "startet um %d Uhr von selbst" % NIGHT[0] if time.time() < state["hand"].get("bis", 0) else "Neues kommt gleich dran"])))
         + ("<br>Folge falsch nummeriert, Untertitel passend getauscht: " + e(", ".join("%s (ist wohl %s)" % (one["titel"], one["von"]) for one in swapped)) if swapped else "")
         + ("<br>Unklar, unverändert: " + e(", ".join(unsure[:8]) + (" …" if len(unsure) > 8 else "")) if unsure else ""))
 
