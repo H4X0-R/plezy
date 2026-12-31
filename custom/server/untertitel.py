@@ -19,7 +19,7 @@ NIGHT = [int(hour) for hour in os.environ.get("NACHTS", "2-8").split("-")]
 MAX_TRIES, REST_DAYS = int(os.environ.get("VERSUCHE", "300")), 7
 # So viele Folgen voraus bei angefangenen Serien, so viele vom Anfang jeder
 # anderen, und so viele Einträge im Verlauf.
-AHEAD, FIRST, KEEP = 10, 2, 2500
+AHEAD, FIRST, KEEP = 10, 5, 2500
 # In diesen Sprachen soll am Ende alles da sein, was es gibt.
 ALWAYS = "de", "en"
 PROFILE = "Nur auf Anfrage (Plezy)"
@@ -43,7 +43,7 @@ def read_state():
     except (OSError, ValueError):
         state = {}
     for key, empty in (("serien", {}), ("filme", {}), ("sprachen", {}), ("wahl", {}),
-                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("neues", ""), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {}), ("hand", {}), ("getauscht", {}), ("vertauscht", {})):
+                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("neues", ""), ("frisch", {}), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {}), ("hand", {}), ("getauscht", {}), ("vertauscht", {})):
         state.setdefault(key, empty)
     # Bis Ende 2026 stand die Sprache bei der Serie.
     for key, seen in state["serien"].items():
@@ -1910,14 +1910,42 @@ def newly_there(before):
         keep_known({**known, **old})
     return [(wish, path) for wish, path in there.items() if wish not in old and known.get(wish) != path]
 
+def for_the_evening(new):
+    """Welche neuen Folgen bis zum Abend warten. Kommt eine ganze Serie oder
+    Staffel, zählen sofort nur die ersten fünf Folgen, bei einer angefangenen
+    Serie die nächsten fünf, sonst wäre das Tageslimit gleich weg. Zu einer
+    Serie, die schon da ist, zählen auch einzelne spätere."""
+    series_of = lambda wish: wish.split("-")[1]
+    now, recent = time.time(), {}
+
+    def remember(state):
+        recent.update({wish: at for wish, at in state["frisch"].items() if now - at < 86400})
+        recent.update({wish: recent.get(wish, now) for wish, _ in new if wish.startswith("folge-")})
+        state["frisch"] = recent
+    change_state(remember)
+    came = collections.Counter(map(series_of, recent))
+    before = {series_of(wish) for wish in known_videos() or {} if wish.startswith("folge-") and wish not in recent}
+    waits, begun = set(), read_state()["serien"]
+    for series, rows in library(600).items():
+        first = min((row["season"] for row in rows if row["season"] > 0), default=0)
+        seen = begun.get(str(series))
+        coming = [row["sonarrEpisodeId"] for row in rows if seen and row["season"] > 0 and place(row) > (seen["staffel"], seen["folge"])][:FIRST]
+        for row in rows:
+            wish, there = "folge-%d-%d" % (series, row["sonarrEpisodeId"]), str(series) in before
+            start = row["sonarrEpisodeId"] in coming if seen else 0 < row["episode"] <= FIRST and (row["season"] == first or there and row["season"] > 0)
+            if wish in recent and not start and not (there and came[str(series)] <= FIRST):
+                waits.add(wish)
+    return waits
+
 def greet(new):
     """Sucht für alles Neue. Ist das Tageslimit voll oder drückt jemand auf
     Abbrechen, bleibt der Rest für den Abend."""
     silent = {"folge-%s-" % key for key, language in read_state()["wahl"].items() if language == ""}
+    later = for_the_evening(new)
     for i, (wish, path) in enumerate(new):
         known = known_videos() or {}
         keep_known({**known, wish: path})
-        if wish.startswith(tuple(silent)):
+        if wish in later or wish.startswith(tuple(silent)):
             continue
         newcomers[wish] = ""
         wishes.append(wish)
