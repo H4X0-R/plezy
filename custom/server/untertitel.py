@@ -81,7 +81,8 @@ def finished(title, result):
     """Eine Zeile unter [live], die neueste zuerst. Die Nummer sagt der Seite, dass es Neues gibt."""
     just_done.insert(0, (just_done[0][0] + 1 if just_done else int(time.time()), time.strftime("%H:%M"), title, result))
     del just_done[5:]
-    if live["titel"] == title:
+    # Die Prüfung am Ton hat oft schon denselben Titel und räumt selbst auf.
+    if live["titel"] == title and not sound_lock.locked():
         live.update(titel="", schritt="", prozent=None)
 
 def note(title, language, result, why, seconds, provider=""):
@@ -1890,7 +1891,9 @@ def newly_there(before):
     """Was seit dem letzten Mal dazukam: Auftrag und Pfad, Filme zuerst, Folgen
     der Reihe nach. [before] merkt sich die Zahl der Folgen je Serie: Alle
     Folgen zu lesen dauert, das geschieht nur, wenn sich etwas tut, und alle zehn Minuten."""
-    there = {wish_for(movie): movie.row["path"] for movie in all_movies()}
+    # Dieselbe Fassung noch einmal geholt heißt gleich, hat bei Radarr aber eine neue Nummer.
+    files = {movie["id"]: (movie.get("movieFile") or {}).get("id") for movie in arr("radarr", "movie")}
+    there = {wish_for(movie): "%s|%s" % (movie.row["path"], files.get(movie.id)) for movie in all_movies()}
     counts = {series["sonarrSeriesId"]: series.get("episodeFileCount") for series in all_series()}
     if counts != before.get("zahl") or time.time() - before.get("seit", 0) > 600:
         before.update(zahl=counts, seit=time.time(), folgen=library())
@@ -1901,7 +1904,11 @@ def newly_there(before):
         # Beim allerersten Mal ist nichts neu.
         keep_known(there)
         return []
-    return [(wish, path) for wish, path in there.items() if known.get(wish) != path]
+    # Bis zum 31.12.2026 stand die Nummer nicht dabei.
+    old = {wish: path for wish, path in there.items() if known.get(wish) and known[wish] != path and known[wish] == path.rpartition("|")[0]}
+    if old:
+        keep_known({**known, **old})
+    return [(wish, path) for wish, path in there.items() if wish not in old and known.get(wish) != path]
 
 def greet(new):
     """Sucht für alles Neue. Ist das Tageslimit voll oder drückt jemand auf
