@@ -1675,6 +1675,8 @@ def evening():
                 continue
             if tries >= MAX_TRIES:
                 raise Problem("genug gesucht")
+            if evening_ends:
+                raise Problem("abgebrochen")
             tries, start, by = tries + 1, time.monotonic(), ""
             try:
                 by = load(video, language).get("von", "")
@@ -1696,10 +1698,12 @@ def evening():
     change_state(lambda s: s.__setitem__("abend", said))
     print("Abend", said, flush=True)
 
-evening_lock = threading.Lock()
+# Abbrechen auf der Übersicht beendet auch den großen Lauf, nach der Suche, die gerade läuft.
+evening_lock, evening_ends = threading.Lock(), []
 
 def run_evening():
     if evening_lock.acquire(blocking=False):
+        evening_ends.clear()
         try:
             evening()
         except Exception as e:
@@ -2042,6 +2046,7 @@ select,input{font:inherit;font-size:14px;color:var(--text);background:var(--inne
 input{width:100%;margin:4px 0 0;padding:9px 12px}:focus-visible{outline:2px solid var(--blau);outline-offset:2px}
 .kacheln{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.kacheln div{background:var(--innen);border-radius:12px;padding:11px 12px}
 .kacheln b{display:block;font-size:20px}.kacheln span,small{color:var(--leise);font-size:13px}
+.kacheln .fehlt{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:4px 10px}.kacheln .fehlt>span,.kacheln .fehlt>b{grid-column:1/-1}.kacheln .fehlt div{padding:0;background:none}.kacheln .fehlt div b{display:inline;margin-right:6px}.kacheln .fehlt small{display:block}
 .leiste{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-top:14px}
 #laeuft{background:#173526;border-radius:12px;padding:10px 14px;margin:12px 0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}#laeuft b{color:#7fe0b0}
 #laeuft .balken{flex:1 1 100%;order:4;overflow:hidden}#laeuft .balken u{transition:width .8s}.weiter u{width:30%;animation:lauf 1.4s ease-in-out infinite alternate}
@@ -2248,23 +2253,38 @@ def show_limits(loaded, entries):
 # Wie viele Dateien da sind und wie viele davon noch zu prüfen. Zählen dauert
 # etwas, deshalb nebenher und höchstens alle 20 Sekunden.
 to_check = {"wann": 0, "offen": None, "alle": 0, "laeuft": False}
+# Wie viele Untertitel in der ganzen Sammlung fehlen, je Sprache: Folgen, Filme.
+lacking = {}
 
 def count_open():
     try:
         state = read_state()
         every = sum(1 for _ in unchecked({**state, "passt": {}}))
         to_check.update(offen=sum(1 for _ in unchecked(state)), alle=every)
+        episodes = missing("episode", [row for rows in library(600).values() for row in rows])[0]
+        movies = missing("movie", [movie.row for movie in all_movies()])[0]
+        lacking.update({code: (episodes[code], movies[code]) for code in ALWAYS})
     except Exception as e:
         print("Nicht gezählt:", repr(e), flush=True)
     finally:
         to_check.update(wann=time.time(), laeuft=False)
 
-def show_sound(state):
-    if not lapse_on():
-        return ""
+def count_again():
     if time.time() - to_check["wann"] > 20 and not to_check["laeuft"]:
         to_check["laeuft"] = True
         threading.Thread(target=count_open, daemon=True).start()
+
+def show_lacking():
+    """Jede Folge und jeder Film zählt je Sprache einzeln."""
+    number = lambda n: "{:,}".format(n).replace(",", ".")
+    count = lambda n, one, more: "%s %s" % (number(n), one if n == 1 else more)
+    return "<div class=fehlt><span>Fehlt noch</span>%s</div>" % ("".join(
+        "<div><b>%s</b><span>%s</span><small>%s</small></div>" % (number(sum(lacking[code])), LANGUAGES[code], " · ".join(
+            [count(lacking[code][0], "Folge", "Folgen"), count(lacking[code][1], "Film", "Filme")])) for code in ALWAYS) if lacking else "<b>…</b>")
+
+def show_sound(state):
+    if not lapse_on():
+        return ""
     if to_check["offen"] is None:
         return "<h3>Prüfung am Ton</h3><p>Wird gezählt …</p>"
     left, every = to_check["offen"], to_check["alle"]
@@ -2295,21 +2315,25 @@ def show_live():
         small.append(live["schritt"] + (" %d %%" % share if share is not None else ""))
     if live["titel"]:
         small.append("seit %d s" % (time.monotonic() - live["seit"]))
-    if wish_now["offen"] > 1:
+    ending = wish_now["stopp"] or evening_lock.locked() and evening_ends
+    if ending:
+        small.append("wird abgebrochen")
+    elif wish_now["offen"] > 1:
         small.append("noch %d" % wish_now["offen"])
     elif len(wishes) > 1:
         small.append("danach %d %s" % (len(wishes) - 1, "Auftrag" if len(wishes) == 2 else "Aufträge"))
     return "<div id=laeuft data-offen='%s'><b>%s</b>%s<small>%s</small>%s</div><div id=nr data-nr='%d' hidden></div>" % (
         e(" ".join(wishes)), e(live["titel"] or wish_now["titel"] or "Es geht gleich los …"),
-        "<button onclick='stopp(this)'>Abbrechen</button>" if wishes else "", e(" · ".join(small)),
+        "<button onclick='stopp(this)'>Abbrechen</button>" if (wishes or evening_lock.locked()) and not ending else "", e(" · ".join(small)),
         "<div class=balken><u style='width:%d%%'></u></div>" % share if share is not None else "<div class='balken weiter'><u></u></div>", nr)
 
 def show_state():
     state, today = read_state(), time.strftime("%d.%m.")
+    count_again()
     loaded = [entry for entry in state["liste"] if entry["ergebnis"] == "geladen" and entry["zeit"].startswith(today)]
     asked = sum(entry["grund"] == "Anfrage" for entry in loaded)
     tile = lambda head, text: "<div><span>%s</span><b>%s</b></div>" % (e(head), e(text))
-    return ("<div class=kacheln>" + tile("Heute geladen", len(loaded)) + tile("Davon angefragt", asked) + tile("Nächster Lauf", AT) + "</div>"
+    return ("<div class=kacheln>" + tile("Heute geladen", len(loaded)) + tile("Davon angefragt", asked) + tile("Nächster Lauf", AT) + show_lacking() + "</div>"
             + show_limits(loaded, state["liste"]) + show_sound(state)
             + show_live() + ("<ul id=fertig>%s</ul>" % "".join("<li><small>%s</small> %s <span>%s</span></li>" % (e(at), e(title), e(result))
                                                              for _, at, title, result in just_done) if just_done else "")
@@ -2454,6 +2478,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(204)
         if self.path == "/stopp":
             wish_now["stopp"] = bool(wishes)
+            if evening_lock.locked():
+                evening_ends.append(True)
             return self.reply(204)
         if self.path == "/sprache":
             if not choose_language(parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)):
