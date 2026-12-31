@@ -355,9 +355,11 @@ def minutes_of(video):
         return 30
 
 def too_short(video, path):
-    """Weniger als zwei Zeilen in drei Minuten: nur für fremdsprachige Stellen,
-    auch wenn der Anbieter das nicht dazusagt."""
-    return len(bazarr("subtitles/contents", {"subtitlePath": path})["data"]) * 3 < minutes_of(video) * 2
+    """Nur für fremdsprachige Stellen oder Lieder, auch wenn der Anbieter das
+    nicht dazusagt: weniger als zwei Zeilen in drei Minuten, oder drei Viertel
+    des Videos ganz ohne Text."""
+    lines, minutes = lines_of(path), minutes_of(video)
+    return len(lines) * 3 < minutes * 2 or len({int(line[0] // 60) for line in lines}) * 4 < minutes
 
 def refuse(video, language, path, row):
     """Bazarr löscht die gerade geladene Datei und nimmt sie nie wieder."""
@@ -631,7 +633,7 @@ def sound_check(video, language, path, stop):
 
 sound_lock, just_loaded, quitting, trouble = threading.Lock(), [], [], {}
 # Steigt, wenn die Prüfung besser wird. Was vorher unklar blieb, kommt dann noch einmal dran.
-RULES = 15
+RULES = 16
 # Der Knopf auf der Übersicht: anhalten, was gerade läuft, und den Schreiber wecken.
 halt, nudge = [], threading.Event()
 
@@ -810,11 +812,32 @@ def forget_swap(key):
         if os.path.exists(kept_file(key)):
             os.remove(kept_file(key))
 
+def only_songs(video, language, path, title):
+    """Nimmt eine Datei weg, die nur Lieder oder fremdsprachige Stellen enthält, und sucht eine volle."""
+    row = origin(video, language, path)
+    print("Nur einzelne Stellen:", title, row.get("provider"), flush=True)
+    if row.get("subs_id") and row["subs_id"] not in read_state()["getauscht"].get(key_of(video, language), {}).get("weg", []):
+        refuse(video, language, path, row)
+    else:
+        drop(video, language, path)
+    forget_swap(key_of(video, language))
+    change_state(lambda s: s["passt"].pop(key_of(video, language), None))
+    video.again()
+    library_kept[0] = 0
+    try:
+        load(video, language)
+        finished(title, "hatte nur einzelne Stellen, andere Fassung geladen")
+    except Problem as e:
+        finished(title, "hatte nur einzelne Stellen, entfernt (%s)" % RESULTS.get(str(e), e))
+
 def look_after(video, language, path):
     """Prüft eine Datei und richtet sie aus, wenn es nötig ist."""
     stop = lambda: bool(wishes or quitting or halt or evening_lock.locked())
     title = "%s %s" % (video.title, language.upper())
     step("Prüft, ob es zum Ton passt", title=title)
+    # Was nicht von einem Anbieter kommt, hat jemand selbst hingelegt, das bleibt.
+    if too_short(video, path) and origin(video, language, path).get("provider"):
+        return only_songs(video, language, path, title)
     result, said, same = sound_check(video, language, path, stop)
     if stop():
         return
