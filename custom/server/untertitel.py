@@ -2236,7 +2236,7 @@ def renew(mine):
 # Übersicht ------------------------------------------------------------
 
 LANGUAGES = {"de": "Deutsch", "en": "Englisch"}
-PROVIDERS = {"opensubtitlescom": "OpenSubtitles", "subdl": "SubDL", "subsource": "SubSource"}
+PROVIDERS = {"opensubtitlescom": "OpenSubtitles", "subdl": "SubDL", "subsource": "SubSource", "tvsubtitles": "TVSubtitles"}
 # So viel geben die Konten am Tag her, nur für die Anzeige. Bei OpenSubtitles mit VIP, ohne sind es 20.
 LIMITS = {"opensubtitlescom": 1000, "subdl": 50}
 # SubSource zählt Anfragen statt Downloads.
@@ -2294,7 +2294,7 @@ dialog div{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end}dialog 
 .balken{flex:0 0 100%;height:4px;border-radius:4px;background:#333b49;overflow:hidden}
 .balken u{display:block;height:100%;background:var(--gruen)}.fertig{color:var(--gruen)}.weg{display:none}
 .anbieter{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;background:var(--innen);border-radius:12px;padding:10px 14px;margin:6px 0}.anbieter b{flex:1 0 auto}
-.anbieter span{font-size:14px}.anbieter .m{font-size:11px;margin:0}.fenster{flex:1 1 100%;display:grid;grid-template-columns:repeat(3,1fr);gap:12px;font-size:13px;color:var(--leise)}.fenster span{display:block;color:var(--text);font-variant-numeric:tabular-nums;margin-bottom:5px}.voll{background:var(--rot)!important}.knopf{padding:5px 12px;font-size:13px;white-space:nowrap}
+.anbieter span{font-size:14px}.anbieter .m{font-size:11px;margin:0}.voll{background:var(--rot)!important}.knopf{padding:5px 12px;font-size:13px;white-space:nowrap}
 @media(max-width:1199px){#plan{max-height:70vh;overflow-y:auto}}
 @media(min-width:800px){main{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#links{grid-column:1}#mitte{grid-column:1}#rechts{grid-column:2;grid-row:1/span 2}}
 @media(min-width:1200px){body{height:100vh;display:flex;flex-direction:column;padding:20px 24px 0}
@@ -2456,15 +2456,12 @@ def subsource_requests(entries):
         found.append((then, number))
     return found
 
-def show_windows(entries):
-    found, now, bars = subsource_requests(entries), time.time(), []
-    for name, seconds, most in WINDOWS:
-        # Die Liste kennt nur volle Minuten.
-        # Am 28.12.2026 standen bei SubSource 766, geschätzt waren 743.
-        number = round(sum(some for then, some in found if then > now - max(seconds, 60)) * 766 / 743)
-        bars.append("<div>%s<span>≈ %s / %s</span><div class=balken><u class='%s' style='width:%d%%'></u></div></div>" % (
-            name, *("{:,}".format(n).replace(",", ".") for n in (number, most)), "voll" if number >= most else "", min(100, 100 * number // most)))
-    return "<div class=fenster>%s</div>" % "".join(bars)
+def used_share(entries):
+    """Wie voll SubSource ist, in Prozent: das vollste der drei Zeitfenster."""
+    found, now = subsource_requests(entries), time.time()
+    # Die Liste kennt nur volle Minuten.
+    # Am 28.12.2026 standen bei SubSource 766, geschätzt waren 743.
+    return max(100 * sum(some for then, some in found if then > now - max(seconds, 60)) * 766 / 743 / most for _, seconds, most in WINDOWS)
 
 def show_limits(loaded, entries):
     """Je Anbieter, was er heute hergab und ob er noch etwas hergibt."""
@@ -2479,13 +2476,12 @@ def show_limits(loaded, entries):
         counts[by] = counts.get(by, 0) + 1
     for name, free in found.items():
         number, most, full = counts.get(name, 0), LIMITS.get(name), "LimitExceeded" in str(free)
-        share = 100 if full else min(100, 100 * number // most) if most else 0
+        share = 100 if full else min(100, 100 * number // most if most else used_share(entries) if name == "subsource" else 0)
         rows.append("<div class=anbieter><b>%s</b><span>%s</span>%s%s</div>" % (
-            e(PROVIDERS.get(name, name)), "%d von %d" % (number, most) if most else "%d geladen" % number,
+            e(PROVIDERS.get(name, name)), "%d von %s" % (number, most or "∞"),
             "<span class='m e'>frei</span>" if free is True else
             "<button class='m n k' onclick='nochmal(this)' title='Bazarr fragt den Anbieter wieder'>%s · neu versuchen</button>" % ("am Limit" if full else "macht Pause"),
-            "<div class=balken><u class='%s' style='width:%d%%'></u></div>" % ("voll" if full else "", share) if most or full
-            else show_windows(entries) if name == "subsource" else ""))
+            "<div class=balken><u class='%s' style='width:%d%%'></u></div>" % ("voll" if share >= 100 else "", share)))
     return "<h3>Tageslimit</h3>" + ("".join(rows) or "<p>In Bazarr ist kein Anbieter eingeschaltet.</p>")
 
 # Wie viele Dateien da sind und wie viele davon noch zu prüfen. Zählen dauert
