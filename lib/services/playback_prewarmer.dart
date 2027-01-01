@@ -25,6 +25,7 @@ import '../utils/provider_extensions.dart';
 import '../utils/video_player_navigation.dart';
 import 'cover_scores.dart';
 import 'found_backgrounds.dart';
+import 'home_trailer.dart';
 import 'media_file_warmer.dart';
 import 'playback_coordinator.dart';
 import 'playback_start_trace.dart';
@@ -53,6 +54,9 @@ class PlaybackPrewarmer {
   /// An unchanged file with an unchanged resume position is not read again
   /// before this has passed.
   static const _again = Duration(minutes: 30);
+
+  /// How old what the server said may be when it does not answer at a start.
+  static const _standsInFor = Duration(hours: 12);
 
   /// Resume positions this close share the data that was read.
   static const _samePosition = Duration(seconds: 5);
@@ -134,6 +138,7 @@ class PlaybackPrewarmer {
     if (running != null && identical(running.owner, owner)) {
       // The card with focus keeps its place in front.
       final first = running.waiting.where((target) => target.item.globalKey == running.prioritized).toList();
+      final trailers = running.waiting.where((target) => target.isTrailer && !first.contains(target)).toList();
       running.waiting
         ..clear()
         ..addAll(first)
@@ -143,12 +148,26 @@ class PlaybackPrewarmer {
                 !(running.current?.covers(target) ?? false) &&
                 !first.any((f) => f.item.globalKey == target.item.globalKey),
           ),
-        );
+        )
+        ..addAll(trailers);
       return;
     }
     running?.cancel();
     _job = null;
     if (targets.isNotEmpty) _begin(owner, targets);
+  }
+
+  /// Reads the start of [trailer] after everything else [owner] asked for. It
+  /// comes from the internet, where the way to it alone takes a second.
+  void addTrailer(BuildContext context, {required Object owner, required MediaItem trailer}) {
+    final target = _targets(context, [trailer], trailers: true).firstOrNull;
+    if (target == null) return;
+    final running = _job;
+    if (running == null) return _begin(owner, [target]);
+    if (!identical(running.owner, owner) || (running.current?.covers(target) ?? false)) return;
+    running.waiting
+      ..removeWhere((waiting) => waiting.isTrailer)
+      ..add(target);
   }
 
   /// How old what the server said about a following episode may be when it
@@ -421,7 +440,7 @@ class PlaybackPrewarmer {
 
   /// The [items] the player would stream unchanged. Downloads, transcodes and
   /// anything on mobile data gain nothing from it.
-  List<_PrewarmTarget> _targets(BuildContext context, List<MediaItem> items) {
+  List<_PrewarmTarget> _targets(BuildContext context, List<MediaItem> items, {bool trailers = false}) {
     final settings = SettingsService.instanceOrNull;
     if (settings == null) return const [];
     void skip(MediaItem item, String reason) => _skipped[item.globalKey] = reason;
@@ -434,7 +453,7 @@ class PlaybackPrewarmer {
     final downloads = context.read<DownloadProvider?>();
     final targets = <_PrewarmTarget>[];
     for (final item in items) {
-      if (item.kind != MediaKind.movie && item.kind != MediaKind.episode) continue;
+      if (!trailers && item.kind != MediaKind.movie && item.kind != MediaKind.episode) continue;
       if (downloads?.isDownloaded(item.globalKey) ?? false) {
         skip(item, 'heruntergeladen');
         continue;
@@ -455,7 +474,15 @@ class PlaybackPrewarmer {
         continue;
       }
       final resumeMs = context.readFreshWatchState(item).viewOffsetMs ?? 0;
-      targets.add(_PrewarmTarget(client, item, Duration(milliseconds: resumeMs), preset: _presetFor(context, item)));
+      targets.add(
+        _PrewarmTarget(
+          client,
+          item,
+          Duration(milliseconds: resumeMs),
+          preset: _presetFor(context, item),
+          isTrailer: trailers,
+        ),
+      );
     }
     return targets;
   }
@@ -547,12 +574,23 @@ class PlaybackPrewarmer {
   /// [item] starts: what the server said when it was read ahead still does,
   /// rather than have the start wait for the same again. A choice of tracks
   /// made on this device since counts, and a second try asks the server.
+  ///
+  /// What it said longer ago only stands in for a server that does not answer
+  /// at once, because its disks are asleep.
   void acceptAnswerFor(MediaItem item) {
     final answer = _answers[item.globalKey];
-    if (answer == null || DateTime.now().difference(answer.at) >= _again) return;
+    if (answer == null) return;
     if (SettingsService.instanceOrNull?.read(SettingsService.followServerTrackSelections) ?? true) return;
-    answer.client.acceptOlderPlaybackData(item.id, _again);
+    if (DateTime.now().difference(answer.at) < _again) {
+      answer.client.acceptOlderPlaybackData(item.id, _again);
+    } else {
+      answer.client.acceptOlderPlaybackDataWhenSlow(item.id, _standsInFor);
+    }
   }
+
+  /// Lets [by] pass since the server was asked.
+  @visibleForTesting
+  void debugAgeAnswers(Duration by) => _answers.updateAll((_, last) => (at: last.at.subtract(by), client: last.client));
 
   static String _keyOf(_PrewarmTarget target, ResolvedMediaVersionPreference? version) =>
       '${target.item.globalKey}:${version?.index ?? 0}:${version?.sourceId}';
@@ -615,10 +653,21 @@ class PlaybackPrewarmer {
         return true;
       }
       if (target.keepServerAnswer) client.acceptOlderPlaybackData(item.id, _followsWithin);
-      final uri = Uri.parse(data.videoUrl!);
+      var uri = Uri.parse(data.videoUrl!);
       if (!isHomeNetworkHost(uri.host)) {
         finish('nein, Server nicht im Heimnetz');
         return true;
+      }
+      // The address carries the token; the provider of the trailers, where Plex
+      // sends the reader on to, is not to get it with the headers.
+      final isTrailer = HomeTrailer.isTrailer(uri);
+      if (HomeTrailer.isNeededFor(uri)) {
+        final address = await HomeTrailer.addressFor(uri, headers: client.streamHeaders);
+        if (stopped() || address == null) {
+          finish(address == null ? 'nein, Trailer nicht gefunden' : 'abgebrochen');
+          return true;
+        }
+        uri = address;
       }
       _answers[item.globalKey] = (at: DateTime.now(), client: client);
       // Beside the film: the server may have to work on them for a while.
@@ -635,7 +684,7 @@ class PlaybackPrewarmer {
       final outcome = await cache.warm((
         id: id,
         source: uri,
-        headers: client.streamHeaders,
+        headers: isTrailer ? const <String, String>{} : client.streamHeaders,
         position: inFile > Duration.zero ? inFile : Duration.zero,
         length: lengthMs == null ? null : Duration(milliseconds: lengthMs),
         small: _onTv,
@@ -653,7 +702,7 @@ class PlaybackPrewarmer {
         return false;
       }
       finish('fertig');
-      if (SparePlayer.rehearses) {
+      if (SparePlayer.rehearses && !isTrailer) {
         final versions = item.mediaVersions;
         final picture = versions != null && versionIndex < versions.length ? versions[versionIndex] : null;
         final colors = data.mediaInfo?.displayCriteria;
@@ -699,6 +748,7 @@ class _PrewarmTarget {
     this.preset = ShaderPreset.none,
     this.version,
     this.keepServerAnswer = false,
+    this.isTrailer = false,
   });
 
   final PlexClient client;
@@ -709,6 +759,9 @@ class _PrewarmTarget {
   /// The version to read; null for the one remembered for the item.
   final ResolvedMediaVersionPreference? version;
   final bool keepServerAnswer;
+
+  /// Read after all others.
+  final bool isTrailer;
 
   final Completer<void> _interruption = Completer<void>();
 
@@ -724,8 +777,15 @@ class _PrewarmTarget {
   bool covers(_PrewarmTarget other) =>
       item.globalKey == other.item.globalKey && (position - other.position).abs() < PlaybackPrewarmer._samePosition;
 
-  _PrewarmTarget again() =>
-      _PrewarmTarget(client, item, position, preset: preset, version: version, keepServerAnswer: keepServerAnswer);
+  _PrewarmTarget again() => _PrewarmTarget(
+    client,
+    item,
+    position,
+    preset: preset,
+    version: version,
+    keepServerAnswer: keepServerAnswer,
+    isTrailer: isTrailer,
+  );
 
   _PrewarmTarget following(ResolvedMediaVersionPreference version, {required bool keepServerAnswer}) =>
       _PrewarmTarget(client, item, position, preset: preset, version: version, keepServerAnswer: keepServerAnswer);

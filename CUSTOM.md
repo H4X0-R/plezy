@@ -421,6 +421,11 @@ Fernseher.
   Auswahl nehmen wird, und gibt sie `loadfile` als `aid` mit. Sonst startet mpv
   mit der Standardspur und richtet den Ton zweimal ein. Fehlt die Spur in der
   Datei, wählt mpv nach dem ersten Bild selbst.
+- **Erstes 4K-Bild ohne das zweite (Fernseher)**: mpv hält das erste Bild zurück,
+  bis auch das zweite decodiert ist, auf einem Fire TV oft 80 ms. Bei 4K und HDR
+  (`after-video`) geht die Datei deshalb mit `video-latency-hacks=yes` auf
+  (`firstPictureGoesAlone`), nach dem ersten Bild schaltet die App es ab. mpv
+  meldet das Bild dann nur mit „playback restart complete“.
 - **Untertitel beim Öffnen**: `expectedSubtitleTrackNumber` (gleiche Datei) gibt
   den gewählten Untertitel aus der Datei als `sid` mit. Erst danach gewählt,
   springt mpv 11 s zurück und liest dort noch einmal, außerhalb des
@@ -474,14 +479,31 @@ Fernseher.
   - Was Plex zur Datei sagte, gilt beim Start eines vorgewärmten Titels 30 statt
     5 Minuten (`acceptAnswerFor`), außer die App folgt der Spurwahl des Servers.
     Kommt die Karte wieder in den Fokus, fragt die App nach 2 Minuten neu
-    (Fernseher: 4).
+    (Fernseher: 4). Ist die Antwort älter (bis 12 Stunden), fragt der Start Plex,
+    wartet aber höchstens 1 s und nimmt sonst die alte
+    (`acceptOlderPlaybackDataWhenSlow`); mit schlafenden Platten brauchte Plex
+    9 s. Im Starttext: „Plex antwortet nicht“.
   - Bricht Plex eine Antwort mittendrin ab (kam vor, während ein Video lief), liest
     es nach kurzer Pause dort weiter, höchstens dreimal. Im Starttext:
     „…-mal abgerissen“.
   - Nur Plex im Heimnetz und Originalqualität, nicht über Mobilfunk, nicht bei
     Downloads. Dieselbe Datei frühestens nach 30 Minuten wieder, außer Datei
     oder Fortsetzen-Stelle haben sich geändert.
+  - Trailer: Sobald die Detailseite die Extras kennt, liest sie nach allem anderen
+    den Anfang des Trailers hinter dem Knopf (`addTrailer`). Er kommt vom Anbieter
+    im Internet, allein der Weg dorthin kostet eine Sekunde.
   - Beim Verlassen der Seite und beim Start eines Videos bricht es sofort ab.
+- **Trailer am Fernseher ohne Internet**: Plex hat die Trailer nicht selbst und
+  schickt den Player zum Anbieter (`video.internetvideoarchive.net`, von dort
+  weiter zu wechselnden Adressen). Der Fire TV darf nicht ins Internet, also
+  fragt die App Plex nach der Adresse (`lib/services/home_trailer.dart`) und
+  spielt sie über den Heimserver: `custom/server/trailer.py`, läuft in
+  `startzeiten.py` mit (Port 8098, `/trailer/iva/<Adresse in Base64>`). Es holt
+  nur, was gerade gebraucht wird, und speichert nichts. Angenommen werden nur
+  Adressen des Anbieters; Adresse und Token von Plex gehen nicht hin. Handy und
+  PC holen Trailer weiter selbst. Im Starttext: „Trailer: über den Heimserver“.
+- **Starts ohne Bild**: Wer nach 5 s oder später aufgibt, dessen Start geht auch
+  an die Startzeiten („Start fehlgeschlagen“), samt Player-Protokoll.
 
 ## Besetzung unter der Zeitleiste
 

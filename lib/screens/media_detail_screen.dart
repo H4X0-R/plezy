@@ -2353,7 +2353,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
             .toList();
       },
       markLoaded: () => _hasLoadedExtras = true,
-    );
+    ).then((_) => _prewarmTrailer());
   }
 
   /// Load related hubs (collections, similar, "more from" director/actor).

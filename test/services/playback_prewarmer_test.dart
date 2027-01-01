@@ -14,6 +14,7 @@ import 'package:plezy/media/media_item.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/services/playback_prewarmer.dart';
 import 'package:plezy/services/plex_api_cache.dart';
+import 'package:plezy/services/plex_client.dart';
 import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/utils/device_channel.dart';
 import 'package:plezy/utils/platform_detector.dart';
@@ -31,6 +32,8 @@ class _Server {
 
   static const size = 300 * 1024;
   final HttpServer files;
+
+  String title = 'Film';
 
   /// Films the server was asked about, one entry per request.
   final List<String> asked = [];
@@ -78,7 +81,7 @@ class _Server {
             {
               'ratingKey': film,
               'type': 'movie',
-              'title': 'Film $film',
+              'title': '$title $film',
               'Media': [
                 {
                   'id': 1,
@@ -271,6 +274,30 @@ void main() {
     await until(tester, () => isDone(episode) && isDone(first));
   });
 
+  testWidgets('the trailer comes last, and asking for the film again keeps it', (tester) async {
+    final context = await page(tester);
+    final first = film();
+    final episode = film();
+    final trailer = film();
+    server.holdData[first.id] = Completer<void>();
+    prewarmer.start(context, owner: 'detail', items: [first]);
+    await until(tester, () => server.read.contains(first.id));
+    prewarmer.addTrailer(context, owner: 'detail', trailer: trailer);
+    prewarmer.addTrailer(context, owner: 'another page', trailer: film());
+    prewarmer.start(context, owner: 'detail', items: [episode]);
+    server.holdData[first.id]!.complete();
+    await until(tester, () => isDone(trailer));
+    expect(isDone(episode), isTrue);
+    expect(server.asked, [first.id, episode.id, trailer.id]);
+  });
+
+  testWidgets('a trailer is read on its own when nothing else is left', (tester) async {
+    final context = await page(tester);
+    final trailer = film();
+    prewarmer.addTrailer(context, owner: 'detail', trailer: trailer);
+    await until(tester, () => isDone(trailer));
+  });
+
   testWidgets('what the server said when it was read ahead serves the start', (tester) async {
     final context = await page(tester);
     final item = film();
@@ -286,6 +313,68 @@ void main() {
     // Once only: a second try asks.
     await tester.runAsync(() => client.getVideoPlaybackData(item.id));
     expect(server.asked, hasLength(2));
+  });
+
+  group('an answer from hours ago', () {
+    late PlexClient client;
+
+    /// Reads a film ahead and lets [hours] pass.
+    Future<MediaItem> readAhead(WidgetTester tester, {required int hours}) async {
+      final context = await page(tester);
+      client = context.read<MultiServerProvider>().getPlexClientForServer(ServerId('server-1'))!;
+      final item = film();
+      prewarmer.start(context, owner: 'home', items: [item]);
+      await until(tester, () => isDone(item));
+      await tester.runAsync(() => db.customStatement('UPDATE api_cache SET cached_at = cached_at - ${hours * 3600}'));
+      prewarmer.debugAgeAnswers(Duration(hours: hours));
+      prewarmer.acceptAnswerFor(item);
+      return item;
+    }
+
+    /// Whether the start of [item] has its data while the server is silent.
+    Future<bool> startsWithoutAnswer(WidgetTester tester, MediaItem item) async {
+      final silence = server.holdAnswers[item.id] = Completer();
+      final started = await tester.runAsync(() async {
+        final data = client.getVideoPlaybackData(item.id);
+        final inTime = await Future.any([
+          data.then((data) => data.hasValidVideoUrl),
+          Future.delayed(const Duration(milliseconds: 1800), () => false),
+        ]);
+        silence.complete();
+        expect((await data).hasValidVideoUrl, isTrue);
+        return inTime;
+      });
+      return started!;
+    }
+
+    testWidgets('stands in for a server that does not answer, once', (tester) async {
+      final item = await readAhead(tester, hours: 2);
+      expect(await startsWithoutAnswer(tester, item), isTrue);
+      expect(server.asked, hasLength(2), reason: 'the server was asked all the same');
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.runAsync(() => db.customStatement('UPDATE api_cache SET cached_at = cached_at - 7200'));
+      expect(await startsWithoutAnswer(tester, item), isFalse, reason: 'a second try waits');
+    });
+
+    testWidgets('is not used when the server answers', (tester) async {
+      final item = await readAhead(tester, hours: 2);
+      server.title = 'New';
+      await tester.runAsync(() => client.getVideoPlaybackData(item.id));
+      expect(server.asked, hasLength(2));
+      final row = await tester.runAsync(() => db.customSelect('SELECT data FROM api_cache').getSingle());
+      expect(row!.data['data'], contains('New'));
+    });
+
+    testWidgets('is too old after half a day', (tester) async {
+      final item = await readAhead(tester, hours: 13);
+      expect(await startsWithoutAnswer(tester, item), isFalse);
+    });
+
+    testWidgets('does not count once the server decides about the tracks', (tester) async {
+      await SettingsService.instance.write(SettingsService.followServerTrackSelections, true);
+      final item = await readAhead(tester, hours: 2);
+      expect(await startsWithoutAnswer(tester, item), isFalse);
+    });
   });
 
   testWidgets('says when the file itself took its time', (tester) async {

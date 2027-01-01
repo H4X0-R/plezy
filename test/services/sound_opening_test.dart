@@ -25,12 +25,20 @@ void main() {
     expect(soundOpening(pictureFirst: false, video: uhd), 'no');
   });
 
+  test('the first picture goes out alone only where the sound waits for it', () {
+    expect(firstPictureGoesAlone('after-video'), isTrue);
+    for (final mode in ['yes', 'no', null]) {
+      expect(firstPictureGoesAlone(mode), isFalse, reason: '$mode');
+    }
+  });
+
   test('the TV build has its own player core, made for the AAR in use', () {
     final aar = File('custom/mpv-tv/aar.txt').readAsStringSync().trim();
     expect(File('mpv-build.lock.json').readAsStringSync(), contains(aar), reason: 'see custom/mpv-tv/LIESMICH.md');
     for (final abi in ['armeabi-v7a', 'arm64-v8a']) {
       final core = String.fromCharCodes(File('android/app/src/tv/jniLibs/$abi/libmpv.so').readAsBytesSync());
       expect(core.contains(soundOpeningOption), isTrue, reason: abi);
+      expect(core.contains(pictureLookaheadOption), isTrue, reason: abi);
       expect(File('android/app/src/main/jniLibs/$abi/libmpv.so').existsSync(), isFalse, reason: 'not for the phone');
     }
   });

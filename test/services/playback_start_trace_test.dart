@@ -88,6 +88,18 @@ void main() {
     expect(text, isNot(contains('volume')));
   });
 
+  test('a first picture that went out alone is only told by the finished start', () {
+    trace.begin('Start');
+    trace.finish();
+    trace.importPlayerLog(trace.run, """
+[   1.000][v][cplayer] Set property: log-file="x" -> 1
+[   1.250][v][cplayer] playback restart complete @ 60.000000, audio=syncing, video=playing
+[   2.500][v][cplayer] first video frame after restart shown
+""", setAt: Duration.zero);
+
+    expect(trace.facts, contains(('Bild sichtbar nach', '250 ms')));
+  });
+
   test('a Dolby output is heard later than it is started, and the report says so', () {
     final trace = PlaybackStartTrace.instance;
     trace.begin('Start', clock: Stopwatch()..start());

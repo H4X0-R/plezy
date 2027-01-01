@@ -25,6 +25,9 @@ class StartReportUpload {
   /// The last facts arrive about two seconds after the picture.
   static const _settle = Duration(seconds: 4);
 
+  /// Nobody gives up on a start earlier because of it.
+  static const _tooLong = Duration(seconds: 5);
+
   static final List<String> _waiting = [];
   static bool _sending = false;
 
@@ -45,8 +48,10 @@ class StartReportUpload {
     if (!PlaybackStartTrace.wantsPlayerLog || customBuildNumber <= 0) return;
     Timer(_settle, () {
       final trace = PlaybackStartTrace.instance;
-      // Another start has taken its place, or it was given up.
-      if (trace.run != run || trace.isRunning || trace.abandoned) return;
+      // Another start has taken its place, or it was given up. After a while
+      // that is a video that would not start, and worth knowing.
+      if (trace.run != run || trace.isRunning) return;
+      if (trace.abandoned && trace.total < _tooLong) return;
       _enqueue(
         trace.report(
           heading: heading(player: player, isTranscoding: isTranscoding),

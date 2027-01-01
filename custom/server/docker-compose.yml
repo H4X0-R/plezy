@@ -2,7 +2,7 @@
 # Netz wie Sonarr und Radarr, gleiches Laufwerk "nas"), dort unter "services:".
 # Die Programme liegen auf dem Server in /appdata/plezy/programme.
 #
-# plezy   8099 Updates, 8098 Startzeiten, 8097 Untertitel
+# plezy   8099 Updates, 8098 Startzeiten und Trailer, 8097 Untertitel
 # bazarr  6767 sucht Untertitel und legt sie neben das Video
 services:
   plezy:

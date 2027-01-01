@@ -147,6 +147,14 @@ extension _MediaDetailPlaybackTracksStatus on _MediaDetailScreenState {
     PlaybackPrewarmer.instance.start(context, owner: this, items: [item]);
   }
 
+  /// Custom fork: the trailer behind the button comes after that.
+  void _prewarmTrailer() {
+    if (widget.isOffline || !_canUseDetail || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    if (_getPrimaryTrailer() case final trailer?) {
+      PlaybackPrewarmer.instance.addTrailer(context, owner: this, trailer: trailer);
+    }
+  }
+
   /// Repaints the TV hero only when the scores are new for the episode it
   /// shows; a re-probe after a refresh returns the same scores.
   void _recordProbedRatings(String key, List<MediaRatingSource>? ratings) {

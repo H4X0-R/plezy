@@ -5,7 +5,17 @@ import '../media/media_display_criteria.dart';
 /// starting it holds up a Fire TV for 50 ms to a second.
 const soundOpeningOption = 'audio-open-async';
 
-/// Its value for the next file: `no` waits as mpv always did. Otherwise the
+/// mpv's option to do without the second picture. Normally the first decoded
+/// one waits for it, only to learn how long it lasts: measured at 80 to 190 ms
+/// on a Fire TV whenever the decoder hands them out one by one.
+const pictureLookaheadOption = 'video-latency-hacks';
+
+/// Whether the first picture goes out without the second. Only with
+/// `after-video`: mpv then no longer says when the picture is shown, and only
+/// there does its word of the finished start follow at once.
+bool firstPictureGoesAlone(String? soundOpeningMode) => soundOpeningMode == 'after-video';
+
+/// The value of [soundOpeningOption] for the next file: `no` waits as mpv always did. Otherwise the
 /// picture runs and the sound joins it: `yes` opens the output beside the
 /// decoder, `after-video` not until the first picture is there.
 String soundOpening({required bool pictureFirst, bool isLive = false, MediaDisplayCriteria? video}) {

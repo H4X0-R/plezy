@@ -307,6 +307,14 @@ class MpvPlayerCore private constructor(
     )
 
     /**
+     * Custom fork: how mpv says that the first picture is out. With
+     * `video-latency-hacks` only the second line comes, otherwise both in
+     * this order.
+     */
+    private val FIRST_PICTURE_LINES: List<String> =
+      listOf("first video frame after restart shown", "playback restart complete")
+
+    /**
      * mpv's builtin Lua scripts that nothing in the app reaches. The stats
      * overlay, the console, the selection menus, drag-to-pan, the `open`
      * prompt and the context menu answer key bindings and script messages,
@@ -1505,7 +1513,7 @@ class MpvPlayerCore private constructor(
 
   /** On mpv's delivery thread, so the lines asked for in between never burden the main one. */
   private fun isForPictureWatchOnly(msg: MpvEvent.LogMessage): Boolean {
-    if (watchingForPicture && msg.prefix == "cplayer" && msg.text.startsWith("first video frame after restart shown")) {
+    if (watchingForPicture && msg.prefix == "cplayer" && FIRST_PICTURE_LINES.any { msg.text.startsWith(it) }) {
       watchingForPicture = false
       scope.launch {
         delegate?.onEvent("picture-shown", null)

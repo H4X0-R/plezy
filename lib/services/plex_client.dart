@@ -2021,6 +2021,42 @@ class PlexClient
   /// try, after a failure, asks the server again.
   void acceptOlderPlaybackData(String ratingKey, Duration maxAge) => _olderPlaybackData[ratingKey] = maxAge;
 
+  /// Custom fork: items whose cached playback data may stand in, once, for a
+  /// server that does not answer at once, and how old it may be for that.
+  final Map<String, Duration> _standInPlaybackData = {};
+
+  /// How long the server has before the stand-in is taken. At home it answers
+  /// in some 30 ms; with its disks asleep it took 9 s.
+  static const playbackDataPatience = Duration(seconds: 1);
+
+  /// Lets the next [getVideoPlaybackData] of [ratingKey] take a cached answer
+  /// up to [maxAge] old if the server does not answer within
+  /// [playbackDataPatience]. A second try waits for the server.
+  void acceptOlderPlaybackDataWhenSlow(String ratingKey, Duration maxAge) => _standInPlaybackData[ratingKey] = maxAge;
+
+  /// The cached row of [ratingKey], if it is no older than [maxAge], has all
+  /// that playback needs and no other track was picked since.
+  Future<Map<String, dynamic>?> _usablePlaybackRow(String ratingKey, Duration maxAge) async {
+    final endpoint = '/library/metadata/$ratingKey';
+    final row = await cache.getIfFresh(ServerId(cacheServerId), endpoint, maxAge: maxAge);
+    if (row == null) return null;
+    try {
+      final metadataJson = _validatedPlaybackMetadataJson(row);
+      if (metadataJson == null || !_plexMetadataHasStreamDetail(metadataJson)) return null;
+      // Custom fork: another track was picked since, which opening the
+      // video again within minutes would not know.
+      final chosenAt = _streamsChosenIn(metadataJson);
+      final isCurrent =
+          chosenAt == null ||
+          await cache.getIfFresh(ServerId(cacheServerId), endpoint, maxAge: DateTime.now().difference(chosenAt)) !=
+              null;
+      return isCurrent ? metadataJson : null;
+    } on FormatException {
+      // Malformed cached row: the next network fetch overwrites it.
+      return null;
+    }
+  }
+
   Future<PlexVideoPlaybackData> getVideoPlaybackData(
     String ratingKey, {
     int mediaIndex = 0,
@@ -2038,34 +2074,29 @@ class PlexClient
     // row without includeStreams/checkFiles), or shape failure falls through
     // to the network-first fetch below unchanged.
     final maxAge = _olderPlaybackData.remove(ratingKey) ?? playbackMetadataCacheFreshness;
-    if (!forceRefresh) {
-      final endpoint = '/library/metadata/$ratingKey';
-      final freshRow = await cache.getIfFresh(ServerId(cacheServerId), endpoint, maxAge: maxAge);
-      if (freshRow != null) {
-        try {
-          final cachedMetadataJson = _validatedPlaybackMetadataJson(freshRow);
-          // Custom fork: another track was picked since, which opening the
-          // video again within minutes would not know.
-          final chosenAt = cachedMetadataJson == null ? null : _streamsChosenIn(cachedMetadataJson);
-          final isCurrent =
-              chosenAt == null ||
-              await cache.getIfFresh(ServerId(cacheServerId), endpoint, maxAge: DateTime.now().difference(chosenAt)) !=
-                  null;
-          if (isCurrent && cachedMetadataJson != null && _plexMetadataHasStreamDetail(cachedMetadataJson)) {
-            return parseVideoPlaybackDataFromJson(
-              cachedMetadataJson,
-              mediaIndex: mediaIndex,
-              selectedMediaSourceId: selectedMediaSourceId,
-              preferredVersionSignature: preferredVersionSignature,
-              position: position,
-            );
-          }
-        } on FormatException {
-          // Malformed cached row: the network fetch below overwrites it.
-        }
+    final standInAge = forceRefresh ? null : _standInPlaybackData.remove(ratingKey);
+    PlexVideoPlaybackData parse(Map<String, dynamic>? metadataJson) => parseVideoPlaybackDataFromJson(
+      metadataJson,
+      mediaIndex: mediaIndex,
+      selectedMediaSourceId: selectedMediaSourceId,
+      preferredVersionSignature: preferredVersionSignature,
+      position: position,
+    );
+    // Null for a row that does not do: the server is asked, and its answer
+    // overwrites the row.
+    Future<PlexVideoPlaybackData?> cached(Duration maxAge) async {
+      final row = await _usablePlaybackRow(ratingKey, maxAge);
+      try {
+        return row == null ? null : parse(row);
+      } on FormatException {
+        return null;
       }
     }
-    final data = await fetchWithCacheFallback<Map<String, dynamic>>(
+
+    if (!forceRefresh) {
+      if (await cached(maxAge) case final fresh?) return fresh;
+    }
+    final answer = fetchWithCacheFallback<Map<String, dynamic>>(
       cacheKey: '/library/metadata/$ratingKey',
       // checkFiles=1 populates Part.accessible/exists so we can skip
       // deleted-but-still-indexed versions before play.
@@ -2076,14 +2107,22 @@ class PlexClient
       parseCache: (cached) => cached as Map<String, dynamic>?,
       parseResponse: (response) => response.data as Map<String, dynamic>?,
     );
-    final metadataJson = _validatedPlaybackMetadataJson(data);
-    return parseVideoPlaybackDataFromJson(
-      metadataJson,
-      mediaIndex: mediaIndex,
-      selectedMediaSourceId: selectedMediaSourceId,
-      preferredVersionSignature: preferredVersionSignature,
-      position: position,
-    );
+    if (standInAge != null) {
+      var answered = false;
+      // An error counts as an answer and surfaces below.
+      final settled = answer.then<void>((_) => answered = true, onError: (Object _) => answered = true);
+      await Future.any([settled, Future<void>.delayed(playbackDataPatience)]);
+      if (!answered) {
+        final standIn = await cached(standInAge);
+        if (standIn != null && !answered) {
+          // The server's answer still goes into the cache when it comes.
+          appLogger.i('Plex does not answer, item $ratingKey starts with what it said before');
+          PlaybackStartTrace.instance.note('Plex antwortet nicht', 'mit der letzten Antwort gestartet');
+          return standIn;
+        }
+      }
+    }
+    return parse(_validatedPlaybackMetadataJson(await answer));
   }
 
   /// Get file information for a media item.

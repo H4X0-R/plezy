@@ -944,6 +944,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     int? subtitleTrack,
     // What soundOpening said for this file; null leaves the option alone.
     String? soundOpeningMode,
+    bool firstPictureAlone = false,
     required bool Function() shouldContinue,
     void Function()? onOpening,
     void Function()? onOpened,
@@ -1018,6 +1019,19 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     );
     if (!shouldContinue()) return const _MediaOpenResult(didOpen: false);
 
+    // Custom fork: a TV without internet gets its trailers from the home server,
+    // which is not to see what is meant for Plex.
+    final trailer = Uri.tryParse(videoUrl);
+    if (trailer != null && !isLocalMedia && !isTranscoding && HomeTrailer.isNeededFor(trailer)) {
+      final address = await HomeTrailer.addressFor(trailer, headers: headers);
+      if (!shouldContinue()) return const _MediaOpenResult(didOpen: false);
+      trace.note('Trailer', address == null ? 'nicht über den Heimserver' : 'über den Heimserver');
+      if (address != null) {
+        videoUrl = address.toString();
+        headers = const {};
+      }
+    }
+
     // Custom fork: from memory as far as it was read ahead.
     final openUrl = player is PlayerNative && !isLocalMedia && !isTranscoding && !widget.isLive
         ? await _startCacheUrl(videoUrl, outcome: outcome, run: run)
@@ -1083,6 +1097,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
           timelineDuration: timing.timelineDuration,
           timelineOffset: timing.timelineOffset,
           startAtKeyframe: startAtKeyframe,
+          firstPictureAlone: firstPictureAlone,
           audioTrack: audioTrack,
           subtitleTrack: subtitleTrack,
           subtitleCopies: subtitleCopies,
@@ -1134,6 +1149,11 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     // open, so it runs ahead of everything else waiting for the first frame.
     if (startAtKeyframe && player is PlayerNative) {
       unawaited(outcome.firstFrame.then((_) => _restoreExactSeeking(player)));
+    }
+
+    // Custom fork: looking one picture ahead is what keeps the running video even.
+    if (firstPictureAlone && player is PlayerNative) {
+      unawaited(outcome.firstFrame.then((_) => _restorePictureLookahead(player)));
     }
 
     // Custom fork: mpv plays without sound when the file lacks the track it was
@@ -1413,6 +1433,14 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     }
   }
 
+  Future<void> _restorePictureLookahead(Player player) async {
+    try {
+      await player.setProperty(pictureLookaheadOption, 'no');
+    } catch (e) {
+      appLogger.w('Picture lookahead not restored after the start', error: e);
+    }
+  }
+
   /// Shared orchestration for opening a resolved source on the live player:
   /// pre-open frame-rate negotiation → per-item frame-rate reset → GL
   /// color-transfer hint → startup-gate arming → external-subtitle planning →
@@ -1586,6 +1614,13 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
         plan: frameRatePlan,
         outcome: outcome,
       );
+      final soundOpeningMode = !SparePlayer.onTv || _appliedCustomMpvConfig.containsKey(soundOpeningOption)
+          ? null
+          : soundOpening(
+              pictureFirst: settingsService.read(SettingsService.pictureBeforeSound),
+              isLive: widget.isLive,
+              video: result.isTranscoding ? null : displayCriteria,
+            );
       final openResult = await _openMediaOnPlayer(
         player: currentPlayer,
         settingsService: settingsService,
@@ -1619,13 +1654,9 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
                 _appliedCustomMpvConfig.containsKey('sid')
             ? null
             : expectedSubtitleTrackNumber(result.mediaInfo, openSubtitleSelection.primarySourceStreamId),
-        soundOpeningMode: !SparePlayer.onTv || _appliedCustomMpvConfig.containsKey(soundOpeningOption)
-            ? null
-            : soundOpening(
-                pictureFirst: settingsService.read(SettingsService.pictureBeforeSound),
-                isLive: widget.isLive,
-                video: result.isTranscoding ? null : displayCriteria,
-              ),
+        soundOpeningMode: soundOpeningMode,
+        firstPictureAlone:
+            firstPictureGoesAlone(soundOpeningMode) && !_appliedCustomMpvConfig.containsKey(pictureLookaheadOption),
         shouldContinue: isCurrent,
         onOpening: onOpening,
         onOpened: onOpened,

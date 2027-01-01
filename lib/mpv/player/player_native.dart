@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../../models/audio_channel_limit.dart';
 import '../../services/settings_service.dart';
 import '../../services/playback_start_trace.dart';
+import '../../services/sound_opening.dart';
 import '../../utils/app_logger.dart';
 import '../models.dart';
 import 'audio_rendering_mode.dart';
@@ -396,6 +397,10 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
   /// another one later works as ever. [subtitleTrack] is the same for a subtitle
   /// in the file, which starts without one otherwise.
   ///
+  /// [firstPictureAlone] shows the first picture as soon as it is decoded; mpv
+  /// otherwise holds it until the second one is there too. It stays with this
+  /// file until [pictureLookaheadOption] is written.
+  ///
   /// [subtitleCopies] names the files on this device that hold the same as the
   /// addresses of [externalSubtitles]. The tracks keep their address.
   @override
@@ -408,6 +413,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
     Duration timelineOffset = Duration.zero,
     bool startLivePlaylistFromBeginning = false,
     bool startAtKeyframe = false,
+    bool firstPictureAlone = false,
     int? audioTrack,
     int? subtitleTrack,
     Map<String, String> subtitleCopies = const {},
@@ -448,6 +454,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
         externalSubtitles: externalSubtitles,
         startLivePlaylistFromBeginning: startLivePlaylistFromBeginning,
         startAtKeyframe: startAtKeyframe,
+        firstPictureAlone: firstPictureAlone,
         audioTrack: audioTrack,
         subtitleTrack: subtitleTrack,
         subtitleCopies: subtitleCopies,
@@ -491,6 +498,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
     required List<SubtitleTrack>? externalSubtitles,
     required bool startLivePlaylistFromBeginning,
     required bool startAtKeyframe,
+    required bool firstPictureAlone,
     required int? audioTrack,
     required int? subtitleTrack,
     required Map<String, String> subtitleCopies,
@@ -601,6 +609,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
       if (isLive && startLivePlaylistFromBeginning) 'demuxer-lavf-o-append=live_start_index=0',
       // Custom fork: file-local like the rest, so no later file inherits it.
       if (startAtKeyframe && startPosition.inSeconds > 0) 'hr-seek=no',
+      if (firstPictureAlone) '$pictureLookaheadOption=yes',
       if (audioTrack != null) 'aid=$audioTrack',
       // A live stream arrives at 1x, so mpv's defaults — start at the first
       // decodable frame, leave a stall once 1 s is buffered — ride the live

@@ -3,6 +3,11 @@ import html, os, re, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 from urllib.parse import parse_qs, urlparse
+try:
+    import trailer
+except Exception as e:  # Die Startzeiten gehen auch ohne.
+    print("Trailer aus:", e, flush=True)
+    trailer = None
 
 DATA = os.environ.get("DATA", "/data")
 ALL = os.path.join(DATA, "startzeiten.txt")
@@ -84,6 +89,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlparse(self.path)
+        if trailer and url.path.startswith("/trailer/"):
+            return trailer.serve(self)
         query = parse_qs(url.query)
         device = query.get("geraet", [""])[0]
         device = device if device in ("tv", "phone", "windows") else ""

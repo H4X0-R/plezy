@@ -255,7 +255,10 @@ class PlaybackStartTrace extends ChangeNotifier {
       }
       if (line.prefix == 'cplayer') {
         // Only the first of each: they come again with a seek.
-        if (picture == null && line.text.startsWith('first video frame after restart shown')) {
+        // With `video-latency-hacks` mpv only says the second.
+        if (picture == null &&
+            (line.text.startsWith('first video frame after restart shown') ||
+                line.text.startsWith('playback restart complete'))) {
           picture = at(line.micros);
         }
         if (sound == null && line.text.startsWith('audio ready')) sound = at(line.micros);

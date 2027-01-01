@@ -931,6 +931,11 @@ void main() {
             calls.clear();
             await player.open(Media('https://example.test/movie.mkv'), subtitleTrack: 3);
             expect(_loadfileArgs(calls).last, 'sid=3,secondary-sid=no');
+
+            // Custom fork: 4K on a TV does not hold the first picture back.
+            calls.clear();
+            await player.open(Media('https://example.test/movie.mkv'), firstPictureAlone: true);
+            expect(_loadfileArgs(calls).last, 'sid=no,secondary-sid=no,video-latency-hacks=yes');
           } finally {
             await player.dispose();
           }
