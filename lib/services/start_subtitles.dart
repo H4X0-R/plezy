@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
@@ -28,6 +29,9 @@ class StartSubtitles {
   /// Text only: mpv finds the second file of a pair by its address.
   static const _codecs = {'srt', 'subrip', 'ass', 'ssa', 'vtt', 'webvtt'};
 
+  /// Whether [fetch] would fetch a file of this kind.
+  static bool takes(String? codec) => _codecs.contains(codec?.toLowerCase());
+
   /// Address → copy. Oldest first.
   final Map<String, ({String path, DateTime at})> _files = {};
   final Set<String> _running = {};
@@ -41,7 +45,7 @@ class StartSubtitles {
     required Future<void> Function(String url, String path) download,
   }) => Future.wait([
     for (final (:url, :codec) in subtitles.take(maxPerVideo))
-      if (_codecs.contains(codec?.toLowerCase()) && pathOf(url) == null && _running.add(url))
+      if (takes(codec) && pathOf(url) == null && _running.add(url))
         _fetch(url, codec, download).whenComplete(() => _running.remove(url)),
   ]);
 
@@ -77,6 +81,14 @@ class StartSubtitles {
 
   /// The player could not start with them.
   void forget(Iterable<String> urls) => urls.forEach(_files.remove);
+
+  /// Forgets everything, as a fresh app would.
+  @visibleForTesting
+  void resetForTesting() {
+    _files.clear();
+    _running.clear();
+    _ready = null;
+  }
 
   static Future<Directory> _emptyFolder() async {
     final folder = Directory(path.join((await getTemporaryDirectory()).path, _folder));

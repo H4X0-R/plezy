@@ -870,6 +870,49 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     await Future.wait(writes);
   }
 
+  /// Custom fork: whether [track] is a text file on the Plex server, which
+  /// [_addLateSubtitles] can fetch.
+  bool _canJoinLate(SubtitleTrack track) {
+    final scheme = Uri.tryParse(track.uri ?? '')?.scheme;
+    return (scheme == 'http' || scheme == 'https') &&
+        !track.isContainer &&
+        StartSubtitles.takes(track.codec) &&
+        _currentMetadata.backend == MediaBackend.plex &&
+        _currentMetadata.serverId != null;
+  }
+
+  /// Custom fork: fetches [late] while the video opens and hands them to the
+  /// player once its picture is there. [TrackManager] selects the one wanted as
+  /// soon as it shows up among the tracks.
+  Future<void> _addLateSubtitles(
+    Player player,
+    List<SubtitleTrack> late, {
+    required PlaybackOpenOutcome outcome,
+    required int run,
+  }) async {
+    final subtitles = PlaybackPrewarmer.instance.subtitles;
+    final generation = _transitionGate.generation;
+    final clock = Stopwatch()..start();
+    try {
+      final client = context.getPlexClientForServer(ServerId(_currentMetadata.serverId!));
+      final fetched = subtitles.fetch([
+        for (final track in late) (url: track.uri!, codec: track.codec),
+      ], download: client.downloadExternalSubtitle);
+      final shown = await outcome.firstFrame;
+      await fetched;
+      for (final track in late) {
+        if (!shown || !_isCurrentPlaybackGeneration(generation, player)) return;
+        // The player fetches itself what the app could not.
+        final path = subtitles.pathOf(track.uri!) ?? track.uri!;
+        final added = await (player as RunningSubtitlePlayer).addSubtitleToRunningVideo(track, path: path);
+        if (!added) appLogger.w('A subtitle did not join the started video');
+      }
+      PlaybackStartTrace.instance.noteOf(run, 'Untertitel nachgeladen', 'nach ${clock.elapsedMilliseconds} ms');
+    } catch (e) {
+      appLogger.w('Subtitles not added to the started video', error: e);
+    }
+  }
+
   /// Open [videoUrl] on [player]: stream tuning → open → native subtitle style.
   ///
   /// [shouldContinue] is re-checked between the awaits so stale generations
@@ -896,6 +939,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     List<SubtitleTrack>? externalSubtitlesAtOpen,
     bool startAtKeyframe = false,
     int? audioTrack,
+    int? subtitleTrack,
     // What soundOpening said for this file; null leaves the option alone.
     String? soundOpeningMode,
     required bool Function() shouldContinue,
@@ -981,8 +1025,27 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     final subtitles = PlaybackPrewarmer.instance.subtitles;
     final subtitleUrls = [for (final track in externalSubtitlesAtOpen ?? const <SubtitleTrack>[]) ?track.uri];
     final subtitleCopies = player is PlayerNative ? subtitles.pathsOf(subtitleUrls) : const <String, String>{};
+    // The others join the running video: mpv would fetch them one by one before
+    // it starts. Until they are there no track is chosen, so the sound has to be
+    // settled without that.
+    final lateSubtitles = [
+      if (player is RunningSubtitlePlayer && audioTrack != null && !isLocalMedia && !isTranscoding && !widget.isLive)
+        for (final track in externalSubtitlesAtOpen ?? const <SubtitleTrack>[])
+          if (!subtitleCopies.containsKey(track.uri) && _canJoinLate(track)) track,
+    ];
+    if (lateSubtitles.isNotEmpty) {
+      externalSubtitlesAtOpen = [
+        for (final track in externalSubtitlesAtOpen!)
+          if (!lateSubtitles.contains(track)) track,
+      ];
+      unawaited(_addLateSubtitles(player, lateSubtitles, outcome: outcome, run: run));
+    }
     if (subtitleUrls.isNotEmpty) {
-      trace.note('Untertitel vorgeladen', '${subtitleCopies.length} von ${subtitleUrls.length}');
+      trace.note(
+        'Untertitel vorgeladen',
+        '${subtitleCopies.length} von ${subtitleUrls.length}'
+            '${lateSubtitles.isEmpty ? '' : ', ${lateSubtitles.length} nach dem ersten Bild'}',
+      );
     }
     if (subtitleCopies.isNotEmpty) {
       unawaited(
@@ -1018,6 +1081,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
           timelineOffset: timing.timelineOffset,
           startAtKeyframe: startAtKeyframe,
           audioTrack: audioTrack,
+          subtitleTrack: subtitleTrack,
           subtitleCopies: subtitleCopies,
         );
       }
@@ -1546,6 +1610,12 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
                 preferred: preferredAudioTrack,
                 profile: getProfileSettings(),
               ),
+        subtitleTrack:
+            result.isTranscoding ||
+                openSubtitleSelection.primarySidecar != null ||
+                _appliedCustomMpvConfig.containsKey('sid')
+            ? null
+            : expectedSubtitleTrackNumber(result.mediaInfo, openSubtitleSelection.primarySourceStreamId),
         soundOpeningMode: !SparePlayer.onTv || _appliedCustomMpvConfig.containsKey(soundOpeningOption)
             ? null
             : soundOpening(

@@ -926,6 +926,11 @@ void main() {
               'sub-files=${_fixedLengthPathList(['/cache/0.srt', french])},sid=no,secondary-sid=no',
             );
             expect(_commandCalls(calls, 'sub-add'), isEmpty);
+
+            // Custom fork: the page knows which subtitle of the file it is.
+            calls.clear();
+            await player.open(Media('https://example.test/movie.mkv'), subtitleTrack: 3);
+            expect(_loadfileArgs(calls).last, 'sid=3,secondary-sid=no');
           } finally {
             await player.dispose();
           }

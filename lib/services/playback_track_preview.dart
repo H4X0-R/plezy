@@ -90,6 +90,22 @@ int? expectedAudioTrackNumber(
   return 1 + embedded.where((row) => row.index! < chosen.index!).length;
 }
 
+/// Custom fork: the number the player will give the subtitle [sourceStreamId] of
+/// [source], so it can open the file with it at once. Null for one in a file of
+/// its own, and when the source does not say enough to be sure.
+int? expectedSubtitleTrackNumber(MediaSourceInfo? source, int? sourceStreamId) {
+  if (source == null || sourceStreamId == null) return null;
+  final embedded = [
+    for (final row in source.subtitleTracks)
+      if (!row.isExternal) row,
+  ];
+  if (embedded.any((row) => row.index == null)) return null;
+  for (final chosen in embedded) {
+    if (chosen.id == sourceStreamId) return 1 + embedded.where((row) => row.index! < chosen.index!).length;
+  }
+  return null;
+}
+
 int? _sourceIdOf(String trackId) {
   const prefix = 'source:';
   return trackId.startsWith(prefix) ? int.tryParse(trackId.substring(prefix.length)) : null;

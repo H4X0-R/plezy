@@ -393,7 +393,8 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
   /// included, until `hr-seek` is written.
   ///
   /// [audioTrack] is mpv's number of the audio track to begin with. Selecting
-  /// another one later works as ever.
+  /// another one later works as ever. [subtitleTrack] is the same for a subtitle
+  /// in the file, which starts without one otherwise.
   ///
   /// [subtitleCopies] names the files on this device that hold the same as the
   /// addresses of [externalSubtitles]. The tracks keep their address.
@@ -408,6 +409,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
     bool startLivePlaylistFromBeginning = false,
     bool startAtKeyframe = false,
     int? audioTrack,
+    int? subtitleTrack,
     Map<String, String> subtitleCopies = const {},
   }) async {
     if (_nativeCoreUnavailable) return null;
@@ -447,6 +449,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
         startLivePlaylistFromBeginning: startLivePlaylistFromBeginning,
         startAtKeyframe: startAtKeyframe,
         audioTrack: audioTrack,
+        subtitleTrack: subtitleTrack,
         subtitleCopies: subtitleCopies,
       );
     } catch (_) {
@@ -489,6 +492,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
     required bool startLivePlaylistFromBeginning,
     required bool startAtKeyframe,
     required int? audioTrack,
+    required int? subtitleTrack,
     required Map<String, String> subtitleCopies,
   }) async {
     // Rebuild the header list via `change-list` items — a plain
@@ -586,7 +590,10 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
       // deselects its subtitle, and the track-list update that follows
       // re-seeded the previous item's tracks over the list this open had
       // already cleared (#2323).
-      'sid=no',
+      // Custom fork: unless the page knows that decision already. Selected later,
+      // the track sends mpv back 11 s to read the file again from there, and the
+      // video starts that much too early.
+      'sid=${subtitleTrack ?? 'no'}',
       'secondary-sid=no',
       // A server-positioned live playlist already starts at the requested
       // offset. FFmpeg's default (-3) can skip much of it before decoding.

@@ -26,6 +26,7 @@ import 'package:plezy/services/music/music_playback_service.dart';
 import 'package:plezy/services/offline_watch_sync_service.dart';
 import 'package:plezy/services/playback_coordinator.dart';
 import 'package:plezy/services/playback_initialization_types.dart';
+import 'package:plezy/services/playback_prewarmer.dart';
 import 'package:plezy/services/playback_subtitle_resolver.dart';
 import 'package:plezy/services/plex_client.dart';
 import 'package:plezy/services/settings_service.dart';
@@ -91,6 +92,7 @@ void main() {
     required _Client client,
     MediaSubtitleTrack? added,
     Future<void> Function(VideoPlayerScreenState state)? afterwards,
+    Future<void> Function()? onlyOpened,
   }) async {
     final multi = testMultiServer(clients: [client]);
     final offlineWatch = OfflineWatchSyncService(database: db, serverManager: multi.manager);
@@ -150,6 +152,13 @@ void main() {
         );
         expect(opened, PlaybackSourceChangeOutcome.applied);
         expect(player.opens, 1);
+        if (onlyOpened != null) {
+          outcome = opened;
+          await onlyOpened();
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          return;
+        }
         expect(DeviceSubtitles.choice, isNull, reason: 'only a pick of the viewer is remembered');
         client.selected.clear();
         player.selectedSubtitles.clear();
@@ -261,6 +270,48 @@ void main() {
     expect(client.selected, isEmpty);
   });
 
+  group('a file that was not fetched ahead', () {
+    final wanted = _row(8, 'Deutsch (SRT)', selected: true);
+    final audio = MediaAudioTrack(id: 1, index: 1, languageCode: 'deu', selected: true);
+
+    Future<void> opens(WidgetTester tester, _AddingPlayer player, _Client client) => run(
+      tester,
+      player: player,
+      client: client..rows = [wanted],
+      onlyOpened: () async {
+        for (var i = 0; i < 200 && player.addedPaths.isEmpty; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+        }
+      },
+    );
+
+    setUp(() => PlaybackPrewarmer.instance.subtitles.resetForTesting());
+
+    testWidgets('does not hold up the start and joins the running video', (tester) async {
+      final player = _AddingPlayer();
+      final client = _Client(audio: [audio]);
+      await opens(tester, player, client);
+      expect(player.openedWith, isEmpty);
+      expect(client.downloads, [_address(wanted)]);
+      expect(player.addedTexts, ['text of ${wanted.key}']);
+    });
+
+    testWidgets('is left to the player when the app cannot fetch it', (tester) async {
+      final player = _AddingPlayer();
+      await opens(tester, player, _Client(audio: [audio], failsDownload: true));
+      expect(player.openedWith, isEmpty);
+      expect(player.addedPaths, [_address(wanted)]);
+    });
+
+    testWidgets('opens with the video while the sound is not settled', (tester) async {
+      final player = _AddingPlayer();
+      await opens(tester, player, _Client());
+      expect(player.openedWith, [_address(wanted)]);
+      expect(player.addedPaths, isEmpty);
+    });
+  });
+
   testWidgets('leaves a transcode to the server', (tester) async {
     final player = _AddingPlayer();
     final client = _Client(isTranscoding: true);
@@ -270,12 +321,12 @@ void main() {
   });
 }
 
-MediaSubtitleTrack _row(int id, String title) => MediaSubtitleTrack(
+MediaSubtitleTrack _row(int id, String title, {bool selected = false}) => MediaSubtitleTrack(
   id: id,
   codec: 'srt',
   languageCode: 'deu',
   displayTitle: title,
-  selected: false,
+  selected: selected,
   forced: false,
   key: '/library/streams/$id',
 );
@@ -286,6 +337,7 @@ class _Player extends FakeSyncPlayer {
   _Player() : super(playing: true, position: const Duration(seconds: 14), duration: const Duration(minutes: 40));
 
   int opens = 0;
+  List<String?> openedWith = const [];
   Tracks tracks = const Tracks();
   final selectedSubtitles = <String>[];
 
@@ -320,6 +372,7 @@ class _Player extends FakeSyncPlayer {
     Duration timelineOffset = Duration.zero,
   }) async {
     opens++;
+    openedWith = [for (final subtitle in externalSubtitles ?? const <SubtitleTrack>[]) subtitle.uri];
     tracks = Tracks(
       subtitle: [
         const SubtitleTrack(id: '1', language: 'eng', codec: 'pgs'),
@@ -346,13 +399,51 @@ class _AddingPlayer extends _Player implements RunningSubtitlePlayer {
   _AddingPlayer({this.takesFiles = true});
 
   final bool takesFiles;
+  final _silent = StreamController<void>.broadcast();
+
+  /// The fake's own say at once that the player is gone.
+  @override
+  PlayerStreams get streams {
+    final base = super.streams;
+    return PlayerStreams(
+      playing: base.playing,
+      completed: base.completed,
+      buffering: base.buffering,
+      position: base.position,
+      duration: base.duration,
+      seekable: base.seekable,
+      buffer: base.buffer,
+      volume: base.volume,
+      rate: base.rate,
+      tracks: base.tracks,
+      track: base.track,
+      log: base.log,
+      error: base.error,
+      audioDevice: base.audioDevice,
+      audioDevices: base.audioDevices,
+      bufferRanges: base.bufferRanges,
+      playbackRestart: base.playbackRestart,
+      fileStarted: base.fileStarted,
+      primaryMediaReady: _silent.stream,
+      fileLoaded: _silent.stream,
+      fileLoadFailed: _silent.stream,
+      backendSwitched: base.backendSwitched,
+    );
+  }
+
+  @override
+  Future<void> dispose({bool preserveDisplayMode = false}) async {
+    unawaited(_silent.close());
+    await super.dispose(preserveDisplayMode: preserveDisplayMode);
+  }
+
   final addedPaths = <String>[];
   final addedTexts = <String>[];
 
   @override
   Future<bool> addSubtitleToRunningVideo(SubtitleTrack subtitle, {required String path}) async {
     addedPaths.add(path);
-    addedTexts.add(File(path).readAsStringSync());
+    if (File(path).existsSync()) addedTexts.add(File(path).readAsStringSync());
     if (!takesFiles) return false;
     tracks = tracks.copyWith(
       subtitle: [
@@ -365,7 +456,9 @@ class _AddingPlayer extends _Player implements RunningSubtitlePlayer {
 }
 
 class _Client with PlaybackReportRecorder implements PlexClient {
-  _Client({this.failsDownload = false, this.isTranscoding = false});
+  _Client({this.failsDownload = false, this.isTranscoding = false, this.audio = const []});
+
+  final List<MediaAudioTrack> audio;
 
   /// The external files the server knows by now.
   List<MediaSubtitleTrack> rows = const [];
@@ -423,7 +516,7 @@ class _Client with PlaybackReportRecorder implements PlexClient {
       isTranscoding: isTranscoding,
       mediaInfo: MediaSourceInfo(
         videoUrl: 'https://example.invalid/film',
-        audioTracks: const [],
+        audioTracks: audio,
         subtitleTracks: [
           MediaSubtitleTrack(id: 7, codec: 'pgs', languageCode: 'eng', selected: false, forced: false),
           ...rows,

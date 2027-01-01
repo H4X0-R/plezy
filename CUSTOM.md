@@ -421,6 +421,15 @@ Fernseher.
   Auswahl nehmen wird, und gibt sie `loadfile` als `aid` mit. Sonst startet mpv
   mit der Standardspur und richtet den Ton zweimal ein. Fehlt die Spur in der
   Datei, wählt mpv nach dem ersten Bild selbst.
+- **Untertitel beim Öffnen**: `expectedSubtitleTrackNumber` (gleiche Datei) gibt
+  den gewählten Untertitel aus der Datei als `sid` mit. Erst danach gewählt,
+  springt mpv 11 s zurück und liest dort noch einmal, außerhalb des
+  Vorgewärmten; das Video begann dadurch 5 bis 13 s zu früh. Liegt die Zahl
+  falsch, berichtigt `TrackManager` sie wie bisher.
+- **Untertitel nach dem ersten Bild (mpv, Plex)**: Textdateien neben dem Video,
+  die nicht vorgeladen sind, holt die App während des Öffnens und gibt sie dem
+  laufenden Player (`_addLateSubtitles`). Nur, wenn die Tonspur schon feststeht.
+  Im Starttext: „0 von 1, 1 nach dem ersten Bild“, „Untertitel nachgeladen“.
 - **mpv-Skripte aus (Windows, Linux)**: Konsole, Statistik und Menüs von mpv
   werden nicht mehr geladen (`shared/mpv/mpv_player_common.h`), wie auf Android.
 - **Vorwärmen (alle Geräte)**: `lib/services/playback_prewarmer.dart` liest die

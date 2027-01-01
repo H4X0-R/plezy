@@ -258,4 +258,26 @@ void main() {
       expect(expectedAudioTrackNumber(plexEpisode, null), isNull);
     });
   });
+
+  group('expectedSubtitleTrackNumber', () {
+    MediaSourceInfo source(List<MediaSubtitleTrack> rows) =>
+        MediaSourceInfo(videoUrl: '', audioTracks: const [], subtitleTracks: rows, chapters: const []);
+    MediaSubtitleTrack row(int id, int? index, {String? key}) =>
+        MediaSubtitleTrack(id: id, index: index, selected: false, forced: false, key: key);
+
+    test('counts the subtitles in the file in container order, without the files next to it', () {
+      final info = source([row(30, 6), row(10, null, key: '/library/streams/10'), row(20, 4), row(25, 5)]);
+      expect(expectedSubtitleTrackNumber(info, 20), 1);
+      expect(expectedSubtitleTrackNumber(info, 25), 2);
+      expect(expectedSubtitleTrackNumber(info, 30), 3);
+    });
+
+    test('says nothing where it would be a guess', () {
+      expect(expectedSubtitleTrackNumber(source([row(1, 3), row(2, null)]), 1), isNull);
+      expect(expectedSubtitleTrackNumber(source([row(1, null, key: '/library/streams/1')]), 1), isNull);
+      expect(expectedSubtitleTrackNumber(source([row(1, 3)]), 9), isNull);
+      expect(expectedSubtitleTrackNumber(source([row(1, 3)]), null), isNull);
+      expect(expectedSubtitleTrackNumber(null, 1), isNull);
+    });
+  });
 }
