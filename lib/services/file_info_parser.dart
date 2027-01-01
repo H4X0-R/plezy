@@ -2,6 +2,7 @@ import '../media/media_file_info.dart';
 import '../media/media_source_info.dart';
 import '../media/media_version.dart' show bitrateKbpsFromBps;
 import '../utils/json_utils.dart';
+import '../utils/subtitle_forced_semantics.dart';
 import 'plex_constants.dart';
 
 /// Backend-agnostic stream-array walker. Plex and Jellyfin both express the
@@ -82,6 +83,10 @@ abstract class FileInfoStreamReader {
   /// Build a neutral [MediaSubtitleTrack] from a backend-specific subtitle
   /// entry. See [autoIndex] note on [toAudioTrack].
   MediaSubtitleTrack toSubtitleTrack(Map<String, dynamic> stream, int autoIndex);
+
+  /// Custom fork: whether the file turns this subtitle [stream] on by default,
+  /// for [unmarkedForcedIndex]. Plex only.
+  bool isDefaultSubtitle(Map<String, dynamic> stream) => false;
 }
 
 typedef MalformedStreamHandler = void Function(Object error, StackTrace stackTrace, Map<String, dynamic> stream);
@@ -98,6 +103,7 @@ FileInfoStreams walkStreams(
   if (streams == null || streams.isEmpty) return FileInfoStreams.empty;
   final audioTracks = <MediaAudioTrack>[];
   final subtitleTracks = <MediaSubtitleTrack>[];
+  final defaultSubtitles = <MediaSubtitleTrack>{};
   Map<String, dynamic>? videoStream;
   var audioIndex = 0;
   var subtitleIndex = 0;
@@ -114,13 +120,28 @@ FileInfoStreams walkStreams(
           audioTracks.add(reader.toAudioTrack(raw, audioIndex));
         case FileInfoStreamType.subtitle:
           subtitleIndex++;
-          subtitleTracks.add(reader.toSubtitleTrack(raw, subtitleIndex));
+          final track = reader.toSubtitleTrack(raw, subtitleIndex);
+          subtitleTracks.add(track);
+          if (reader.isDefaultSubtitle(raw)) defaultSubtitles.add(track);
       }
     } catch (error, stackTrace) {
       if (onMalformed == null) rethrow;
       onMalformed(error, stackTrace, raw);
     }
   }
+  // Custom fork: the player marks the same one, see [withForcedMarked].
+  final unmarked = unmarkedForcedIndex(
+    subtitleTracks,
+    audioTracks,
+    isDefault: defaultSubtitles.contains,
+    isForced: (track) => track.effectiveForced,
+    isExternal: (track) => track.isExternal,
+    title: (track) => track.title,
+    language: (track) => track.languageCode ?? track.language,
+    isDefaultAudio: (track) => track.isDefault,
+    audioLanguage: (track) => track.languageCode ?? track.language,
+  );
+  if (unmarked != null) subtitleTracks[unmarked] = subtitleTracks[unmarked].asForced();
   return FileInfoStreams(videoStream: videoStream, audioTracks: audioTracks, subtitleTracks: subtitleTracks);
 }
 
@@ -175,6 +196,9 @@ class PlexFileInfoStreamReader implements FileInfoStreamReader {
       canAutoSync: flexibleBool(stream['canAutoSync']),
     );
   }
+
+  @override
+  bool isDefaultSubtitle(Map<String, dynamic> stream) => flexibleBool(stream['default']);
 }
 
 /// Reader for Jellyfin's `MediaSources[].MediaStreams[]` entries. Field
@@ -213,6 +237,9 @@ class JellyfinFileInfoStreamReader implements FileInfoStreamReader {
       external: f.isExternal,
     );
   }
+
+  @override
+  bool isDefaultSubtitle(Map<String, dynamic> stream) => false;
 
   @override
   MediaSubtitleTrack toSubtitleTrack(Map<String, dynamic> s, int autoIndex) {

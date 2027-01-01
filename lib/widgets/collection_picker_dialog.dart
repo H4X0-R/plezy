@@ -10,6 +10,7 @@ import '../media/library_query.dart';
 import '../media/media_item.dart';
 import '../media/media_playlist.dart';
 import '../media/media_server_client.dart';
+import '../services/recent_collections.dart';
 import '../utils/media_server_http_client.dart';
 import 'app_icon.dart';
 import 'dialog_action_button.dart';
@@ -259,9 +260,11 @@ class PlaylistSelectionDialog extends StatelessWidget {
 /// Dialog to select a collection or create a new one
 class CollectionSelectionDialog extends StatelessWidget {
   final MediaServerClient client;
-  final String libraryId;
 
-  const CollectionSelectionDialog({super.key, required this.client, required this.libraryId});
+  /// Custom fork: the last used ones come first.
+  final RecentCollections recent;
+
+  const CollectionSelectionDialog({super.key, required this.client, required this.recent});
 
   @override
   Widget build(BuildContext context) {
@@ -269,7 +272,8 @@ class CollectionSelectionDialog extends StatelessWidget {
       title: t.collections.selectCollection,
       searchHint: t.collections.searchCollections,
       emptyMessage: t.libraries.noCollections,
-      loadPage: (start, size, abort) => client.fetchCollectionsPage(libraryId, start: start, size: size, abort: abort),
+      // All at once, see [RecentCollections.load].
+      loadPage: (_, _, abort) => recent.load(client, abort: abort),
       itemTitle: (collection) => collection.title ?? '',
       itemBuilder: (context, collection) => FocusableListTile(
         leading: const AppIcon(Symbols.collections_rounded, fill: 1),

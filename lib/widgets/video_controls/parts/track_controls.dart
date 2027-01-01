@@ -43,6 +43,7 @@ extension _PlexVideoControlsTrackMethods on _PlexVideoControlsState {
     if (track.id != 'no' && !_subtitlesVisible) {
       _setSubtitleVisibility(true);
     }
+    SubtitleShownReport.picked(widget.player, track);
     widget.onSubtitleTrackChanged?.call(track);
   }
 

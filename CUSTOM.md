@@ -87,6 +87,13 @@ Internet kommt. Eingebunden über `lib/widgets/found_background_builder.dart` au
 Startseite, Detailseite und Fernseher. Das Cover steht dort nur noch, wenn der
 Server gar keinen Hintergrund hat.
 
+## Zur Sammlung hinzufügen: zuletzt verwendete oben
+
+`lib/services/recent_collections.dart` sortiert die Auswahl: erst die
+Sammlungen, zu denen zuletzt von diesem Gerät etwas hinzugefügt wurde (je
+Profil, Server und Mediathek, bis zu 20), dann die zuletzt am Server
+geänderten.
+
 ## Löschen nur in Plex
 
 Auf dem Server löscht die App nichts mehr: Filme, Serien, Staffeln, Folgen,
@@ -471,6 +478,13 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   (`subtitlePreferenceForNextItem`). Geladen wird dafür nichts.
 - **Erzwungene gehen nie von selbst an**, auch nicht, wenn der Server oder die
   Datei sie vorgibt. Selbst gewählt gelten sie nur für dieses Video.
+- **Erzwungene ohne Kennzeichnung** (`unmarkedForcedIndex`): Ist ein Untertitel
+  in der Datei ohne Namen, als Standard gesetzt und in der Sprache der
+  Standard-Tonspur, gilt er als erzwungen, sofern die Datei in derselben Sprache
+  noch einen anderen hat. Sonst nähme das Menü ihn, und es erschiene fast nichts.
+- **Bericht beim Auswählen** (`subtitle_shown_report.dart`, nur mit „Startzeiten
+  messen“): eine Minute lang, ob der gewählte Untertitel aus der Datei Text oder
+  Bilder liefert, geht dorthin, wo die Startzeiten sind.
 - **Auto-Sync** (Plex): Kann der Server eine Datei an die Stimmen im Video
   angleichen (`canAutoSync`), holt die App sie immer so (`autoAdjustSubtitle=1`).
   Im Startbericht steht, für wie viele das galt.

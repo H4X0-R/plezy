@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../../models/audio_channel_limit.dart';
 import '../../services/playback_start_trace.dart';
 import '../../utils/app_logger.dart';
+import '../../utils/subtitle_forced_semantics.dart';
 import '../../utils/track_label_builder.dart';
 import '../font_loader.dart';
 import '../models.dart';
@@ -903,7 +904,7 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
     }
 
     return (
-      tracks: Tracks(audio: audioTracks, subtitle: subtitleTracks),
+      tracks: Tracks(audio: audioTracks, subtitle: withForcedMarked(subtitleTracks, audioTracks)),
       selectedAudioId: selectedAudioId,
       selectedSubtitleId: selectedSubtitleId,
       selectedSecondarySubtitleId: selectedSecondarySubtitleId,

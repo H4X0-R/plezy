@@ -20,6 +20,7 @@ import '../providers/watch_state_store.dart';
 import '../screens/metadata_edit_screen.dart';
 import '../services/media_selection.dart';
 import '../services/watch_actions.dart';
+import '../services/recent_collections.dart';
 import '../utils/app_logger.dart';
 import '../utils/custom_fork.dart';
 import '../utils/delete_impact.dart';
@@ -187,9 +188,14 @@ class _MediaSelectionBarState extends State<MediaSelectionBar> {
       return false;
     }
 
+    final recent = RecentCollections(
+      profileId: context.read<ActiveProfileProvider>().activeId,
+      serverId: first.serverId,
+      libraryId: libraryId,
+    );
     final picked = await showScopedDialog<String>(
       context: context,
-      builder: (_) => CollectionSelectionDialog(client: client, libraryId: libraryId),
+      builder: (_) => CollectionSelectionDialog(client: client, recent: recent),
     );
     if (picked == null || !mounted) return false;
 
@@ -209,6 +215,7 @@ class _MediaSelectionBarState extends State<MediaSelectionBar> {
       final added = await _withSpinner(() => client.addToCollection(collectionId: picked, items: items));
       if (added) collectionId = picked;
     }
+    if (collectionId != null) await recent.used(collectionId);
     if (!mounted) return false;
     if (collectionId == null) {
       showErrorSnackBar(context, t.collections.errorAddingToCollection);

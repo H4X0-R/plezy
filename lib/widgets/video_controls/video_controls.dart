@@ -62,6 +62,7 @@ import '../../services/scoped_player_prefs.dart';
 import '../../services/settings_service.dart';
 import '../../services/shortcut_action.dart';
 import '../../services/subtitle_download_report.dart';
+import '../../services/subtitle_shown_report.dart';
 import '../../services/track_manager.dart';
 import '../../services/video_volume_controller.dart';
 import '../../utils/codec_utils.dart';

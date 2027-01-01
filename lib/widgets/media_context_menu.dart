@@ -45,6 +45,7 @@ import '../utils/snackbar_helper.dart';
 import '../utils/dialogs.dart';
 import '../utils/downloads_folder_actions.dart';
 import '../services/external_player_service.dart';
+import '../services/recent_collections.dart';
 import 'collection_picker_dialog.dart';
 import '../screens/plex_match_screen.dart';
 import '../screens/media_detail_screen.dart';
@@ -1596,10 +1597,15 @@ class MediaContextMenuState extends State<MediaContextMenu> {
       }
       final resolvedLibraryId = libraryId;
       if (!context.mounted) return;
+      final recent = RecentCollections(
+        profileId: context.read<ActiveProfileProvider>().activeId,
+        serverId: item.serverId,
+        libraryId: resolvedLibraryId,
+      );
 
       final result = await showScopedDialog<String>(
         context: context,
-        builder: (context) => CollectionSelectionDialog(client: client, libraryId: resolvedLibraryId),
+        builder: (context) => CollectionSelectionDialog(client: client, recent: recent),
       );
 
       if (result == null || !context.mounted) return;
@@ -1615,11 +1621,23 @@ class MediaContextMenuState extends State<MediaContextMenu> {
           label: t.collections.collectionName,
           hint: t.collections.enterCollectionName,
         ),
-        create: (name) =>
-            client.createCollection(libraryId: resolvedLibraryId, title: name, items: [item], itemKind: itemKind),
+        create: (name) async {
+          final id = await client.createCollection(
+            libraryId: resolvedLibraryId,
+            title: name,
+            items: [item],
+            itemKind: itemKind,
+          );
+          if (id != null) await recent.used(id);
+          return id;
+        },
         createdLog: (id) => 'Successfully created collection with ID: $id',
         eagerSyncId: (id) => id,
-        add: () => client.addToCollection(collectionId: result, items: [item]),
+        add: () async {
+          final added = await client.addToCollection(collectionId: result, items: [item]);
+          if (added) await recent.used(result);
+          return added;
+        },
         messages: (
           created: t.collections.created,
           createError: t.collections.errorAddingToCollection,

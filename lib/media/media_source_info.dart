@@ -250,7 +250,10 @@ class MediaSubtitleTrack with _TrackLabelMixin {
   MediaSubtitleTrack withoutSidecarIdentity() =>
       key == null && !usesExternalDelivery ? this : _rebuild(dropSidecarIdentity: true);
 
-  MediaSubtitleTrack _rebuild({bool? selected, bool dropSidecarIdentity = false}) {
+  /// Custom fork: rebuild as one for the foreign parts only.
+  MediaSubtitleTrack asForced() => _rebuild(forced: true);
+
+  MediaSubtitleTrack _rebuild({bool? selected, bool? forced, bool dropSidecarIdentity = false}) {
     return MediaSubtitleTrack(
       id: id,
       index: index,
@@ -260,7 +263,7 @@ class MediaSubtitleTrack with _TrackLabelMixin {
       title: title,
       displayTitle: displayTitle,
       selected: selected ?? this.selected,
-      forced: forced,
+      forced: forced ?? this.forced,
       key: dropSidecarIdentity ? null : key,
       sourceKey: sourceKey,
       canAutoSync: canAutoSync,
