@@ -43,7 +43,7 @@ def read_state():
     except (OSError, ValueError):
         state = {}
     for key, empty in (("serien", {}), ("filme", {}), ("sprachen", {}), ("wahl", {}),
-                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("neues", ""), ("frisch", {}), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {}), ("hand", {}), ("getauscht", {}), ("vertauscht", {}), ("selbst", {})):
+                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("neues", ""), ("frisch", {}), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {}), ("hand", {}), ("getauscht", {}), ("vertauscht", {}), ("selbst", {}), ("werbung", {})):
         state.setdefault(key, empty)
     # Bis Ende 2026 stand die Sprache bei der Serie.
     for key, seen in state["serien"].items():
@@ -429,6 +429,117 @@ def load(video, language):
 
 def srt(lines):
     return "\n".join("%d\n%s --> %s\n%s\n" % (i, stamp(round(a * 1000)), stamp(round(b * 1000)), said) for i, (a, b, said) in enumerate(lines, 1))
+
+# Werbung ---------------------------------------------------------------
+# Viele Untertitel tragen Links auf Seiten oder Übersetzer, oft am Anfang und am
+# Ende. Die Zeilen kommen weg. Steigt AD_RULES, wird alles noch einmal durchgesehen.
+
+AD_RULES = 2
+ENDINGS = r"(?:com|org|net|de|tv|to|info|io|me|cc|eu|ru|at|ch|link|app|xyz|site|online)\b"
+# Diese Seiten nennt niemand in einem Film.
+AD_SITE = re.compile(r"open[\s._-]?subtitles|osdb\.link|addic7ed|subscene|podnapisi|subsource|subdl\.|tvsubtitles|tv-?subs\b|subcentral|tv4user|titlovi|yify|\byts\b|subtitlecat|subf2m|psa\.?rips", re.I)
+AD_LINK = re.compile(r"https?\s?:\s?/\s?/|\bwww\s?\.\s?[\w-]", re.I)
+AD_NAME = re.compile(r"\b[\w-]{2,}\." + ENDINGS, re.I)
+AD_WORD = re.compile(r"subtitle|untertitel|\bsubs?\b|\bsync|resync|correct(?:ed|ions?)\b|korrektur|korrigiert|übersetz|translat|transcri|ripped|encoded|download|advertis|werbung|vip[ -]member|"
+                     r"browser|rate this|casino|torrent|watch .*(?:online|movies|free)|(?:filme|serien) .*(?:online|kostenlos)|brought to you|präsentiert von|besuch\w* (?:uns|unsere)|visit (?:us|our)", re.I)
+
+def without_ads(lines):
+    """Die Zeilen ohne Werbung und was wegfiel: von, Text, bis. Immer der ganze
+    Block, um den Link herum steht meist noch mehr davon, und was direkt daneben
+    nach Werbung klingt („Untertitel von ...“). Einen fremden Link mitten im Film
+    könnte jemand vorlesen oder es ist ein Schild, der bleibt."""
+    ads, plain_of = set(), lambda i: re.sub(r"<[^>]*>", "", lines[i][2]).strip()
+    for i, (start, _, said) in enumerate(lines):
+        edge = i < 3 or i >= len(lines) - 5 or start < 180 or start > lines[-1][0] - 180
+        if AD_SITE.search(said) or AD_LINK.search(said) and (edge or AD_WORD.search(said)) or AD_NAME.search(said) and AD_WORD.search(said) or re.fullmatch(r"https?:?/?", plain_of(i)):
+            ads.add(i)
+    for way in (1, -1):
+        for i in sorted(ads):
+            # Manche tippen den Link Buchstabe für Buchstabe ein: h, ht, htt ...
+            while 0 <= i + way < len(lines) and (i + way in ads or AD_WORD.search(lines[i + way][2]) or plain_of(i).startswith(plain_of(i + way) or " ")):
+                i += way
+                ads.add(i)
+    return [line for i, line in enumerate(lines) if i not in ads], [(lines[i][0], lines[i][2], lines[i][1]) for i in sorted(ads)]
+
+def strip_ads(video, language, path):
+    """Nimmt die Werbung aus einer Datei. Gibt zurück, wie viele Stellen es waren."""
+    lines = lines_of(path)
+    kept, gone = without_ads(lines)
+    if not gone or len(kept) < 10 or len(gone) > 30:
+        return 0
+    step("Entfernt Links und Werbung")
+    try:
+        changed = put(video, language, path, kept)
+    except (Problem, OSError) as e:
+        # Daran soll die Prüfung am Ton nicht hängen bleiben.
+        changed = print("Werbung:", repr(e), flush=True)
+    if not changed:
+        print("Werbung bleibt, die Datei lässt sich nicht ersetzen:", video.title, language, flush=True)
+        return 0
+    until = time.monotonic() + 30
+    while lines_of(path) == lines and time.monotonic() < until:
+        time.sleep(0.5)
+    print("Werbung entfernt:", video.title, language, len(gone), flush=True)
+    with ads_lock:
+        found = removed_ads()
+        found.insert(0, {"titel": video.title, "sprache": language, "datei": name_of(path), "wann": time.strftime("%d.%m. %H:%M"), "stellen": gone})
+        with open(ADS + ".neu", "w", encoding="utf-8") as f:
+            json.dump(found, f, ensure_ascii=False, indent=1)
+        os.replace(ADS + ".neu", ADS)
+    return len(gone)
+
+ADS, ads_lock = os.path.join(DATA, "werbung.json"), threading.Lock()
+
+def removed_ads():
+    """Aus welchen Dateien welcher Satz verschwand, das Neueste zuerst."""
+    try:
+        with open(ADS, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+def note_ads(some):
+    """Merkt sich, welche Dateien durchgesehen sind: Datei → Zahl der Stellen."""
+    def remember(state):
+        known = state["werbung"]
+        if known.get("regeln") != AD_RULES:
+            known.update(regeln=AD_RULES, dateien=[])
+        known["dateien"] = sorted({*known["dateien"], *some})
+    change_state(remember)
+
+swept = [0]
+
+def sweep_ads():
+    """Sieht einmal alles durch, was schon da ist. Das ist nur Text, der ganze Bestand dauert Minuten."""
+    if time.time() - swept[0] < 600:
+        return
+    known, before = read_state()["werbung"], len(removed_ads())
+    done, some = set(known.get("dateien", ()) if known.get("regeln") == AD_RULES else ()), {}
+    series = {one["sonarrSeriesId"]: one for one in all_series()}
+    videos = all_movies() + [Episode(row, series[one]) for one, rows in library(600).items() if one in series for row in rows]
+    for video in videos:
+        for language in ALWAYS:
+            for subtitle in subtitles(video, language):
+                if wishes or quitting or halt or evening_lock.locked():
+                    return note_ads(some) if some else None
+                file = file_of(video, subtitle["path"])
+                if file in done:
+                    continue
+                step("Sucht nach Links und Werbung", title="%s %s" % (video.title, language.upper()))
+                try:
+                    some[file] = strip_ads(video, language, subtitle["path"])
+                except (Problem, OSError, KeyError, TypeError, ValueError, IndexError) as e:
+                    # Unlesbar, das ändert sich so schnell nicht.
+                    some[file] = 0
+                    print("Werbung ungeprüft:", video.title, language, repr(e), flush=True)
+                if len(some) >= 50:
+                    note_ads(some)
+                    some = {}
+    if some:
+        note_ads(some)
+    if len(removed_ads()) > before:
+        finished("Links und Werbung", "aus %d Untertiteln entfernt" % (len(removed_ads()) - before))
+    swept[0] = time.time()
 
 answered = collections.deque(maxlen=30)
 
@@ -852,6 +963,8 @@ def look_after(video, language, path):
     # Was nicht von einem Anbieter kommt, hat jemand selbst hingelegt, das bleibt.
     if too_short(video, path) and origin(video, language, path).get("provider"):
         return only_songs(video, language, path, title)
+    note_ads({file_of(video, path): strip_ads(video, language, path)})
+    step("Prüft, ob es zum Ton passt", title=title)
     result, said, same = sound_check(video, language, path, stop)
     if stop():
         return
@@ -923,6 +1036,11 @@ def sound_clerk():
                 halt.clear()
             if wishes or quitting or evening_lock.locked() or not lapse_on():
                 continue
+            with sound_lock:
+                try:
+                    sweep_ads()
+                finally:
+                    live.update(titel="", schritt="", prozent=None)
             job = None
             if just_loaded:
                 video, language = just_loaded[0]
@@ -1423,12 +1541,10 @@ def stamp(ms, comma=","):
     return "%02d:%02d:%02d%s%03d" % (ms // 3600000, ms // 60000 % 60, ms // 1000 % 60, comma, ms % 1000)
 
 def text_of(subtitle):
-    """Bazarr gibt die Datei zeilenweise heraus, die App bekommt sie als srt."""
-    def ms(t):
-        return int(t["total_seconds"]) * 1000 + int(t["microseconds"]) // 1000
-    lines = bazarr("subtitles/contents", {"subtitlePath": subtitle["path"]})["data"]
-    return "\n".join("%d\n%s --> %s\n%s\n" % (i, stamp(ms(l["start"])), stamp(ms(l["end"])), l["content"])
-                     for i, l in enumerate(lines, 1))
+    """Bazarr gibt die Datei zeilenweise heraus, die App bekommt sie als srt, gleich
+    ohne Werbung. Aus der Datei selbst kommt die bei der Prüfung am Ton weg."""
+    lines = lines_of(subtitle["path"])
+    return srt(without_ads(lines)[0] or lines)
 
 # Auf Anfrage ---------------------------------------------------------
 
@@ -1947,6 +2063,7 @@ def receive(form, data):
     if not UPLOAD.fullmatch(what) or language not in ("", *ALWAYS):
         raise ValueError("Unbekanntes Video.")
     lines = read_lines(form.get("name", ""), data)
+    lines = without_ads(lines)[0] or lines
     video = one_video(what)
     if video is None:
         raise ValueError("Das Video kennt Bazarr nicht mehr. Seite neu laden.")
@@ -2277,7 +2394,7 @@ details[open]>summary::before{transform:rotate(45deg)}#links>details>summary{pad
 summary i{font-style:normal;font-weight:400;font-size:13px;color:var(--leise);margin-left:auto;text-align:right;flex:none}
 .inhalt{padding-bottom:10px}details details{background:var(--innen);margin:6px 0;padding:0 12px}
 .z{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--rand)}.z:first-child{border-top:0}
-.z small{display:block}.r{text-align:right;flex:none;max-width:60%}details .z{font-size:14px}
+.z small{display:block}.satz{margin-top:5px;color:var(--text)}.satz b{color:var(--leise);font-weight:400;margin-right:4px}.r{text-align:right;flex:none;max-width:60%}details .z{font-size:14px}
 .m{display:inline-block;font-size:11px;font-weight:700;line-height:18px;border:1px solid var(--gruen);border-radius:6px;padding:0 6px;margin-left:4px;background:var(--gruen);color:#06291a;font-variant-numeric:tabular-nums}
 .m.e{background:none;color:var(--gruen)}.m.n{background:none;border:1px dashed #6d4448;color:var(--rot)}.m.w{background:#2d63dd;border-color:#2d63dd;color:#fff}
 .legende{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--leise);margin:10px 0 0}.legende .m{margin:0 5px 0 0}
@@ -2575,6 +2692,8 @@ def show_state():
             + ("<p>Per Knopf: %s</p>" % e(state["knopf"]) if state["knopf"] else "")
             + ("<p>Tempo der vorhandenen Untertitel (Videos mit 25 Bildern/s): %d geprüft, %d umgerechnet</p>" % (
                 len(state["tempo"]["geprueft"]), len(state["tempo"]["umgerechnet"])) if state["tempo"].get("geprueft") else "")
+            + ("<p>Links und Werbung: %d Untertitel durchgesehen, aus %d entfernt</p>" % (len(state["werbung"]["dateien"]), len({(one["titel"], one["datei"]) for one in removed_ads()}))
+               if state["werbung"].get("dateien") else "")
             + "<p>Letzter Lauf: %s<br>Letzte Wiedergabe, die Plex gemeldet hat: %s</p>" % (
                 e(state["abend"] or "noch nie"), e(state["plex"] or "noch nie")))
 
@@ -2651,8 +2770,19 @@ def show_begun(state):
             + "".join(line(film["titel"], "Film · %s · %s" % ("fertig geschaut" if film["fertig"] else "angefangen", when(film)))
                       for _, film in latest(state["filme"].items())[:30])) or "<p>Noch nichts.</p>"
 
+def told_once(places):
+    """Wird ein Link Buchstabe für Buchstabe eingetippt, zählt nur der ganze."""
+    return [one for one, after in zip(places, places[1:] + [None]) if not (after and after[1].startswith(one[1]) and after[0] - one[0] < 2)]
+
+def show_ads(found):
+    """Je Datei, was entfernt wurde und an welcher Stelle."""
+    return "".join("<div class=z><div>%s<small>%s · %s</small>%s</div><div class=r><span class=m>%s</span></div></div>" % (
+        e(one["titel"]), e(one["datei"]), e(one["wann"]),
+        "".join("<small class=satz><b>%s</b> %s</small>" % (stamp(round(at * 1000))[:8], e(" / ".join(said.split("\n")))) for at, said, *_ in told_once(one["stellen"])), e(one["sprache"].upper()))
+        for one in found) or "<p>Noch nichts.</p>"
+
 def page():
-    state = read_state()
+    state, ads = read_state(), removed_ads()
     loaded = [entry for entry in state["liste"] if entry["ergebnis"] == "geladen"]
     asked = [entry for entry in state["liste"] if entry["grund"] == "Anfrage"]
     missed = [entry for entry in state["liste"] if entry["grund"] != "Anfrage" and entry["ergebnis"] != "geladen"]
@@ -2666,6 +2796,7 @@ def page():
             + fold("Angefangen und geschaut", len(state["serien"]) + min(len(state["filme"]), 30), show_begun(state), "angefangen")
             + fold("Angefragt", len(asked), by_day(asked, result), "angefragt")
             + fold("Gesucht, nichts gefunden", len(missed), by_day(missed, reason), "leer")
+            + fold("Links und Werbung entfernt", len({(one["titel"], one["datei"]) for one in ads}), show_ads(ads), "werbung")
             + "</div><div id=mitte><section class=karte><div class=kopf><h2>Als Nächstes dran</h2></div><div id=plan><p>Wird geladen …</p></div></section></div>"
             "<div id=rechts><section class=karte><div class=kopf><h2>Alles auf dem Server</h2></div><div id=bestand><p>Wird geladen …</p></div></section></div>"
             "</main><script>" + SCRIPT + "</script></html>")
