@@ -1,6 +1,7 @@
 import 'dart:async';
 import '../media/ids.dart';
 import '../media/media_server_client.dart';
+import '../navigation/library_entries.dart';
 import '../navigation/main_screen_scope.dart';
 import '../navigation/page_refresh_shortcut.dart';
 import 'dart:io' show Platform, exit;
@@ -1965,12 +1966,30 @@ class _MainScreenState extends State<MainScreen>
   }
 
   List<NavigationTab> _getBottomNavigationTabs(BuildContext context) {
-    return mainScreenBottomNavigationTabs(
+    final tabs = mainScreenBottomNavigationTabs(
       visibleTabs: _getVisibleTabs(_isOffline),
       isMobile: PlatformDetector.isMobile(context),
       isOffline: _isOffline,
       currentTab: _currentTab,
     );
+    if (librariesEntryEnabled) return tabs;
+    return NavigationTab.withLibraries(
+      tabs,
+      libraryEntries(
+        context.watch<LibrariesProvider>().libraries,
+        context.watch<HiddenLibrariesProvider>().hiddenLibraryKeys,
+      ),
+    );
+  }
+
+  /// Custom fork: a library tapped in the bottom bar. The one that is loaded
+  /// is shown as it was left.
+  void _selectLibraryTab(String libraryGlobalKey) {
+    if (_selectedLibraryGlobalKey == libraryGlobalKey && _mountedTabs.contains(NavigationTabId.libraries)) {
+      _selectTab(NavigationTabId.libraries);
+    } else {
+      _selectLibrary(libraryGlobalKey);
+    }
   }
 
   /// Invoke [fn] on a mounted tab's current [State] when it implements the
@@ -2002,11 +2021,13 @@ class _MainScreenState extends State<MainScreen>
 
   Widget _buildBottomNavigationBar(BuildContext context, {required bool hideLabels}) {
     final tabs = _getBottomNavigationTabs(context);
-    final selectedIndex = tabs.indexWhere((tab) => tab.id == _currentTab);
+    final selectedIndex = NavigationTab.indexIn(tabs, _currentTab, _selectedLibraryGlobalKey);
     final navigationBar = NavigationBar(
       selectedIndex: selectedIndex >= 0 ? selectedIndex : 0,
       onDestinationSelected: (i) {
-        if (i >= 0 && i < tabs.length) _selectTab(tabs[i].id);
+        if (i < 0 || i >= tabs.length) return;
+        final NavigationTab(:id, :libraryKey) = tabs[i];
+        libraryKey == null ? _selectTab(id) : _selectLibraryTab(libraryKey);
       },
       labelBehavior: hideLabels
           ? NavigationDestinationLabelBehavior.alwaysHide
@@ -2032,7 +2053,7 @@ class _MainScreenState extends State<MainScreen>
                 style: navigationBarLabelStyle(context),
                 child: navigationBar,
               );
-        if (librariesIndex < 0) return bar;
+        if (librariesIndex < 0 || !librariesEntryEnabled) return bar;
 
         final isRtl = Directionality.of(context) == TextDirection.rtl;
         final left = isRtl ? constraints.maxWidth - (itemWidth * (librariesIndex + 1)) : itemWidth * librariesIndex;
@@ -2270,7 +2291,9 @@ class _MainScreenState extends State<MainScreen>
               selectedTab: _currentTab,
               showLabels: showNavBarLabels,
               onDestinationSelected: _selectTab,
-              onLibrariesLongPress: () => _showLibraryQuickPicker(context),
+              selectedLibraryKey: _selectedLibraryGlobalKey,
+              onLibrarySelected: _selectLibraryTab,
+              onLibrariesLongPress: librariesEntryEnabled ? () => _showLibraryQuickPicker(context) : null,
               isOffline: _isOffline,
               isReconnecting: _isReconnecting,
               onReconnect: _triggerReconnect,
@@ -2306,7 +2329,9 @@ class _MainScreenState extends State<MainScreen>
                     selectedTab: _currentTab,
                     showLabels: showNavBarLabels,
                     onDestinationSelected: _selectTab,
-                    onLibrariesLongPress: () => _showLibraryQuickPicker(context),
+                    selectedLibraryKey: _selectedLibraryGlobalKey,
+                    onLibrarySelected: _selectLibraryTab,
+                    onLibrariesLongPress: librariesEntryEnabled ? () => _showLibraryQuickPicker(context) : null,
                     isOffline: _isOffline,
                     isReconnecting: _isReconnecting,
                     onReconnect: _triggerReconnect,

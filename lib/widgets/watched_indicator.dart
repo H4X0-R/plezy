@@ -7,6 +7,7 @@ import '../media/media_kind.dart';
 import '../services/settings_service.dart';
 import '../theme/mono_tokens.dart';
 import 'app_icon.dart';
+import 'cover_pill.dart';
 import 'media_progress_bar.dart';
 import 'unwatched_count_badge.dart';
 
@@ -14,28 +15,11 @@ import 'unwatched_count_badge.dart';
 /// [compact] for dense surfaces (folder tree rows, episode thumbnails).
 /// Add a preset here instead of hand-rolling a new overlay variant.
 enum WatchedIndicatorSize {
-  standard(
-    checkInset: 4,
-    checkPadding: 4,
-    checkIconSize: 16,
-    badgeSize: 24,
-    badgeFontSize: 12,
-    barRadius: 8,
-    barMinHeight: 4,
-  ),
-  compact(
-    checkInset: 3,
-    checkPadding: 2,
-    checkIconSize: 12,
-    badgeSize: 20,
-    badgeFontSize: 10,
-    barRadius: 6,
-    barMinHeight: 3,
-  );
+  standard(checkInset: 5, checkIconSize: 16, badgeSize: 22, badgeFontSize: 12, barRadius: 8, barMinHeight: 4),
+  compact(checkInset: 3, checkIconSize: 12, badgeSize: 18, badgeFontSize: 10, barRadius: 6, barMinHeight: 3);
 
   const WatchedIndicatorSize({
     required this.checkInset,
-    required this.checkPadding,
     required this.checkIconSize,
     required this.badgeSize,
     required this.badgeFontSize,
@@ -44,7 +28,6 @@ enum WatchedIndicatorSize {
   });
 
   final double checkInset;
-  final double checkPadding;
   final double checkIconSize;
   final double badgeSize;
   final double badgeFontSize;
@@ -92,14 +75,11 @@ class WatchedIndicator extends StatelessWidget {
           Positioned(
             top: size.checkInset,
             right: size.checkInset,
-            child: Container(
-              padding: EdgeInsets.all(size.checkPadding),
-              decoration: BoxDecoration(
-                color: tokens(context).text,
-                shape: BoxShape.circle,
-                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 4)],
-              ),
-              child: AppIcon(Symbols.check_rounded, fill: 1, color: tokens(context).bg, size: size.checkIconSize),
+            child: CoverPill(
+              height: size.badgeSize,
+              minWidth: size.badgeSize * 1.3,
+              padding: size.badgeSize * 0.2,
+              child: AppIcon(Symbols.check_rounded, fill: 1, color: Colors.white, size: size.checkIconSize),
             ),
           ),
         // Unwatched count for shows/seasons

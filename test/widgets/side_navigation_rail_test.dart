@@ -114,6 +114,9 @@ Future<void> _pumpBasicRail(
   double? height,
   CatalogSourcesProvider? catalogSources,
   ValueChanged<bool>? onFloatingPanelChanged,
+  bool librariesEntry = true,
+  ValueChanged<NavigationTabId>? onDestinationSelected,
+  ValueChanged<String>? onLibrarySelected,
 }) async {
   await SettingsService.getInstance();
 
@@ -132,13 +135,14 @@ Future<void> _pumpBasicRail(
   addTearDown(multiServerProvider.dispose);
 
   final rail = SideNavigationRail(
+    librariesEntry: librariesEntry,
     key: sideNavKey,
     selectedTab: selectedTab,
     selectedLibraryKey: selectedLibraryKey,
     isSidebarFocused: isSidebarFocused,
     alwaysExpanded: alwaysExpanded,
-    onDestinationSelected: (_) {},
-    onLibrarySelected: (_) {},
+    onDestinationSelected: onDestinationSelected ?? (_) {},
+    onLibrarySelected: onLibrarySelected ?? (_) {},
     onFloatingPanelChanged: onFloatingPanelChanged,
   );
 
@@ -202,6 +206,7 @@ void main() {
             theme: ThemeData(extensions: const [testMonoTokens]),
             home: Scaffold(
               body: SideNavigationRail(
+                librariesEntry: true,
                 selectedTab: NavigationTabId.discover,
                 isSidebarFocused: false,
                 alwaysExpanded: false,
@@ -303,6 +308,7 @@ void main() {
             theme: ThemeData(extensions: const [testMonoTokens]),
             home: Scaffold(
               body: SideNavigationRail(
+                librariesEntry: true,
                 selectedTab: NavigationTabId.discover,
                 isSidebarFocused: true,
                 alwaysExpanded: false,
@@ -410,6 +416,7 @@ void main() {
             theme: ThemeData(extensions: const [testMonoTokens]),
             home: Scaffold(
               body: SideNavigationRail(
+                librariesEntry: true,
                 key: sideNavKey,
                 selectedTab: NavigationTabId.libraries,
                 selectedLibraryKey: movies.globalKey,
@@ -522,6 +529,7 @@ void main() {
             theme: ThemeData(extensions: const [testMonoTokens]),
             home: Scaffold(
               body: SideNavigationRail(
+                librariesEntry: true,
                 key: sideNavKey,
                 selectedTab: NavigationTabId.discover,
                 isSidebarFocused: true,
@@ -584,6 +592,7 @@ void main() {
               theme: ThemeData(extensions: const [testMonoTokens]),
               home: Scaffold(
                 body: SideNavigationRail(
+                  librariesEntry: true,
                   key: sideNavKey,
                   selectedTab: NavigationTabId.discover,
                   isSidebarFocused: false,
@@ -639,6 +648,7 @@ void main() {
             theme: ThemeData(extensions: const [testMonoTokens]),
             home: Scaffold(
               body: SideNavigationRail(
+                librariesEntry: true,
                 selectedTab: NavigationTabId.discover,
                 isSidebarFocused: false,
                 alwaysExpanded: false,
@@ -785,6 +795,85 @@ void main() {
     expect(_railSurfaceOpacity(tester).opacity, 0.0);
   });
 
+  group('libraries as entries of their own (custom fork)', () {
+    final server = ServerId('server-a');
+    MediaLibrary library(String id, String title, MediaKind kind) => MediaLibrary(
+      id: id,
+      backend: MediaBackend.plex,
+      title: title,
+      kind: kind,
+      serverId: server,
+      serverName: 'Server A',
+    );
+    final libraries = [
+      library('1', 'Filme', MediaKind.movie),
+      library('2', 'Serien', MediaKind.show),
+      library('3', 'Musik', MediaKind.artist),
+    ];
+
+    List<String> labels(WidgetTester tester) => [
+      for (final item in tester.widgetList<NavigationRailItem>(find.byType(NavigationRailItem))) item.collapsedLabel!,
+    ];
+
+    testWidgets('films and shows stand between home and search', (tester) async {
+      await _pumpBasicRail(
+        tester,
+        libraries: libraries,
+        librariesEntry: false,
+        alwaysExpanded: true,
+        selectedTab: NavigationTabId.libraries,
+        selectedLibraryKey: 'server-a:2',
+      );
+
+      expect(labels(tester).take(4), ['Home', 'Filme', 'Serien', 'Search']);
+      expect(find.text('Libraries'), findsNothing);
+      final selected = tester
+          .widgetList<NavigationRailItem>(find.byType(NavigationRailItem))
+          .where((item) => item.isSelected);
+      expect(selected.map((item) => item.collapsedLabel), ['Serien']);
+    });
+
+    testWidgets('a closed rail has them too', (tester) async {
+      await _pumpBasicRail(tester, libraries: libraries, librariesEntry: false);
+      expect(find.byIcon(Symbols.movie_rounded), findsOneWidget);
+      expect(find.byIcon(Symbols.tv_rounded), findsOneWidget);
+    });
+
+    testWidgets('entries keep their place until the libraries are loaded', (tester) async {
+      NavigationTabId? opened;
+      await _pumpBasicRail(
+        tester,
+        librariesEntry: false,
+        alwaysExpanded: true,
+        onDestinationSelected: (tab) => opened = tab,
+      );
+      expect(labels(tester).take(4), ['Home', 'Movies', 'TV Shows', 'Search']);
+      await tester.tap(find.text('Movies'));
+      expect(opened, NavigationTabId.libraries);
+    });
+
+    testWidgets('D-pad walks over them and opens one', (tester) async {
+      final key = GlobalKey<SideNavigationRailState>();
+      String? opened;
+      await _pumpBasicRail(
+        tester,
+        sideNavKey: key,
+        libraries: libraries,
+        librariesEntry: false,
+        isSidebarFocused: true,
+        alwaysExpanded: true,
+        selectedTab: NavigationTabId.libraries,
+        selectedLibraryKey: 'server-a:1',
+        onLibrarySelected: (library) => opened = library,
+      );
+      key.currentState!.focusActiveItem();
+      await tester.pumpAndSettle();
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+      await _press(tester, LogicalKeyboardKey.enter);
+      expect(opened, 'server-a:2');
+    });
+  });
+
   testWidgets('Apple TV D-pad focus skips hidden downloads item', (tester) async {
     TvDetectionService.debugSetAppleTVOverride(true);
     addTearDown(() => TvDetectionService.debugSetAppleTVOverride(null));
@@ -816,6 +905,7 @@ void main() {
             theme: ThemeData(extensions: const [testMonoTokens]),
             home: Scaffold(
               body: SideNavigationRail(
+                librariesEntry: true,
                 key: sideNavKey,
                 selectedTab: NavigationTabId.discover,
                 isSidebarFocused: true,
@@ -892,6 +982,7 @@ void main() {
             theme: ThemeData(extensions: const [testMonoTokens]),
             home: Scaffold(
               body: SideNavigationRail(
+                librariesEntry: true,
                 key: sideNavKey,
                 selectedTab: NavigationTabId.discover,
                 isSidebarFocused: true,

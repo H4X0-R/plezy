@@ -15,10 +15,10 @@ void main() {
     );
   }
 
-  testWidgets('single digit keeps circular footprint', (tester) async {
+  testWidgets('single digits keep one width', (tester) async {
     await pumpBadge(tester, 5);
     expect(find.text('5'), findsOneWidget);
-    expect(tester.getSize(find.byType(UnwatchedCountBadge)), const Size(24, 24));
+    expect(tester.getSize(find.byType(UnwatchedCountBadge)), const Size(28.6, 22));
   });
 
   testWidgets('counts above 999 cap at 999+ on a single line', (tester) async {
@@ -26,11 +26,11 @@ void main() {
     expect(find.text('999+'), findsOneWidget);
 
     final badge = tester.getSize(find.byType(UnwatchedCountBadge));
-    expect(badge.height, 24);
-    expect(badge.width, greaterThan(24));
+    expect(badge.height, 22);
+    expect(badge.width, greaterThan(28.6));
     // Wide labels widen the pill instead of wrapping (#1310): the text stays
     // one line tall and inside the badge.
-    expect(tester.getSize(find.text('999+')).height, lessThanOrEqualTo(24));
+    expect(tester.getSize(find.text('999+')).height, lessThanOrEqualTo(22));
     expect(tester.takeException(), isNull);
   });
 

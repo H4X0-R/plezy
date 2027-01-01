@@ -20,6 +20,10 @@ const bool playlistsAndWatchlistEnabled = false;
 /// Collections, Playlists or Genres tabs).
 const bool libraryExtraTabsEnabled = false;
 
+/// Custom fork: the navigation on the left has no "Libraries" entry; the film
+/// and show libraries stand there themselves, between home and search.
+const bool librariesEntryEnabled = false;
+
 /// Custom fork: settings that are hidden on every platform: services
 /// (trackers, Seerr), download location, crash reports, debug logging, backup,
 /// about and video player navigation (always on instead).

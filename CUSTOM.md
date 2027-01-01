@@ -52,6 +52,29 @@ viele Titel gleichnamiger Sammlungen anderer Bibliotheken dazugehören, z. B.
 Serien-Bibliotheken ist die Reihenfolge „2S + 22F + 2US“. Titel, die in einer
 Untersammlung stecken, zählen nicht mit; das wird im Hintergrund nachgeladen.
 
+## Bewertung auf dem Cover
+
+Oben links auf Filmen steht eine eigene Note bis 10 („★ 6.5“), auf Sammlungen
+die niedrigste bis höchste ihrer Titel, auch aus Untersammlungen („★ 4.2–7.8“).
+Auf der Detailseite eines Films steht sie vor den anderen Bewertungen.
+
+- **Formel** (`lib/utils/cover_score.dart`): IMDb 40 % (unverändert),
+  Popcornmeter 25 % (3 + 0,55 × Wert), TMDB 20 % (Wert − 0,5), Kritiker 15 %
+  (3,5 + 0,5 × Wert). Fehlt eine Quelle, teilen sich die anderen ihren Anteil.
+- **Herkunft** (`lib/services/cover_scores.dart`): Listen von Plex nennen nur
+  ein bis zwei Bewertungen. Die sichtbaren Filme werden deshalb gebündelt (40
+  je Anfrage) im Hintergrund nachgefragt, nie während ein Video startet. Die
+  Noten liegen in `cover_scores.json` und gelten 7 Tage.
+- **Aussehen** (`lib/widgets/cover_pill.dart`): dunkle Pille mit grauem Rand,
+  auch für den Gesehen-Haken und die Zahl der ungesehenen Folgen oben rechts.
+
+## Filme und Serien statt „Mediatheken“
+
+Jede Film- und Serien-Bibliothek ist ein eigener Punkt, links am PC und
+Fernseher, unten am Handy (`lib/navigation/library_entries.dart`, Schalter
+`librariesEntryEnabled`). Das Auswahlmenü neben dem Namen entfällt. Ausgeblendete
+Bibliotheken fehlen dort; einblenden über „Mediatheken verwalten“.
+
 ## Hochkant-Poster auf der Startseite
 
 Reihen wie „Zuletzt hinzugefügt“ zeigen bei Serien das Serienposter statt des

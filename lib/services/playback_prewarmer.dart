@@ -23,6 +23,7 @@ import '../utils/platform_detector.dart';
 import '../utils/platform_http_client_stub.dart' if (dart.library.io) '../utils/platform_http_client_io.dart';
 import '../utils/provider_extensions.dart';
 import '../utils/video_player_navigation.dart';
+import 'cover_scores.dart';
 import 'media_file_warmer.dart';
 import 'playback_coordinator.dart';
 import 'playback_start_trace.dart';
@@ -402,6 +403,7 @@ class PlaybackPrewarmer {
   /// A video starts, and needs the line and the decoder for itself.
   void videoStarts() {
     _videosStarted++;
+    CoverScores.instance.videoStarts();
     if (_pictureWarming != null) unawaited(_pictureChannel.invokeMethod<void>('stop').catchError((_) {}));
     cancelAll();
   }

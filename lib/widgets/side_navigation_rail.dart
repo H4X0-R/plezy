@@ -15,6 +15,7 @@ import '../focus/input_mode_tracker.dart';
 import '../media/media_item.dart';
 import '../media/media_library.dart';
 import '../mixins/mounted_set_state_mixin.dart';
+import '../navigation/library_entries.dart';
 import '../navigation/navigation_tabs.dart';
 import '../providers/catalog_sources_provider.dart';
 import '../providers/hidden_libraries_provider.dart';
@@ -409,6 +410,10 @@ class SideNavigationRail extends StatefulWidget {
   /// expansion (always-open, D-pad focus) displaces content and never scrims.
   final ValueChanged<bool>? onFloatingPanelChanged;
 
+  /// Custom fork: whether the libraries fold out below an entry of their own.
+  /// Otherwise the film and show libraries are entries like home and search.
+  final bool librariesEntry;
+
   const SideNavigationRail({
     super.key,
     required this.selectedTab,
@@ -422,6 +427,7 @@ class SideNavigationRail extends StatefulWidget {
     this.onNavigateToContent,
     this.onFloatingPanelChanged,
     this.onReconnect,
+    this.librariesEntry = librariesEntryEnabled,
   });
 
   @override
@@ -479,9 +485,16 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
   static const _kHiddenLibraries = 'hiddenLibraries';
   static const _kServerHeaderPrefix = 'serverHeader';
   static const _kLibraryItemPrefix = 'library';
+  static const _kLibraryEntryPrefix = 'libraryEntry';
 
   bool _hiddenLibrariesExpanded = false;
   final Set<String> _collapsedServerGroupKeys = {};
+
+  /// Custom fork: the libraries that stand next to home and search.
+  List<LibraryEntry> _libraryEntries = const [];
+
+  Iterable<String> get _libraryEntryKeys =>
+      Iterable.generate(_libraryEntries.length, (index) => '$_kLibraryEntryPrefix:$index');
 
   // Unified focus state tracker for all nav items (main + libraries)
   late final FocusMemoryTracker _focusTracker;
@@ -629,6 +642,10 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
         return _kExplore;
       case NavigationTabId.libraries:
         final libKey = widget.selectedLibraryKey;
+        if (!widget.librariesEntry) {
+          final index = _libraryEntries.indexWhere((entry) => entry.libraryKey == libKey);
+          return index < 0 ? null : '$_kLibraryEntryPrefix:$index';
+        }
         if (libKey != null && _librariesExpanded) {
           final visibleKey = '$_kLibraryItemPrefix:${_LibraryNavSection.visible.name}:$libKey';
           if (_mountedFocusNodeFor(visibleKey) != null) return visibleKey;
@@ -682,7 +699,7 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
     return {
       _kHome,
       if (hasNowPlaying) _kNowPlaying,
-      _kLibraries,
+      if (widget.librariesEntry) _kLibraries else ..._libraryEntryKeys,
       if (hasExplore) _kExplore,
       _kSearch,
       if (_showDownloads) _kDownloads,
@@ -766,11 +783,11 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
       if (!widget.isOfflineMode) ...[
         _kHome,
         if (hasNowPlaying) _kNowPlaying,
-        _kLibraries,
+        if (widget.librariesEntry) _kLibraries else ..._libraryEntryKeys,
         // Library rows render inside ExcludeFocus(excluding: !_librariesExpanded
         // || isCollapsed); keep the D-pad order in lockstep with that render
         // condition so a collapsed rail never targets a focus-excluded row.
-        if (_librariesExpanded && !isCollapsed) ...[
+        if (widget.librariesEntry && _librariesExpanded && !isCollapsed) ...[
           ..._focusKeysForLibraryRows(visibleRows),
           if (hasHiddenLibraries) ...[
             _kHiddenLibraries,
@@ -876,6 +893,11 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
       } else {
         visibleLibraries.add(lib);
       }
+    }
+    if (!widget.librariesEntry) {
+      _libraryEntries = libraryEntries(allLibraries, hiddenKeys);
+      visibleLibraries.clear();
+      hiddenLibraries.clear();
     }
 
     final isCollapsed = !_shouldExpand;
@@ -1034,14 +1056,20 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
                                         _buildNowPlayingItem(nowPlayingTrack, musicService, isCollapsed: isCollapsed),
                                         const SizedBox(height: _itemGap),
                                       ],
-                                      _buildLibrariesSection(
-                                        visibleRows,
-                                        hiddenRows,
-                                        hiddenLibraries.length,
-                                        t,
-                                        isCollapsed: isCollapsed,
-                                      ),
-                                      const SizedBox(height: _itemGap),
+                                      if (widget.librariesEntry) ...[
+                                        _buildLibrariesSection(
+                                          visibleRows,
+                                          hiddenRows,
+                                          hiddenLibraries.length,
+                                          t,
+                                          isCollapsed: isCollapsed,
+                                        ),
+                                        const SizedBox(height: _itemGap),
+                                      ] else
+                                        for (final (index, entry) in _libraryEntries.indexed) ...[
+                                          _buildLibraryEntry(index, entry, isCollapsed: isCollapsed),
+                                          const SizedBox(height: _itemGap),
+                                        ],
                                       if (context.watch<MultiServerProvider>().hasLiveTv) ...[
                                         _buildNavItem(
                                           icon: Symbols.live_tv_rounded,
@@ -1155,6 +1183,21 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
       autofocus: autofocus,
       suppressSelectedBackground: widget.isSidebarFocused,
       onNavigateRight: widget.onNavigateToContent,
+    );
+  }
+
+  /// Custom fork: a library as an entry like home and search.
+  Widget _buildLibraryEntry(int index, LibraryEntry entry, {required bool isCollapsed}) {
+    final key = entry.libraryKey;
+    return _buildNavItem(
+      icon: entry.icon,
+      selectedIcon: entry.icon,
+      label: entry.label,
+      isSelected: key != null && widget.selectedTab == NavigationTabId.libraries && widget.selectedLibraryKey == key,
+      onTap: () =>
+          key == null ? widget.onDestinationSelected(NavigationTabId.libraries) : widget.onLibrarySelected(key),
+      focusNode: _focusTracker.get('$_kLibraryEntryPrefix:$index'),
+      isCollapsed: isCollapsed,
     );
   }
 

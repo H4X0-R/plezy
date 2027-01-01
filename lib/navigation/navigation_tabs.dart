@@ -5,6 +5,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../i18n/strings.g.dart';
 import '../utils/platform_detector.dart';
 import '../utils/custom_fork.dart';
+import 'library_entries.dart';
 
 /// Navigation tab identifiers
 enum NavigationTabId { discover, explore, libraries, liveTv, search, downloads, settings }
@@ -16,7 +17,41 @@ class NavigationTab {
   final IconData icon;
   final String Function() getLabel;
 
-  const NavigationTab({required this.id, required this.onlineOnly, required this.icon, required this.getLabel});
+  /// Custom fork: the library behind a [NavigationTabId.libraries] tab of its
+  /// own; null for all others, and until the libraries are loaded.
+  final String? libraryKey;
+
+  const NavigationTab({
+    required this.id,
+    required this.onlineOnly,
+    required this.icon,
+    required this.getLabel,
+    this.libraryKey,
+  });
+
+  /// Custom fork: [tabs] with the libraries themselves in place of their
+  /// common tab.
+  static List<NavigationTab> withLibraries(List<NavigationTab> tabs, List<LibraryEntry> entries) => [
+    for (final tab in tabs)
+      if (tab.id != NavigationTabId.libraries)
+        tab
+      else
+        for (final entry in entries)
+          NavigationTab(
+            id: tab.id,
+            onlineOnly: tab.onlineOnly,
+            icon: entry.icon,
+            getLabel: () => entry.label,
+            libraryKey: entry.libraryKey,
+          ),
+  ];
+
+  /// Where the open page is among [tabs], -1 when it is not there. A library
+  /// without a tab of its own counts to the first one.
+  static int indexIn(List<NavigationTab> tabs, NavigationTabId selected, String? libraryKey) {
+    final exact = tabs.indexWhere((tab) => tab.id == selected && tab.libraryKey == libraryKey);
+    return exact >= 0 ? exact : tabs.indexWhere((tab) => tab.id == selected);
+  }
 
   /// A bottom-bar destination whose label is pinned to one line.
   ///

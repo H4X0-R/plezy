@@ -994,6 +994,18 @@ List<MediaRatingSource>? plexRatingSources({
   return ratings.isEmpty ? null : ratings;
 }
 
+/// Custom fork: [plexRatingSources] straight from a row of `/library/metadata`.
+List<MediaRatingSource>? plexRatingsOfRow(Map<String, dynamic> row) => plexRatingSources(
+  rating: row['rating'],
+  ratingImage: row['ratingImage'],
+  audienceRating: row['audienceRating'],
+  audienceRatingImage: row['audienceRatingImage'],
+  ratingSources: [
+    for (final entry in row['Rating'] as List? ?? const [])
+      if (entry is Map) (image: entry['image'], type: entry['type'], value: entry['value']),
+  ],
+);
+
 String _plexRatingSource({Object? image, Object? type, required String fallback}) {
   final scheme = Uri.tryParse(_nonEmptyRatingString(image) ?? '')?.scheme.toLowerCase();
   if (scheme == 'imdb') return 'imdb';

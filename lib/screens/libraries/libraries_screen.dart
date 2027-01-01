@@ -786,8 +786,10 @@ class _LibrariesScreenState extends State<LibrariesScreen>
     }
 
     // Custom fork: Browse is the only view, so show the library name instead
-    // of a single tab chip.
-    if (PlatformDetector.shouldUseSideNavigation(context) && !_hasTabStrip) {
+    // of a single tab chip. On phones it is no menu, each library has its own
+    // entry in the bar below.
+    final sideNavigation = PlatformDetector.shouldUseSideNavigation(context);
+    if (sideNavigation ? !_hasTabStrip : !librariesEntryEnabled) {
       final library = selectedLibrary ?? visibleLibraries.where((l) => l.globalKey == _selectedLibraryGlobalKey).firstOrNull;
       return Row(
         mainAxisSize: .min,

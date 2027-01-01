@@ -26,6 +26,7 @@ import '../services/sub_collections.dart';
 import '../services/download_storage_service.dart';
 import '../services/settings_service.dart';
 import 'catalog_context_menu.dart';
+import 'cover_score_badge.dart';
 import 'settings_builder.dart';
 import 'watched_indicator.dart';
 import '../utils/content_utils.dart';
@@ -681,6 +682,7 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
     );
     final overlays = <Widget>[
       if (item is MediaItem && _showsWatchedIndicator(item)) WatchedIndicator(item: item),
+      if (item is MediaItem && badgeLabels.isEmpty) CoverScoreBadge(item: item, isOffline: widget.isOffline),
       if (badgeLabels.isNotEmpty) _CatalogBadges(labels: badgeLabels),
     ];
     return ExcludeSemantics(
@@ -955,6 +957,7 @@ class _MediaCardList extends StatelessWidget {
                       ),
                       if (item is MediaItem && _showsWatchedIndicator(item as MediaItem))
                         WatchedIndicator(item: item as MediaItem),
+                      if (item is MediaItem) CoverScoreBadge(item: item as MediaItem, isOffline: isOffline),
                     ],
                   ),
                 ),

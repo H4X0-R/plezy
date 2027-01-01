@@ -21,6 +21,8 @@ class MobileNavigationRail extends StatelessWidget {
     required this.selectedTab,
     required this.showLabels,
     required this.onDestinationSelected,
+    this.selectedLibraryKey,
+    this.onLibrarySelected,
     this.onLibrariesLongPress,
     this.isOffline = false,
     this.isReconnecting = false,
@@ -34,6 +36,11 @@ class MobileNavigationRail extends StatelessWidget {
   final NavigationTabId selectedTab;
   final bool showLabels;
   final ValueChanged<NavigationTabId> onDestinationSelected;
+
+  /// Custom fork: the open library, and what opens one, for the tabs that
+  /// stand for a library.
+  final String? selectedLibraryKey;
+  final ValueChanged<String>? onLibrarySelected;
   final VoidCallback? onLibrariesLongPress;
   final bool isOffline;
   final bool isReconnecting;
@@ -84,7 +91,7 @@ class MobileNavigationRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final selectedIndex = tabs.indexWhere((tab) => tab.id == selectedTab);
+    final selectedIndex = NavigationTab.indexIn(tabs, selectedTab, selectedLibraryKey);
     return LayoutBuilder(
       builder: (context, constraints) {
         final height = constraints.maxHeight;
@@ -94,7 +101,11 @@ class MobileNavigationRail extends StatelessWidget {
             showLabels && labelsFit(destinations: tabs.length, hasLeading: isOffline, height: usableHeight);
         Widget rail = NavigationRail(
           selectedIndex: selectedIndex >= 0 ? selectedIndex : null,
-          onDestinationSelected: (index) => onDestinationSelected(tabs[index].id),
+          onDestinationSelected: (index) {
+            final NavigationTab(:id, :libraryKey) = tabs[index];
+            final open = onLibrarySelected;
+            libraryKey != null && open != null ? open(libraryKey) : onDestinationSelected(id);
+          },
           labelType: labelled ? NavigationRailLabelType.all : NavigationRailLabelType.none,
           groupAlignment: groupAlignment,
           minWidth: minWidth,

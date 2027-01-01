@@ -22,6 +22,7 @@ import '../media/media_kind.dart';
 import '../media/media_library.dart';
 import '../media/media_person.dart';
 import '../media/media_playlist.dart';
+import '../media/media_rating.dart';
 import '../media/media_role.dart';
 import '../media/ids.dart';
 import '../media/media_server_client.dart';
@@ -3737,6 +3738,28 @@ class PlexClient
       },
     );
     return [for (final row in _extractMetadataList(response)) PlexMappers.mediaItem(row).roles ?? const []];
+  }
+
+  /// Custom fork: every rating of each of [ids], in one request. Lists name one
+  /// or two of them. Everything else is left out of the answer as far as the
+  /// server lets it.
+  Future<Map<String, List<MediaRatingSource>>> fetchRatings(List<String> ids) async {
+    final response = await _http.get(
+      '/library/metadata/${ids.join(',')}',
+      queryParameters: {
+        'X-Plex-Container-Start': 0,
+        'X-Plex-Container-Size': ids.length,
+        'excludeElements':
+            'Media,Image,Role,Director,Writer,Producer,Genre,Country,Guid,Collection,Label,Field,Chapter,Marker,UltraBlurColors',
+        'excludeFields': 'summary,tagline',
+      },
+    );
+    final container = _getMediaContainer(response);
+    if (container == null) throw StateError('No ratings in the answer');
+    return {
+      for (final row in container['Metadata'] as List? ?? const [])
+        if (row case {'ratingKey': final Object id}) '$id': plexRatingsOfRow(row as Map<String, dynamic>) ?? const [],
+    };
   }
 
   @override

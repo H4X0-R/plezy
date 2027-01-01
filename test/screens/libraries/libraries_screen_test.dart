@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:plezy/exceptions/media_server_exceptions.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/focus/focusable_action_bar.dart';
@@ -41,7 +40,6 @@ import 'package:plezy/utils/desktop_window_padding.dart';
 import 'package:plezy/utils/media_server_http_client.dart';
 import 'package:plezy/utils/library_content_notifier.dart';
 import 'package:plezy/media/library_change_event.dart';
-import 'package:plezy/widgets/backend_badge.dart';
 import 'package:plezy/widgets/focusable_media_card.dart';
 import 'package:plezy/widgets/focusable_tab_chip.dart';
 import 'package:plezy/widgets/overlay_sheet.dart';
@@ -110,15 +108,6 @@ const _longLibrary = MediaLibrary(
   kind: MediaKind.show,
   serverId: 'server',
   serverName: 'Living Room Media Server With A Long Name',
-);
-// A second server, so the picker title adds the server-name line.
-const _otherServerLibrary = MediaLibrary(
-  id: 'movies',
-  backend: MediaBackend.jellyfin,
-  title: 'Movies',
-  kind: MediaKind.movie,
-  serverId: 'server-b',
-  serverName: 'Server B',
 );
 // Pixel 5, the #3021 report device.
 const _phoneViewport = Size(393, 851);
@@ -520,37 +509,14 @@ void main() {
     addTearDown(harness.dispose);
 
     await harness.pump(tester, viewport: _phoneViewport);
-    _expectPickerClearsToolbar(tester, [_longLibrary.title]);
+    _expectTitleClearsToolbar(tester, _longLibrary.title);
+    expect(find.byTooltip(t.libraries.selectLibrary), findsNothing, reason: 'custom fork: no picker');
 
     // A larger system font still ellipsizes rather than overlapping.
     tester.platformDispatcher.textScaleFactorTestValue = 1.3;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pumpAndSettle();
-    _expectPickerClearsToolbar(tester, [_longLibrary.title]);
-  });
-
-  testWidgets('a long name on a multi-server setup ellipsizes the picker title and server label (#3021)', (
-    tester,
-  ) async {
-    final harness = await _Harness.create(
-      _GatedPreferences({
-        'selected_library_key': _longLibrary.globalKey,
-        'library_tab_${_longLibrary.globalKey}': LibraryTabType.browse.name,
-      }),
-      libraryOrder: const [_longLibrary, _otherServerLibrary],
-    );
-    addTearDown(harness.dispose);
-
-    await harness.pump(tester, viewport: _phoneViewport);
-
-    _expectPickerClearsToolbar(tester, [_longLibrary.title, _longLibrary.serverName!]);
-    final badge = find.descendant(of: find.byTooltip(t.libraries.selectLibrary), matching: find.byType(BackendBadge));
-    expect(badge, findsOneWidget);
-    expect(
-      tester.getRect(badge).right,
-      lessThan(tester.getRect(find.byIcon(Symbols.arrow_drop_down_rounded)).left),
-      reason: 'the server badge stays visible',
-    );
+    _expectTitleClearsToolbar(tester, _longLibrary.title);
   });
 
   testWidgets('a narrow phone keeps Library options and Shuffle direct and folds Manage and Refresh into a menu', (
@@ -728,22 +694,16 @@ void _expectActionOrder(WidgetTester tester, List<String> tooltips) {
   }
 }
 
-/// Asserts the phone library picker shows each of [texts] on one ellipsized
-/// line, and that the picker and its ▾ end before the toolbar actions start
-/// instead of painting under them (#3021).
-void _expectPickerClearsToolbar(WidgetTester tester, List<String> texts) {
+/// Asserts the library's name stands on one ellipsized line and ends before
+/// the toolbar actions start instead of painting under them (#3021).
+void _expectTitleClearsToolbar(WidgetTester tester, String title) {
   expect(tester.takeException(), isNull);
-  final picker = find.byTooltip(t.libraries.selectLibrary);
-  final arrow = tester.getRect(find.descendant(of: picker, matching: find.byIcon(Symbols.arrow_drop_down_rounded)));
   final actions = tester.getRect(
     find.ancestor(of: find.byTooltip(t.libraries.shuffleLibrary), matching: find.byType(FocusableActionBar)),
   );
-  for (final text in texts) {
-    final finder = find.descendant(of: picker, matching: find.text(text));
-    expect(tester.renderObject<RenderParagraph>(finder).didExceedMaxLines, isTrue, reason: '"$text" is ellipsized');
-    expect(tester.getRect(finder).right, lessThanOrEqualTo(arrow.left));
-  }
-  expect(arrow.right, lessThanOrEqualTo(actions.left));
+  final finder = find.text(title);
+  expect(tester.renderObject<RenderParagraph>(finder).didExceedMaxLines, isTrue, reason: '"$title" is ellipsized');
+  expect(tester.getRect(finder).right, lessThanOrEqualTo(actions.left));
 }
 
 final class _Harness {

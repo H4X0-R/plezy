@@ -298,7 +298,8 @@ void main() {
 
     expect(find.text('62%'), findsOneWidget);
     expect(find.text('87%'), findsOneWidget);
-    expect(find.text('7.4'), findsOneWidget);
+    // Custom fork: our own score of the film, 7.4 as well, comes first.
+    expect(find.text('7.4'), findsNWidgets(2));
     expect(find.byType(SvgPicture), findsNWidgets(3));
     expect(find.textContaining('★ 6.2', findRichText: true), findsNothing);
     // The redundant type label no longer opens the line.
@@ -2251,11 +2252,12 @@ void main() {
 
       // 1100 wide: everything fits (test font ~13px/char puts the full strip
       // near 740px against ~1068px of hero width).
-      expectChips(present: ['2017', 'PG-13', '1h 46min', '1080p', '9.2', '7.4', '6.4', rate], absent: []);
+      expectChips(present: ['2017', 'PG-13', '1h 46min', '1080p', '7.7', '9.2', '7.4', '6.4', rate], absent: []);
 
+      // The 7.7 is the custom fork's own score of the three.
       // The scores pill sheds badges from the end before anything else.
       await resizeTo(660);
-      expectChips(present: ['2017', 'PG-13', '1h 46min', '1080p', '9.2', rate], absent: ['7.4', '6.4']);
+      expectChips(present: ['2017', 'PG-13', '1h 46min', '1080p', '7.7', rate], absent: ['7.4', '6.4']);
 
       void expectScoresRow(List<String> scores) {
         final rateDy = tester.getCenter(find.text(rate)).dy;
@@ -2272,13 +2274,13 @@ void main() {
       // or Rate.
       await resizeTo(420);
       expectChips(present: ['2017', '1h 46min', rate], absent: ['9.2', '7.4', '6.4', '1080p', 'PG-13']);
-      expectScoresRow(['9.2', '7.4', '6.4']);
+      expectScoresRow(['7.7', '9.2', '7.4', '6.4']);
 
       // Down to the bone: the strip keeps the year and the interactive Rate
-      // chip, and the scores row still has room for all three.
+      // chip, and the scores row keeps its first three.
       await resizeTo(320);
       expectChips(present: ['2017', rate], absent: ['1h 46min', '1080p', 'PG-13', '9.2']);
-      expectScoresRow(['9.2', '7.4', '6.4']);
+      expectScoresRow(['7.7', '9.2', '7.4']);
     });
 
     testWidgets('phone-width hero centres the title, chip rows and actions; wider heroes stay left', (tester) async {

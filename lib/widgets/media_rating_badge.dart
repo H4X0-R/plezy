@@ -4,10 +4,12 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../media/media_item.dart';
 import '../media/media_rating.dart';
+import '../utils/cover_score.dart';
 import '../utils/formatters.dart';
 import '../utils/rating_utils.dart';
 import '../utils/text_measure_cache.dart';
 import 'app_icon.dart';
+import 'cover_pill.dart';
 
 /// Every attributed score for [item], falling back to [fallbackItem] as a
 /// whole rather than per-source — a show's ratings never mix with an
@@ -156,7 +158,13 @@ Widget _buildContent({
           child: SvgPicture.asset(info.assetPath, theme: SvgTheme(currentColor: foreground)),
         )
       else
-        AppIcon(fallbackIcon, fill: 1, color: foreground, size: size),
+        AppIcon(
+          fallbackIcon,
+          fill: 1,
+          // Custom fork: our own score keeps the star it has on the cover.
+          color: source == ownScoreSource ? CoverPill.yellow : foreground,
+          size: size,
+        ),
       SizedBox(width: spacing ?? 4),
       Text(info?.formattedValue ?? formatRating(value), maxLines: 1, overflow: TextOverflow.clip, style: style),
     ],

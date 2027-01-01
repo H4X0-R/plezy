@@ -69,6 +69,8 @@ import '../providers/offline_watch_provider.dart';
 import '../providers/watch_state_store.dart';
 import '../services/catalog/catalog_source.dart';
 import '../services/catalog/community_ratings.dart';
+import '../services/cover_scores.dart';
+import '../utils/cover_score.dart';
 import '../services/catalog/library_watchlist_candidates.dart';
 import '../utils/app_logger.dart';
 import '../utils/formatters.dart';
@@ -914,9 +916,15 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
         });
   }
 
-  /// [metadata]'s scores with the connected trackers' merged in.
-  List<MediaRatingSource> _titleRatings(MediaItem metadata) =>
-      withCommunityRatings(mediaRatingsFor(metadata), _communityRatings);
+  /// [metadata]'s scores with the connected trackers' merged in. Custom fork:
+  /// for a film the score on its cover comes first.
+  List<MediaRatingSource> _titleRatings(MediaItem metadata) {
+    final ratings = withCommunityRatings(mediaRatingsFor(metadata), _communityRatings);
+    final own = metadata.isMovie
+        ? CoverScores.instance.knownScoreOf(metadata) ?? coverScoreOf(mediaRatingsFor(metadata))
+        : null;
+    return own == null ? ratings : [MediaRatingSource(source: ownScoreSource, value: own), ...ratings];
+  }
 
   /// Hook up the watchlist action's data: every watchlist-capable catalog
   /// source this item resolves in, with its per-source ids. No-ops offline

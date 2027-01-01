@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/i18n/strings.g.dart';
+import 'package:plezy/navigation/library_entries.dart';
 import 'package:plezy/navigation/navigation_tabs.dart';
 import 'package:plezy/utils/platform_detector.dart';
 import 'package:plezy/widgets/mobile_navigation_rail.dart';
@@ -45,6 +46,29 @@ void main() {
 
     await tester.tap(find.text(t.common.search));
     expect(selected, NavigationTabId.search);
+  });
+
+  testWidgets('a tab that is a library opens it, and only that one is marked (custom fork)', (tester) async {
+    String? opened;
+    await tester.pumpWidget(
+      wrap(
+        MobileNavigationRail(
+          tabs: NavigationTab.withLibraries(tabs, const [
+            LibraryEntry(icon: Icons.movie, label: 'Filme', libraryKey: 's:1'),
+            LibraryEntry(icon: Icons.tv, label: 'Serien', libraryKey: 's:2'),
+          ]),
+          selectedTab: NavigationTabId.libraries,
+          selectedLibraryKey: 's:2',
+          showLabels: true,
+          onDestinationSelected: (_) => fail('not the common tab'),
+          onLibrarySelected: (key) => opened = key,
+        ),
+      ),
+    );
+
+    expect(tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex, 2);
+    await tester.tap(find.text('Filme'));
+    expect(opened, 's:1');
   });
 
   testWidgets('labels follow the nav bar label setting', (tester) async {
