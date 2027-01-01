@@ -1,5 +1,7 @@
 // Custom fork: feature switches for this personal build.
 
+import 'package:flutter/foundation.dart';
+
 import '../media/media_hub.dart';
 import '../services/settings_service.dart' show EpisodePosterMode, SettingsService;
 import 'platform_detector.dart';
@@ -23,6 +25,15 @@ const bool libraryExtraTabsEnabled = false;
 /// Custom fork: the navigation on the left has no "Libraries" entry; the film
 /// and show libraries stand there themselves, between home and search.
 const bool librariesEntryEnabled = false;
+
+/// Custom fork: nothing on the server can be deleted from the app (films,
+/// shows, seasons, episodes, collections, playlists, the trash of a library).
+/// That is done in Plex itself. Downloads on the device are not affected.
+bool get serverDeletionEnabled => debugServerDeletion;
+
+/// Lets the tests of the code behind it run.
+@visibleForTesting
+bool debugServerDeletion = false;
 
 /// Custom fork: settings that are hidden on every platform: services
 /// (trackers, Seerr), download location, crash reports, debug logging, backup,

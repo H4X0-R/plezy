@@ -33,6 +33,7 @@ import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/plex_client.dart';
 import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/theme/mono_theme.dart';
+import 'package:plezy/utils/custom_fork.dart';
 import 'package:plezy/utils/active_client_scope.dart';
 import 'package:plezy/utils/media_navigation_helper.dart';
 import 'package:plezy/utils/media_server_http_client.dart';
@@ -319,6 +320,10 @@ void main() {
     expect(tester.widgetList<PlaylistItemCard>(find.byType(PlaylistItemCard)).every((card) => !card.isMoving), isTrue);
   });
 
+  group('deletion', () {
+    setUp(() => debugServerDeletion = true);
+    tearDown(() => debugServerDeletion = false);
+
   testWidgets('successful playlist deletion pops true from the detail route', (tester) async {
     final harness = await _createHarness(_mediaItems(1), deleteResult: true);
     bool? routeResult;
@@ -432,6 +437,8 @@ void main() {
     expect(find.byType(MediaCard), findsOneWidget);
     expect(reloads, 0);
   });
+  });
+
   testWidgets('Jellyfin playlist Play shows cancellable loading and commits no queue on cancel', (tester) async {
     final items = [
       testMediaItem(

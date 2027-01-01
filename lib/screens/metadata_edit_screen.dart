@@ -33,7 +33,11 @@ import '../services/content_changes.dart';
 class MetadataEditScreen extends StatefulWidget {
   final MediaItem metadata;
 
-  const MetadataEditScreen({super.key, required this.metadata});
+  /// Custom fork: shows the posters and backgrounds instead of the texts; they
+  /// have an entry of their own in the menu.
+  final bool artwork;
+
+  const MetadataEditScreen({super.key, required this.metadata, this.artwork = false});
 
   @override
   State<MetadataEditScreen> createState() => _MetadataEditScreenState();
@@ -113,6 +117,8 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
       Navigator.pop(context);
     }
   }
+
+  String get _screenTitle => widget.artwork ? t.metadataEdit.artwork : t.metadataEdit.screenTitle;
 
   bool get _hasChanges {
     final adapter = _adapter;
@@ -350,19 +356,22 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return FocusedScrollScaffold(title: Text(t.metadataEdit.screenTitle), slivers: [LoadingIndicatorBox.sliver]);
+      return FocusedScrollScaffold(title: Text(_screenTitle), slivers: [LoadingIndicatorBox.sliver]);
     }
 
     final adapter = _adapter;
     final draft = _draft;
     if (adapter == null || draft == null) {
       return FocusedScrollScaffold(
-        title: Text(t.metadataEdit.screenTitle),
+        title: Text(_screenTitle),
         slivers: [SliverFillRemaining(child: Center(child: Text(t.metadataEdit.metadataUpdateFailed)))],
       );
     }
 
-    final sections = adapter.schemaFor(draft).where((section) => section.fields.isNotEmpty).toList();
+    final sections = adapter
+        .schemaFor(draft)
+        .where((section) => section.fields.isNotEmpty && (section.id == 'artwork') == widget.artwork)
+        .toList();
     return PopScope(
       // Custom fork: leaving with unsaved edits asks whether to save them.
       canPop: !_isCommitting && !_hasChanges,
@@ -370,12 +379,12 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
         if (!didPop && !_isCommitting && _hasChanges) unawaited(_confirmLeave());
       },
       child: FocusedScrollScaffold(
-        title: Text(t.metadataEdit.screenTitle),
+        title: Text(_screenTitle),
         focusableAppBarActions: true,
         actions: [
           if (_isCommitting)
             const Padding(padding: .all(12), child: LoadingIndicatorBox(size: 24))
-          else
+          else if (!widget.artwork)
             FocusableButton(
               onPressed: _hasChanges ? _save : null,
               child: IconButton(
@@ -404,10 +413,11 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
       child: Column(
         crossAxisAlignment: .start,
         children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(section.title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: .bold)),
-          ),
+          if (!widget.artwork)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(section.title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: .bold)),
+            ),
           for (final field in section.fields) _buildField(adapter, draft, field),
         ],
       ),

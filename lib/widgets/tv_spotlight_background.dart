@@ -21,6 +21,7 @@ import 'cover_score_badge.dart';
 import 'cycling_media_backdrop.dart';
 import 'fitting_title_text.dart';
 import 'fitted_metadata_line.dart';
+import 'found_background_builder.dart';
 import 'settings_builder.dart';
 import 'media_rating_badge.dart';
 import 'optimized_media_image.dart' show ClearLogoImage, blurArtwork;
@@ -68,26 +69,34 @@ class TvSpotlightBackground extends StatelessWidget {
     // rotating layer avoids full-screen saveLayers on low-end TVs.
     final size = MediaQuery.sizeOf(context);
     final containerAspect = size.width / size.height;
-    final fallbackPaths = media == null
-        ? const <String>[]
-        : <String>[...media.heroArtCandidates(containerAspectRatio: containerAspect), ?media.thumbPath];
     return SettingValueBuilder<bool>(
       pref: SettingsService.tvCornerSpotlightBackdrop,
       builder: (context, cornerBackdrop, _) {
         final backdropSize = cornerBackdrop ? Size(size.width * 0.68, size.height * 0.72) : size;
-        final backdrop = CyclingMediaBackdrop(
-          mediaKey: media?.globalKey,
-          imagePaths: media?.heroRotationPaths(containerAspectRatio: containerAspect) ?? const [],
-          fallbackImagePaths: fallbackPaths,
-          client: client,
-          localArtworkPathResolver: localArtworkPathResolver == null ? null : (path) => localArtworkPathResolver!(path),
-          allowNetwork: allowNetwork,
-          // Always request at full-screen size: the corner box only crops the
-          // layout. A mode-dependent size would change the transcode URL and
-          // cold-start every cached backdrop when the setting is toggled.
-          width: size.width,
-          height: size.height,
-          fallbackColor: media == null ? bgColor : Theme.of(context).colorScheme.surfaceContainerHighest,
+        // Custom fork: the cover only stands in when the server has no
+        // background at all.
+        final backdrop = FoundBackgroundBuilder(
+          item: media,
+          client: allowNetwork ? client : null,
+          builder: (context, shown, searching) => CyclingMediaBackdrop(
+            mediaKey: media?.globalKey,
+            imagePaths: shown?.heroRotationPaths(containerAspectRatio: containerAspect) ?? const [],
+            fallbackImagePaths: [
+              ...?shown?.heroArtCandidates(containerAspectRatio: containerAspect),
+              if (!searching) ?shown?.thumbPath,
+            ],
+            client: client,
+            localArtworkPathResolver: localArtworkPathResolver == null
+                ? null
+                : (path) => localArtworkPathResolver!(path),
+            allowNetwork: allowNetwork,
+            // Always request at full-screen size: the corner box only crops the
+            // layout. A mode-dependent size would change the transcode URL and
+            // cold-start every cached backdrop when the setting is toggled.
+            width: size.width,
+            height: size.height,
+            fallbackColor: media == null ? bgColor : Theme.of(context).colorScheme.surfaceContainerHighest,
+          ),
         );
         return Stack(
           fit: StackFit.expand,

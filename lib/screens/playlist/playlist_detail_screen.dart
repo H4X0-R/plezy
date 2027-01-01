@@ -10,6 +10,7 @@ import '../../media/media_playlist.dart';
 import '../../services/media_list_playback_launcher.dart';
 import '../../services/playlist_items_loader.dart';
 import '../../utils/app_logger.dart';
+import '../../utils/custom_fork.dart';
 import '../../utils/error_message_utils.dart';
 import '../../utils/continuation_pagination_coordinator.dart';
 import '../../utils/music_navigation.dart';
@@ -126,7 +127,7 @@ class _PlaylistDetailScreenState extends BaseMediaListDetailScreen<PlaylistDetai
       // wrapped in the neutral [MediaServerClient.deletePlaylist]). Smart
       // playlists are still skipped — they're a Plex concept and are
       // managed server-side via filter rules, not via DELETE.
-      if (!widget.playlist.smart)
+      if (serverDeletionEnabled && !widget.playlist.smart)
         FocusableAction(
           icon: Symbols.delete_rounded,
           tooltip: t.playlists.delete,

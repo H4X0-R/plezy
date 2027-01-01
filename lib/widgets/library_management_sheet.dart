@@ -18,6 +18,7 @@ import '../providers/multi_server_provider.dart';
 import '../profiles/active_profile_provider.dart';
 import '../utils/app_logger.dart';
 import '../utils/content_utils.dart';
+import '../utils/custom_fork.dart';
 import '../utils/dialogs.dart';
 import '../utils/platform_detector.dart';
 import '../utils/provider_extensions.dart';
@@ -169,15 +170,16 @@ List<ContextMenuItem> _getLibraryMenuItems(MediaLibrary library) {
       confirmationMessage: t.libraries.analyzeLibraryConfirm(title: library.title),
     ),
     refresh,
-    ContextMenuItem(
-      value: 'empty_trash',
-      icon: Symbols.delete_outline_rounded,
-      label: t.libraries.emptyTrash,
-      requiresConfirmation: true,
-      confirmationTitle: t.libraries.emptyTrash,
-      confirmationMessage: t.libraries.emptyTrashConfirm(title: library.title),
-      isDestructive: true,
-    ),
+    if (serverDeletionEnabled)
+      ContextMenuItem(
+        value: 'empty_trash',
+        icon: Symbols.delete_outline_rounded,
+        label: t.libraries.emptyTrash,
+        requiresConfirmation: true,
+        confirmationTitle: t.libraries.emptyTrash,
+        confirmationMessage: t.libraries.emptyTrashConfirm(title: library.title),
+        isDestructive: true,
+      ),
   ];
 }
 

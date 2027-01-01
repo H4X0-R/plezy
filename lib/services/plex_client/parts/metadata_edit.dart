@@ -191,6 +191,26 @@ mixin _PlexMetadataEditMethods on _PlexClientInternals {
     }
   }
 
+  /// Custom fork: the background Plex puts first among those it has for
+  /// [ratingKey], null when it has none. Throws when it could not be asked.
+  Future<String?> fetchBestBackground(String ratingKey) async {
+    final container = _getMediaContainer(await _getWithFailover('/library/metadata/$ratingKey/arts'));
+    if (container == null) throw StateError('No backgrounds in the answer');
+    String? best;
+    for (final row in container['Metadata'] as List? ?? const []) {
+      if (row is! Map) continue;
+      // The full picture; only an address the server can load itself.
+      final path = [
+        row['key'],
+        row['thumb'],
+      ].whereType<String>().where((path) => path.startsWith('/') || path.startsWith('http')).firstOrNull;
+      if (path == null) continue;
+      if (row['selected'] == true) return path;
+      best ??= path;
+    }
+    return best;
+  }
+
   Future<bool> setArtworkFromUrl(String ratingKey, String element, String url) async {
     final target = _artworkTarget(element);
     final result = await _wrapBoolApiCall(

@@ -17,6 +17,7 @@ import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/theme/mono_theme.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/plex_api_cache.dart';
+import 'package:plezy/utils/custom_fork.dart';
 import 'package:plezy/utils/platform_detector.dart';
 import 'package:plezy/widgets/library_management_sheet.dart';
 import 'package:plezy/widgets/overlay_sheet.dart';
@@ -342,8 +343,22 @@ void main() {
     expect(optionsIn('User Movies'), findsNothing);
   });
 
+  testWidgets('the trash of a library cannot be emptied from the app', (tester) async {
+    final harness = _LibraryActionHarness(includeOwner: true);
+    addTearDown(harness.dispose);
+    await _pumpLibraryManagementLauncher(tester, multiServerProvider: harness.provider);
+    await tester.tap(find.text('Open library management'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(t.libraries.libraryOptions));
+    await tester.pumpAndSettle();
+    expect(find.text(t.libraries.scanLibraryFiles), findsOneWidget);
+    expect(find.text(t.libraries.emptyTrash), findsNothing);
+  });
+
   for (final action in ['scan', 'empty_trash']) {
     testWidgets('$action refuses an absent library owner while another Plex server is online', (tester) async {
+      debugServerDeletion = true;
+      addTearDown(() => debugServerDeletion = false);
       final harness = _LibraryActionHarness(includeOwner: false);
       addTearDown(harness.dispose);
       await _pumpLibraryManagementLauncher(tester, multiServerProvider: harness.provider);
@@ -356,6 +371,8 @@ void main() {
     });
 
     testWidgets('$action reaches only the exact library owner with the original section id', (tester) async {
+      debugServerDeletion = true;
+      addTearDown(() => debugServerDeletion = false);
       final harness = _LibraryActionHarness(includeOwner: true);
       addTearDown(harness.dispose);
       await _pumpLibraryManagementLauncher(tester, multiServerProvider: harness.provider);

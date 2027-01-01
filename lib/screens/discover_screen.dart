@@ -24,6 +24,7 @@ import '../utils/content_utils.dart';
 import '../widgets/cover_pill.dart';
 import '../widgets/cover_score_badge.dart';
 import '../widgets/cycling_media_backdrop.dart';
+import '../widgets/found_background_builder.dart';
 import '../widgets/hero_carousel_backdrop.dart';
 import '../widgets/optimized_media_image.dart' show ClearLogoImage, blurArtwork;
 import '../widgets/rasterized_gradient.dart';
@@ -1528,23 +1529,30 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   Widget _buildHeroArtwork(MediaItem heroItem, double heroHeight, {required Size artSize, required bool active}) {
     final screenWidth = MediaQuery.sizeOf(context).width;
     final heroAspectRatio = screenWidth / heroHeight;
-    final heroArtPaths = heroItem.heroArtCandidates(containerAspectRatio: heroAspectRatio);
     final fallbackColor = Theme.of(context).colorScheme.surfaceContainerHighest;
-    if (heroArtPaths.isEmpty) return ColoredBox(color: fallbackColor);
-    // heroClient resolves to the actual server's client (Plex or Jellyfin) so
-    // each backend's transcoder builds sized URLs. Size the request to the
-    // drift box, which is wider than the hero, so the art stays sharp.
-    return blurArtwork(
-      CyclingMediaBackdrop(
-        mediaKey: heroItem.globalKey,
-        imagePaths: heroItem.heroRotationPaths(containerAspectRatio: heroAspectRatio),
-        fallbackImagePaths: heroArtPaths,
-        client: _getMediaClientForItem(heroItem),
-        active: active && _isTabVisible,
-        width: artSize.width,
-        height: artSize.height,
-        fallbackColor: fallbackColor,
-      ),
+    final heroClient = _getMediaClientForItem(heroItem);
+    return FoundBackgroundBuilder(
+      item: heroItem,
+      client: heroClient,
+      builder: (context, shown, _) {
+        final heroArtPaths = shown!.heroArtCandidates(containerAspectRatio: heroAspectRatio);
+        if (heroArtPaths.isEmpty) return ColoredBox(color: fallbackColor);
+        // heroClient resolves to the actual server's client (Plex or Jellyfin) so
+        // each backend's transcoder builds sized URLs. Size the request to the
+        // drift box, which is wider than the hero, so the art stays sharp.
+        return blurArtwork(
+          CyclingMediaBackdrop(
+            mediaKey: heroItem.globalKey,
+            imagePaths: shown.heroRotationPaths(containerAspectRatio: heroAspectRatio),
+            fallbackImagePaths: heroArtPaths,
+            client: heroClient,
+            active: active && _isTabVisible,
+            width: artSize.width,
+            height: artSize.height,
+            fallbackColor: fallbackColor,
+          ),
+        );
+      },
     );
   }
 

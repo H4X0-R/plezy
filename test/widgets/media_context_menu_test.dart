@@ -50,6 +50,7 @@ import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/plex_auth_service.dart';
 import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/services/catalog/catalog_source.dart';
+import 'package:plezy/utils/custom_fork.dart';
 import 'package:plezy/utils/deletion_notifier.dart';
 import 'package:plezy/utils/external_ids.dart';
 import 'package:plezy/theme/mono_theme.dart';
@@ -270,7 +271,30 @@ void main() {
     });
   });
 
+  testWidgets('nothing can be deleted from the server, and the artwork follows the editor', (tester) async {
+    final requests = <Uri>[];
+    final menuKey = await _pumpJellyfinMovieMenu(
+      tester,
+      isAdministrator: true,
+      requests: requests,
+      handler: (_) async => _canDeleteResponse('movie-1', true),
+    );
+
+    await _openMenu(tester, menuKey);
+
+    expect(find.text(t.mediaMenu.deleteMovieFromServer), findsNothing);
+    expect(requests.where((uri) => uri.queryParameters['Fields'] == 'CanDelete'), isEmpty);
+    final edit = tester.getCenter(find.text(t.metadataEdit.editMetadata));
+    final artwork = tester.getCenter(find.text(t.metadataEdit.artwork));
+    final tag = tester.getCenter(find.text(t.metadataEdit.quickTag));
+    expect(artwork.dy, greaterThan(edit.dy));
+    expect(tag.dy, greaterThan(artwork.dy));
+  });
+
   group('MediaContextMenu delete gate', () {
+    setUp(() => debugServerDeletion = true);
+    tearDown(() => debugServerDeletion = false);
+
     testWidgets('hides delete for an administrator the server refuses (issue #1749)', (tester) async {
       final menuKey = await _pumpJellyfinMovieMenu(
         tester,
@@ -377,6 +401,9 @@ void main() {
   });
 
   group('MediaContextMenu Plex delete gate (#2897)', () {
+    setUp(() => debugServerDeletion = true);
+    tearDown(() => debugServerDeletion = false);
+
     http.Response root(Object? allowMediaDeletion) => jsonResponse({
       'MediaContainer': {'friendlyName': 'Plex', 'allowMediaDeletion': ?allowMediaDeletion},
     });
@@ -579,6 +606,8 @@ void main() {
 
       await _openMenu(tester, menuKey);
       expect(find.text(t.common.addTo), findsNothing, reason: 'no playlist to choose instead');
+      await tester.ensureVisible(_addToCollectionEntry);
+      await tester.pumpAndSettle();
       await tester.tap(_addToCollectionEntry);
       await tester.pumpAndSettle();
 
@@ -595,6 +624,9 @@ void main() {
   });
 
   group('MediaContextMenu delete confirmation', () {
+    setUp(() => debugServerDeletion = true);
+    tearDown(() => debugServerDeletion = false);
+
     testWidgets('names the episode, never the show, at every step (issue #1781)', (tester) async {
       final menuKey = await _pumpJellyfinItemMenu(
         tester,

@@ -104,6 +104,27 @@ void main() {
     expect(requests.preferenceUpdatePayloads.map((payload) => payload['useOriginalTitle']), orderedEquals(['0', '1']));
   });
 
+  testWidgets('the artwork is a page of its own and not among the texts', (tester) async {
+    final harness = await _pumpEditor(tester, _PlexMetadataRequests());
+    addTearDown(harness.dispose);
+    final schema = find.byType(Card, skipOffstage: false);
+    expect(schema, findsWidgets);
+    expect(find.text('Artwork', skipOffstage: false), findsNothing);
+
+    final context = tester.element(find.byType(MetadataEditScreen));
+    unawaited(
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute<void>(builder: (_) => MetadataEditScreen(metadata: _show(), artwork: true))),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Artwork'), findsOneWidget);
+    expect(find.byType(Card), findsOneWidget);
+    expect(_fieldTile('Background'), findsOneWidget);
+    expect(_fieldTile('Title'), findsNothing);
+    expect(find.byTooltip('Save'), findsNothing);
+  });
+
   testWidgets('D-pad arrows in a choice dialog move focus without committing a value', (tester) async {
     final requests = _PlexMetadataRequests();
     final harness = await _pumpEditor(tester, requests);

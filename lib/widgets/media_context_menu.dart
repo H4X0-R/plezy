@@ -572,6 +572,7 @@ class MediaContextMenuState extends State<MediaContextMenu> {
         mediaKind == MediaKind.show ||
         mediaKind == MediaKind.season;
     final canDeleteFromServer =
+        serverDeletionEnabled &&
         isDeletableKind &&
         (itemBackend != MediaBackend.plex || isAdmin) &&
         isMediaDeletionAllowed(
@@ -633,9 +634,12 @@ class MediaContextMenuState extends State<MediaContextMenu> {
           downloadValue: menu.isPlaylist ? 'download_playlist' : 'download_collection',
         ),
       // Custom fork: edit a collection without opening it first.
-      if (menu.isCollection && menu.canEditMetadata)
+      if (menu.isCollection && menu.canEditMetadata) ...[
         _MenuAction(value: 'edit_metadata', icon: Symbols.edit_rounded, label: t.metadataEdit.editMetadata),
-      _MenuAction(value: 'delete', icon: Symbols.delete_rounded, label: t.common.delete, destructive: true),
+        _MenuAction(value: 'edit_artwork', icon: Symbols.image_rounded, label: t.metadataEdit.artwork),
+      ],
+      if (serverDeletionEnabled)
+        _MenuAction(value: 'delete', icon: Symbols.delete_rounded, label: t.common.delete, destructive: true),
     ];
   }
 
@@ -680,8 +684,11 @@ class MediaContextMenuState extends State<MediaContextMenu> {
         _MenuAction(value: 'details', icon: Symbols.info_rounded, label: t.mediaMenu.viewDetails),
       if (isVideoKind) _MenuAction(value: 'rate', icon: Symbols.star_rounded, label: t.mediaMenu.rate),
       // Edit Metadata — admin-only and backend-capability gated.
-      if (menu.canEditMetadata)
+      // Custom fork: the artwork is an entry of its own, not part of the editor.
+      if (menu.canEditMetadata) ...[
         _MenuAction(value: 'edit_metadata', icon: Symbols.edit_rounded, label: t.metadataEdit.editMetadata),
+        _MenuAction(value: 'edit_artwork', icon: Symbols.image_rounded, label: t.metadataEdit.artwork),
+      ],
       // Quick Tag — same admin/capability gate as Edit Metadata, restricted to
       // the kinds whose schema carries a 'label' field on both backends.
       if (menu.canEditMetadata && isMovieOrShow)
@@ -896,10 +903,12 @@ class MediaContextMenuState extends State<MediaContextMenu> {
       case 'remove_sync':
         await _handleRemoveSyncRule(context);
         break;
-      case 'edit_metadata':
+      case 'edit_metadata' || 'edit_artwork':
         await Navigator.push(
           context,
-          MaterialPageRoute<void>(builder: (_) => MetadataEditScreen(metadata: menu.mediaItem!)),
+          MaterialPageRoute<void>(
+            builder: (_) => MetadataEditScreen(metadata: menu.mediaItem!, artwork: selected == 'edit_artwork'),
+          ),
         );
         LibraryRefreshNotifier().notifyCollectionsChanged();
         _notifyListRefresh();
@@ -952,9 +961,15 @@ class MediaContextMenuState extends State<MediaContextMenu> {
       case 'rate':
         if (context.mounted) await _handleRate(context, mediaItem);
         break;
-      case 'edit_metadata':
+      case 'edit_metadata' || 'edit_artwork':
         outcome.didNavigate = true;
-        if (context.mounted) await _pushAndRefresh(context, mediaItem, MetadataEditScreen(metadata: mediaItem));
+        if (context.mounted) {
+          await _pushAndRefresh(
+            context,
+            mediaItem,
+            MetadataEditScreen(metadata: mediaItem, artwork: selected == 'edit_artwork'),
+          );
+        }
         break;
       case 'quick_tag':
         if (context.mounted) await _showQuickTagDialog(context, mediaItem);

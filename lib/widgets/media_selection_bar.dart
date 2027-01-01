@@ -373,10 +373,12 @@ class _MediaSelectionBarState extends State<MediaSelectionBar> {
     return true;
   }
 
-  Future<bool> _edit() async {
+  Future<bool> _edit({bool artwork = false}) async {
     final entry = _selection.entries.single;
     final navigator = Navigator.of(context);
-    await navigator.push(MaterialPageRoute<void>(builder: (_) => MetadataEditScreen(metadata: entry.item)));
+    await navigator.push(
+      MaterialPageRoute<void>(builder: (_) => MetadataEditScreen(metadata: entry.item, artwork: artwork)),
+    );
     if (entry.item.kind == MediaKind.collection) {
       // Labels decide which collections are sub-collections.
       LibraryRefreshNotifier().notifyCollectionsChanged();
@@ -412,6 +414,7 @@ class _MediaSelectionBarState extends State<MediaSelectionBar> {
     );
     if (!mounted) return false;
     return switch (picked) {
+      'edit_artwork' => await _edit(artwork: true),
       'download' => await _download(),
       'remove_from_collection' => await _removeFromCollection(),
       'remove_from_continue_watching' => await _removeFromContinueWatching(),
@@ -443,10 +446,12 @@ class _MediaSelectionBarState extends State<MediaSelectionBar> {
             items.length == 1 &&
             _isAdminFor(items.single) &&
             supportsMetadataEdit(_clientFor(items.single), items.single.kind);
-        final canDelete = (onlyTitles || onlyCollections) && items.every(_mayDelete);
+        final canDelete = serverDeletionEnabled && (onlyTitles || onlyCollections) && items.every(_mayDelete);
         final canManageCollections = items.every((item) => item.backend == MediaBackend.plex || _isAdminFor(item));
 
         final more = <AppMenuItem<String>>[
+          if (canEdit)
+            AppMenuItem(value: 'edit_artwork', icon: Symbols.image_rounded, label: t.metadataEdit.artwork),
           if (onlyTitles && items.length == 1 && downloadsAvailable)
             AppMenuItem(value: 'download', icon: Symbols.download_rounded, label: t.downloads.downloadNow),
           if (onlyTitles && canManageCollections && entries.every((entry) => entry.collectionId != null))

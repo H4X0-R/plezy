@@ -98,6 +98,7 @@ import '../utils/library_content_notifier.dart';
 import '../utils/tone_mapped_logo_image.dart';
 import '../widgets/episode_card.dart';
 import '../widgets/fitting_title_text.dart';
+import '../widgets/found_background_builder.dart';
 import '../utils/media_navigation_helper.dart';
 import '../widgets/focusable_tab_chip.dart';
 import '../widgets/hub_section.dart';
@@ -4732,16 +4733,18 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
             child: Stack(
               fit: .expand,
               children: [
-                Builder(
-                  builder: (context) {
+                FoundBackgroundBuilder(
+                  item: metadata,
+                  client: widget.isOffline ? null : _getArtworkMediaClient(context),
+                  builder: (context, shown, _) {
                     final containerAspect = size.width / artHeight;
-                    final heroArtPaths = metadata.heroArtCandidates(containerAspectRatio: containerAspect);
+                    final heroArtPaths = shown!.heroArtCandidates(containerAspectRatio: containerAspect);
                     if (heroArtPaths.isEmpty) return const PlaceholderContainer();
 
                     return blurArtwork(
                       CyclingMediaBackdrop(
                         mediaKey: metadata.globalKey,
-                        imagePaths: metadata.heroRotationPaths(containerAspectRatio: containerAspect),
+                        imagePaths: shown.heroRotationPaths(containerAspectRatio: containerAspect),
                         fallbackImagePaths: heroArtPaths,
                         client: _getArtworkMediaClient(context),
                         localArtworkPathResolver: widget.isOffline

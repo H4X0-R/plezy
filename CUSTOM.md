@@ -76,6 +76,25 @@ Fernseher, unten am Handy (`lib/navigation/library_entries.dart`, Schalter
 `librariesEntryEnabled`). Das Auswahlmenü neben dem Namen entfällt. Ausgeblendete
 Bibliotheken fehlen dort; einblenden über „Mediatheken verwalten“.
 
+## Hintergrund, wenn keiner gewählt ist
+
+Plex nennt einen Hintergrund nur, wenn für den Titel einer gewählt ist. Fehlt
+er bei Film oder Serie, nimmt `lib/services/found_backgrounds.dart` den ersten
+aus `/library/metadata/{id}/arts` (bei Folgen und Staffeln den der Serie) und
+merkt ihn sich auf dem Gerät (`backgrounds.json`, 7 Tage, „keiner“ 1 Tag). Am
+Server ändert sich nichts. Das Bild lädt der Plex-Server, auch wenn es aus dem
+Internet kommt. Eingebunden über `lib/widgets/found_background_builder.dart` auf
+Startseite, Detailseite und Fernseher. Das Cover steht dort nur noch, wenn der
+Server gar keinen Hintergrund hat.
+
+## Löschen nur in Plex
+
+Auf dem Server löscht die App nichts mehr: Filme, Serien, Staffeln, Folgen,
+Sammlungen, Playlists und der Papierkorb einer Bibliothek
+(`serverDeletionEnabled` in `lib/utils/custom_fork.dart`). Downloads auf dem
+Gerät lassen sich weiter löschen, und Titel aus einer Sammlung nehmen geht auch
+noch. Das ⋮-Menü fragt den Server deshalb nicht mehr nach der Löscherlaubnis.
+
 ## Hochkant-Poster auf der Startseite
 
 Reihen wie „Zuletzt hinzugefügt“ zeigen bei Serien das Serienposter statt des
@@ -579,14 +598,15 @@ Zurücksetzen: Einstellungen → Erweitert → „Gemerkte PINs vergessen“.
 
 Langer Druck (oder Rechtsklick) hakt eine Kachel an, weitere Tipps haken mehr
 an. Oben erscheint `lib/widgets/media_selection_bar.dart` mit: gesehen,
-Sammlung, bearbeiten (bei genau einer), „Mehr“ (dort auch Löschen). Zustand:
+Sammlung, bearbeiten (bei genau einer), „Mehr“ (dort auch Grafiken). Zustand:
 `lib/services/media_selection.dart`. Zurück beendet die Auswahl. Der Fernseher
 behält das Menü in gekürzter Form (`MediaContextMenu.compact`).
 
 ## Bearbeiten
 
 Tag-Felder werden sofort gespeichert. Bild-Upload aus Dateien ist entfernt
-(URL und Auswahl bleiben).
+(URL und Auswahl bleiben). „Grafiken“ ist ein eigener Punkt direkt unter
+„Bearbeiten“ (`MetadataEditScreen(artwork: true)`).
 
 ## Build
 
