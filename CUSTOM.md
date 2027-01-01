@@ -189,11 +189,11 @@ Nur `tv` enthält aus `android/app/src/tv/`:
 
 Steht das Bild 10 Minuten still, legt Toms Fernseher sein Logo darüber und lässt
 es dort, egal was man am Stick drückt (auch die Startseite-Taste hilft nicht).
-Die erste Taste nach so langer Zeit startet deshalb das HDMI-Signal neu: 2
-Sekunden eine andere Bildfrequenz, möglichst 50 Hz, dann wieder die alte
-(`TvPictureRestart.kt`). Nicht während ein Video läuft. Ob der Fernseher
-wirklich etwas davorgelegt hat, verrät er nicht. Im Startbericht steht unter
-„Fernseher“ „Bildsignal neu gestartet“ oder „nicht neu gestartet“.
+Damit es nicht so weit kommt, blendet die App nach je 4 Minuten ohne Taste das
+ganze Bild kurz nach Grau und zurück (knapp 2 Sekunden, `TvStillPicture.kt`).
+Jede Taste beendet das sofort. Nicht während ein Video läuft, aber bei Pause.
+Im Startbericht steht unter „Fernseher“ einmal je Ruhezeit „Bild bewegt“.
+Nachteil: Der Schutz des Fernsehers gegen Einbrennen greift in Plezy nicht mehr.
 
 ## Windows: weißes Fenster mit FancyZones
 

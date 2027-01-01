@@ -56,7 +56,7 @@ object FlavorHooks {
   }
 
   /** A key arrived in the app. */
-  fun onUserInteraction(activity: Activity) = TvPictureRestart.onUserInteraction(activity)
+  fun onUserInteraction(activity: Activity) = TvStillPicture.onUserInteraction(activity)
 
   /** Back in Plezy ends a paused Home redirect ("Amazon-Startseite öffnen"). */
   private fun registerLifecycle(application: Application) {
@@ -65,12 +65,12 @@ object FlavorHooks {
     application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
       override fun onActivityResumed(activity: Activity) {
         TvLauncher.resumeRedirect(activity)
-        if (activity is PlezyActivity) TvPictureRestart.onResumed(activity)
+        if (activity is PlezyActivity) TvStillPicture.onResumed(activity)
       }
       override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
       override fun onActivityStarted(activity: Activity) = Unit
       override fun onActivityPaused(activity: Activity) {
-        if (activity is PlezyActivity) TvPictureRestart.onPaused()
+        if (activity is PlezyActivity) TvStillPicture.onPaused()
       }
       override fun onActivityStopped(activity: Activity) = Unit
       override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit

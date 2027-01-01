@@ -51,12 +51,12 @@ void main() {
       });
     });
 
-    test('tells of a picture that was started anew', () {
+    test('tells of a still picture that was moved', () {
       fakeAsync((async) {
         watch.start();
-        tellTvScreen('pictureRestarted', plugged: true);
+        tellTvScreen('pictureMoved', plugged: true);
         expect(watch.tv.value, isTrue);
-        expect(watch.describe(), endsWith('Bildsignal neu gestartet'));
+        expect(watch.describe(), endsWith('Bild bewegt'));
       });
     });
 
