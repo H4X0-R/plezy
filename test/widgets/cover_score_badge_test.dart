@@ -15,8 +15,9 @@ void main() {
   for (final (kind, shown) in [
     (MediaKind.movie, true),
     (MediaKind.show, true),
-    (MediaKind.season, false),
-    (MediaKind.episode, false),
+    (MediaKind.season, true),
+    (MediaKind.episode, true),
+    (MediaKind.track, false),
   ]) {
     testWidgets('${kind.name}: ${shown ? 'a score' : 'none'}', (tester) async {
       final item = testMediaItem(

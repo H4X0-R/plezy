@@ -38,8 +38,8 @@ class CoverScore {
   int get hashCode => Object.hash(low, high);
 }
 
-/// Custom fork: the scores on the covers of films, shows and collections, and of
-/// whatever is presented at the top of the home page.
+/// Custom fork: the scores on the covers of films, shows, seasons, episodes and
+/// collections, and of whatever is presented at the top of the home page.
 ///
 /// Lists name only one or two ratings of a film, all of them come with the
 /// film itself. So the films on screen are asked for together, in the
@@ -93,6 +93,9 @@ class CoverScores {
 
   static int _now() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
+  /// Made of what is in it, as Plex has no ratings for it.
+  static bool _isGroup(MediaItem item) => item.kind == MediaKind.collection || item.kind == MediaKind.season;
+
   static bool _hasScore(MediaItem item) =>
       !item.isCatalogItem &&
       switch (item.kind) {
@@ -135,7 +138,7 @@ class CoverScores {
     if (_wishes.isEmpty) _timer?.cancel();
   }
 
-  /// What stands on the cover of the film or show [item], null when that is not known.
+  /// What stands on the cover of [item], which is no collection, null when that is not known.
   double? knownScoreOf(MediaItem item) => switch (_entries[item.globalKey]?.score) {
     final score? => score.low / 10,
     null => null,
@@ -145,7 +148,7 @@ class CoverScores {
     if (entry == null) return true;
     final age = _now() - entry.at;
     if (age < 0 || age > (entry.score == null ? _noneLasts : _lasts).inSeconds) return true;
-    return item.kind == MediaKind.collection && (entry.count != _countOf(item) || entry.at < _contentChanged);
+    return _isGroup(item) && (entry.count != _countOf(item) || entry.at < _contentChanged);
   }
 
   static int _countOf(MediaItem item) => item.childCount ?? item.leafCount ?? 0;
@@ -185,6 +188,8 @@ class CoverScores {
         try {
           if (next.first.item.kind == MediaKind.collection) {
             await _askCollection(next.first);
+          } else if (next.first.item.kind == MediaKind.season) {
+            await _askSeason(next.first);
           } else {
             await _askFilms(next.first.client as PlexClient, [for (final wish in next) wish.item]);
           }
@@ -206,13 +211,14 @@ class CoverScores {
     if (found) await _save();
   }
 
-  /// The films on screen in one go, then the collections one by one.
+  /// The films and episodes on screen in one go, then seasons and collections
+  /// one by one.
   List<_Wish> _next() {
     final wishes = _wishes.values.toList().reversed;
-    final film = wishes.where((wish) => wish.item.kind != MediaKind.collection).firstOrNull;
+    final film = wishes.where((wish) => !_isGroup(wish.item)).firstOrNull;
     if (film == null) return wishes.take(1).toList();
     return wishes
-        .where((wish) => wish.item.kind != MediaKind.collection && identical(wish.client, film.client))
+        .where((wish) => !_isGroup(wish.item) && identical(wish.client, film.client))
         .take(_filmsAtOnce)
         .toList();
   }
@@ -244,19 +250,7 @@ class CoverScores {
       open.addAll(index?.childrenOf(collection) ?? const []);
     }
 
-    final scores = <CoverScore>[];
-    if (client is PlexClient) {
-      final unknown = [
-        for (final item in titles.values)
-          if (_isOld(_entries[item.globalKey], item)) item,
-      ];
-      for (var i = 0; i < unknown.length; i += _filmsAtOnce) {
-        await _askFilms(client, unknown.skip(i).take(_filmsAtOnce).toList());
-      }
-      scores.addAll([for (final key in titles.keys) ?_entries[key]?.score]);
-    } else {
-      scores.addAll([for (final item in titles.values) ?_fromList(item)]);
-    }
+    final scores = await _scoresOf(client, titles.values);
     if (scores.isEmpty) return _remember(wish.item, null);
     var low = scores.first.low;
     var high = scores.first.high;
@@ -267,8 +261,30 @@ class CoverScores {
     _remember(wish.item, CoverScore(low, high));
   }
 
+  /// The average of the episodes in it.
+  Future<void> _askSeason(_Wish wish) async {
+    final children = await wish.client.fetchChildren(wish.item.id);
+    final scores = await _scoresOf(wish.client, children.where((item) => item.kind == MediaKind.episode));
+    if (scores.isEmpty) return _remember(wish.item, null);
+    final sum = scores.fold(0, (sum, score) => sum + score.low);
+    _remember(wish.item, CoverScore.of(sum / scores.length / 10));
+  }
+
+  /// The scores of those [items] that have one, looked up where not known.
+  Future<List<CoverScore>> _scoresOf(MediaServerClient client, Iterable<MediaItem> items) async {
+    if (client is! PlexClient) return [for (final item in items) ?_fromList(item)];
+    final unknown = [
+      for (final item in items)
+        if (_isOld(_entries[item.globalKey], item)) item,
+    ];
+    for (var i = 0; i < unknown.length; i += _filmsAtOnce) {
+      await _askFilms(client, unknown.skip(i).take(_filmsAtOnce).toList());
+    }
+    return [for (final item in items) ?_entries[item.globalKey]?.score];
+  }
+
   void _remember(MediaItem item, CoverScore? score) {
-    final count = item.kind == MediaKind.collection ? _countOf(item) : 0;
+    final count = _isGroup(item) ? _countOf(item) : 0;
     _failed.remove(item.globalKey);
     _entries[item.globalKey] = _Entry(score, _now(), count);
   }

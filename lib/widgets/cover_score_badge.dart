@@ -70,59 +70,69 @@ class _CoverScoreBuilderState extends State<CoverScoreBuilder> {
   Widget build(BuildContext context) => widget.builder(context, _score);
 }
 
-/// Custom fork: the score at the top left of a cover, "★ 6.5" for a film or
-/// a show and "★ 4.2–7.8" for a collection. Goes into the [Stack] of the cover.
+/// Custom fork: the score at the top left of a cover, "★ 6.5" for a film, a
+/// show, a season or an episode and "★ 4.2–7.8" for a collection. Goes into the
+/// [Stack] of the cover.
 class CoverScoreBadge extends StatelessWidget {
-  const CoverScoreBadge({super.key, required this.item, this.isOffline = false});
+  const CoverScoreBadge({super.key, required this.item, this.isOffline = false, this.besides = 34});
 
   final MediaItem item;
   final bool isOffline;
 
-  static const _inset = 5.0;
-
   /// Left free for the watched mark at the top right.
-  static const _besides = 34.0;
+  final double besides;
+
+  static const _inset = 5.0;
 
   @override
   Widget build(BuildContext context) {
     final hasOne = switch (item.kind) {
-      MediaKind.movie || MediaKind.show || MediaKind.collection => true,
+      MediaKind.movie || MediaKind.show || MediaKind.season || MediaKind.episode || MediaKind.collection => true,
       _ => false,
     };
     if (!hasOne) return const SizedBox.shrink();
     return Positioned(
       top: _inset,
       left: _inset,
-      right: _besides,
+      right: besides,
       child: CoverScoreBuilder(
         item: item,
         isOffline: isOffline,
-        builder: (context, score) => score == null ? const SizedBox.shrink() : _pill(score.label),
+        builder: (context, score) => score == null
+            ? const SizedBox.shrink()
+            : Align(
+                alignment: Alignment.topLeft,
+                heightFactor: 1,
+                child: FittedBox(fit: BoxFit.scaleDown, child: CoverScorePill(score: score)),
+              ),
       ),
     );
   }
+}
 
-  Widget _pill(String label) => Align(
-    alignment: Alignment.topLeft,
-    heightFactor: 1,
-    child: FittedBox(
-      fit: BoxFit.scaleDown,
-      child: CoverPill(
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const AppIcon(Symbols.star_rounded, fill: 1, color: CoverPill.yellow, size: 14),
-            const SizedBox(width: 3),
-            Text(
-              label,
-              maxLines: 1,
-              softWrap: false,
-              textScaler: TextScaler.noScaling,
-              style: const TextStyle(color: CoverPill.yellow, fontSize: 12, height: 1.1, fontWeight: FontWeight.w700),
-            ),
-          ],
+/// Custom fork: the star and the number of a [CoverScoreBadge] by themselves.
+class CoverScorePill extends StatelessWidget {
+  const CoverScorePill({super.key, required this.score, this.height = 22});
+
+  final CoverScore score;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) => CoverPill(
+    height: height,
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const AppIcon(Symbols.star_rounded, fill: 1, color: CoverPill.yellow, size: 14),
+        const SizedBox(width: 3),
+        Text(
+          score.label,
+          maxLines: 1,
+          softWrap: false,
+          textScaler: TextScaler.noScaling,
+          style: const TextStyle(color: CoverPill.yellow, fontSize: 12, height: 1.1, fontWeight: FontWeight.w700),
         ),
-      ),
+      ],
     ),
   );
 }

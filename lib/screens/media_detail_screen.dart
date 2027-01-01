@@ -25,6 +25,7 @@ import '../focus/locked_hub_controller.dart';
 import '../focus/key_event_utils.dart';
 import '../focus/input_mode_tracker.dart';
 import '../widgets/cast_member_strip.dart';
+import '../widgets/cover_score_badge.dart';
 import '../widgets/focus_builders.dart';
 import '../media/library_query.dart';
 import '../media/library_change_event.dart';
@@ -897,6 +898,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     _tvDetailInfoFocusNode = FocusNode(debugLabel: 'tv_detail_info');
     _infoRowsFocusNode = FocusNode(debugLabel: 'info_rows');
     _libraryContentSubscription = LibraryContentNotifier().stream.listen(_onLibraryContentChanged);
+    CoverScores.instance.revision.addListener(_onScores);
     _loadFullMetadata();
     unawaited(_listenForPlaybackVersionChanges());
     _initWatchlistState();
@@ -918,13 +920,32 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
   }
 
   /// [metadata]'s scores with the connected trackers' merged in. Custom fork:
-  /// for a film or a show the score on its cover comes first.
-  List<MediaRatingSource> _titleRatings(MediaItem metadata) {
-    final ratings = withCommunityRatings(mediaRatingsFor(metadata), _communityRatings);
-    final own = metadata.isMovie || metadata.isShow
-        ? CoverScores.instance.knownScoreOf(metadata) ?? coverScoreOf(mediaRatingsFor(metadata))
-        : null;
+  /// the score on its cover comes first.
+  List<MediaRatingSource> _titleRatings(MediaItem metadata) => _withOwnScore(
+    metadata,
+    withCommunityRatings(mediaRatingsFor(metadata), _communityRatings),
+  );
+
+  List<MediaRatingSource> _withOwnScore(MediaItem item, List<MediaRatingSource> ratings) {
+    final double? own;
+    if (item.isSeason) {
+      // Made of its episodes, so it may have to be looked up.
+      final client = widget.isOffline ? null : _getMediaClientForMetadata(context);
+      CoverScores.instance.scoreOf(item, client, cover: this);
+      own = CoverScores.instance.knownScoreOf(item);
+    } else if (item.isMovie || item.isShow || item.isEpisode) {
+      own = CoverScores.instance.knownScoreOf(item) ?? coverScoreOf(mediaRatingsFor(_withProbedRatings(item)));
+    } else {
+      own = null;
+    }
     return own == null ? ratings : [MediaRatingSource(source: ownScoreSource, value: own), ...ratings];
+  }
+
+  /// Custom fork: scores became known.
+  void _onScores() {
+    if (!mounted) return;
+    _focusedEpisodeRatingsRevision.value++;
+    if (_metadata.isSeason) setState(() {});
   }
 
   /// Hook up the watchlist action's data: every watchlist-capable catalog
@@ -1143,6 +1164,8 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
 
   @override
   void dispose() {
+    CoverScores.instance.revision.removeListener(_onScores);
+    CoverScores.instance.gone(_metadata, this);
     _libraryContentSubscription?.cancel();
     unawaited(_communityRatingsSubscription?.cancel());
     for (final source in _watchlistListenedSources) {
@@ -2708,7 +2731,26 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
                   child: FocusableTabChip(
                     label: season.title!,
                     isSelected: index == _selectedSeasonIndex,
-                    topImage: topImage,
+                    topImage: topImage == null
+                        ? null
+                        : Stack(
+                            children: [
+                              topImage,
+                              CoverScoreBadge(item: season, isOffline: widget.isOffline, besides: 5),
+                            ],
+                          ),
+                    trailing: topImage != null
+                        ? null
+                        : CoverScoreBuilder(
+                            item: season,
+                            isOffline: widget.isOffline,
+                            builder: (context, score) => score == null
+                                ? const SizedBox.shrink()
+                                : Padding(
+                                    padding: const EdgeInsets.only(left: 8),
+                                    child: CoverScorePill(score: score, height: 20),
+                                  ),
+                          ),
                     focusNode: _seasonTabFocusNodes.length > index ? _seasonTabFocusNodes[index] : null,
                     onSelect: () {
                       if (index == _selectedSeasonIndex) return;
@@ -4123,7 +4165,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     final focusedEpisode = _tvDetailFocusedEpisode.value;
     final item = focusedEpisode == null
         ? metadata.copyWith(ratings: _titleRatings(metadata))
-        : _withProbedRatings(focusedEpisode);
+        : _withProbedRatings(focusedEpisode).copyWith(ratings: _episodeRatings(focusedEpisode));
     final description = _tvDetailDescription(metadata, hideSpoilers: hideSpoilers);
     final genres = metadata.genres ?? const <String>[];
     unawaited(
@@ -4159,13 +4201,17 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     }
     final episodeRatings = focusedEpisode == null
         ? const <MediaRatingSource>[]
-        : mediaRatingsFor(_withProbedRatings(focusedEpisode));
+        : _episodeRatings(focusedEpisode);
     // An episode without scores of its own shows the title's.
     final ratings = episodeRatings.isNotEmpty ? episodeRatings : _titleRatings(metadata);
     if (ratings.isNotEmpty) parts.add(MetadataLineRatings(ratings, dropPriority: 4));
 
     return parts;
   }
+
+  /// Custom fork: our own score of [episode], then those by others.
+  List<MediaRatingSource> _episodeRatings(MediaItem episode) =>
+      _withOwnScore(episode, mediaRatingsFor(_withProbedRatings(episode)));
 
   /// [episode] carrying the scores of its full record once a probe fetched
   /// it. Only the scores are taken: the rail's snapshot stays the source of

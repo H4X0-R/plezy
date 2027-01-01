@@ -65,6 +65,9 @@ class FocusableTabChip extends StatefulWidget {
   /// When provided, the chip lays out vertically with image on top, label below.
   final Widget? topImage;
 
+  /// Custom fork: stands behind the label, such as the score of a season.
+  final Widget? trailing;
+
   const FocusableTabChip({
     super.key,
     required this.label,
@@ -78,6 +81,7 @@ class FocusableTabChip extends StatefulWidget {
     this.onBack,
     this.onLongPress,
     this.topImage,
+    this.trailing,
   });
 
   /// Custom fork: colors of a chip that is neither selected nor focused, so
@@ -151,13 +155,16 @@ class _FocusableTabChipState extends State<FocusableTabChip> with FocusableChipS
 
     final isHighlighted = showFocus || widget.isSelected;
 
-    final label = Text(
+    final text = Text(
       widget.label,
       style: Theme.of(context).textTheme.labelLarge?.copyWith(
         color: foregroundColor,
         fontWeight: isHighlighted ? FontWeight.w600 : FontWeight.normal,
       ),
     );
+
+    final trailing = widget.trailing;
+    final label = trailing == null ? text : Row(mainAxisSize: MainAxisSize.min, children: [text, trailing]);
 
     final hasImage = widget.topImage != null;
     return FocusBuilders.buildFocusableChip(

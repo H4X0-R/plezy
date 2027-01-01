@@ -33,7 +33,11 @@ void main() {
         asked.add(request.url);
         if (broken) return http.Response('', 500);
         final path = request.url.path;
-        final rows = path.contains('/children') || path.contains('/items')
+        final rows = path.contains('/50/children')
+            ? [
+                for (final id in ['2', '3', '9']) {'ratingKey': id, 'type': 'episode', 'title': id},
+              ]
+            : path.contains('/children') || path.contains('/items')
             ? [
                 for (final id in ['1', '2', '3']) {'ratingKey': id, 'type': 'movie', 'title': id},
               ]
@@ -116,6 +120,25 @@ void main() {
     expect(scores.scoreOf(grown, client)?.label, '5.0–7.0', reason: 'shown until the new one is there');
     await scores.run();
     expect(asked.length, greaterThan(before), reason: 'another film is in it');
+  });
+
+  test('a season has the average of its episodes and is looked up again with a new one', () async {
+    final scores = CoverScores.forTesting(directory: directory);
+    MediaItem season(int episodes) =>
+        testMediaItem(id: '50', serverId: 's', kind: MediaKind.season, childCount: episodes);
+    scores.scoreOf(season(3), client);
+    await scores.run();
+    expect(scores.scoreOf(season(3), client)?.label, '6.5', reason: '6.0 and 7.0, the third has no rating');
+    expect(asked, hasLength(2), reason: 'the episodes, then their ratings at once');
+    await scores.run();
+    expect(asked, hasLength(2));
+
+    final episode = testMediaItem(id: '3', serverId: 's', kind: MediaKind.episode);
+    expect(scores.scoreOf(episode, client)?.label, '7.0', reason: 'known from the season');
+
+    scores.scoreOf(season(4), client);
+    await scores.run();
+    expect(asked.length, greaterThan(2));
   });
 
   test('when the server does not answer, the rating of the list has to do', () async {
