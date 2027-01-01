@@ -29,6 +29,7 @@ object FlavorHooks {
             "bootStart" to TvLauncher.isEnabled(context, TvLauncher.KEY_BOOT_START),
             "afterStandby" to TvLauncher.isEnabled(context, TvLauncher.KEY_AFTER_STANDBY),
             "homeRedirect" to TvLauncher.isEnabled(context, TvLauncher.KEY_HOME_REDIRECT),
+            "keepPicture" to TvLauncher.isEnabled(context, TvLauncher.KEY_KEEP_PICTURE),
             "serviceEnabled" to TvLauncher.isServiceEnabled(context),
             "serviceComponent" to TvLauncher.serviceComponent(context).flattenToShortString(),
           )

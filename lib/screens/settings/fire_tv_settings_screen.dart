@@ -156,6 +156,19 @@ class _FireTvSettingsScreenState extends State<FireTvSettingsScreen> with Widget
             ),
           ],
         ),
+        SettingsGroup(
+          title: 'Bildschirm',
+          children: [
+            _switch(
+              key: 'keepPicture',
+              icon: Symbols.tv_rounded,
+              title: 'Logo vom Fernseher verhindern',
+              subtitle:
+                  'Bewegt ein stehendes Bild alle 8 bis 9 Minuten unmerklich, damit der Fernseher an bleibt. '
+                  'Sein Schutz gegen Einbrennen greift dann nicht.',
+            ),
+          ],
+        ),
         const SettingsGroup(
           title: 'Videostart',
           children: [

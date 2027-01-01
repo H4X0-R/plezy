@@ -33,4 +33,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(settings.read(SettingsService.pictureBeforeSound), isFalse);
   });
+
+  testWidgets('moving a still picture is off until it is switched on', (tester) async {
+    final state = <Object?, Object?>{'keepPicture': false};
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'set') state[call.arguments['key']] = call.arguments['value'];
+      return call.method == 'getState' ? {...state} : true;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1000, 1600);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(MaterialApp(theme: monoTheme(MonoPalette.dark), home: const FireTvSettingsScreen()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Logo vom Fernseher verhindern'));
+    await tester.pumpAndSettle();
+    expect(state['keepPicture'], isTrue);
+  });
 }

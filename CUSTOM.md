@@ -189,11 +189,14 @@ Nur `tv` enthält aus `android/app/src/tv/`:
 
 Steht das Bild 10 Minuten still, legt Toms Fernseher sein Logo darüber und lässt
 es dort, egal was man am Stick drückt (auch die Startseite-Taste hilft nicht).
-Damit es nicht so weit kommt, blendet die App nach je 4 Minuten ohne Taste das
-ganze Bild kurz nach Grau und zurück (knapp 2 Sekunden, `TvStillPicture.kt`).
-Jede Taste beendet das sofort. Nicht während ein Video läuft, aber bei Pause.
-Im Startbericht steht unter „Fernseher“ einmal je Ruhezeit „Bild bewegt“.
-Nachteil: Der Schutz des Fernsehers gegen Einbrennen greift in Plezy nicht mehr.
+Dagegen hilft Einstellungen → Fire TV → „Logo vom Fernseher verhindern“, ab Werk
+aus: 8½ Minuten nach der letzten Taste, und dann immer wieder, wird das ganze
+Bild 30 Sekunden lang um höchstens 1,5 % größer und 10 % dunkler und wieder
+normal, zu langsam fürs Auge (`TvStillPicture.kt`). Jede Taste beendet das sofort.
+Nicht während ein Video läuft, aber bei Pause. Im Startbericht steht unter
+„Fernseher“ einmal je Ruhezeit „Bild bewegt“. Nachteil: Der Schutz des Fernsehers
+gegen Einbrennen greift dann nicht. Vorher (Build 83) war es ein Blenden nach
+Grau alle 4 Minuten; das half sicher, war aber zu sehen.
 
 ## Windows: weißes Fenster mit FancyZones
 

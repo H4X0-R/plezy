@@ -4,30 +4,40 @@ import android.app.Activity
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import com.edde746.plezy.tvlauncher.TvLauncher
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
  * Custom fork, TV build only: keeps the TV from covering Plezy with its own
- * screen saver.
+ * screen saver, when that is switched on in the settings.
  *
  * The TV does that once the picture has stood still for ten minutes, and then
- * keeps it up whatever is pressed on the remote of the stick. So whenever
- * nothing was pressed for a while, the whole picture fades to grey and back.
- * Grey, because that is a change for dark and bright pages alike. Nothing
- * happens while a video plays.
+ * keeps it up whatever is pressed on the remote of the stick. So shortly
+ * before, the whole picture grows and darkens a little and goes back, too
+ * slowly for the eye to notice. Nothing happens while a video plays.
  */
 object TvStillPicture {
-  /** Twice before the TV has had enough. */
-  private const val EVERY_MS = 4 * 60_000L
-  private const val FADE_MS = 600L
-  private const val HOLD_MS = 500L
-  private val GREY = Color.rgb(0x60, 0x60, 0x60)
+  /** From the last key, or from one time to the next. Over before ten minutes are. */
+  private const val EVERY_MS = 510_000L
+  private const val LASTS_MS = 30_000L
+
+  /** Moves the edges by about 14 pixels of 1920, that is one in a second. */
+  private const val GROWS_BY = 0.015f
+  private const val DARKENS_BY = 0.10f
+
+  /** Steps of its own: an animation would be skipped where the system has them off. */
+  private const val STEP_MS = 40L
 
   private val main = Handler(Looper.getMainLooper())
   private var waiting: Runnable? = null
-  private var cover: View? = null
+  private var moving: Runnable? = null
+  private var shade: View? = null
+  private var content: View? = null
   private var told = false
 
   fun onResumed(activity: Activity) {
@@ -38,13 +48,13 @@ object TvStillPicture {
   fun onPaused() {
     waiting?.let { main.removeCallbacks(it) }
     waiting = null
-    uncover()
+    stop()
   }
 
-  /** A key arrived: what is shown is wanted at once. */
+  /** A key arrived. */
   fun onUserInteraction(activity: Activity) {
     told = false
-    uncover()
+    stop()
     // Not while leaving the app, see [onPaused].
     if (waiting != null) await(activity)
   }
@@ -52,7 +62,7 @@ object TvStillPicture {
   private fun await(activity: Activity) {
     waiting?.let { main.removeCallbacks(it) }
     waiting = Runnable {
-      if (!isPlaying(activity)) move(activity)
+      if (TvLauncher.isEnabled(activity, TvLauncher.KEY_KEEP_PICTURE) && !isPlaying(activity)) move(activity)
       await(activity)
     }.also { main.postDelayed(it, EVERY_MS) }
   }
@@ -62,29 +72,45 @@ object TvStillPicture {
     (activity.window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0
 
   private fun move(activity: Activity) {
+    stop()
     val window = activity.window?.decorView as? ViewGroup ?: return
-    uncover()
-    val view = View(activity).apply {
-      setBackgroundColor(GREY)
+    val picture = window.findViewById<View>(android.R.id.content) ?: return
+    val dark = View(activity).apply {
+      setBackgroundColor(Color.BLACK)
       alpha = 0f
       isFocusable = false
       importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    cover = view
-    window.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-    view.animate().alpha(1f).setDuration(FADE_MS).withEndAction {
-      view.animate().alpha(0f).setStartDelay(HOLD_MS).setDuration(FADE_MS).withEndAction {
-        if (cover === view) uncover()
+    window.addView(dark, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    shade = dark
+    content = picture
+    val start = SystemClock.elapsedRealtime()
+    moving = object : Runnable {
+      override fun run() {
+        val done = (SystemClock.elapsedRealtime() - start).toFloat() / LASTS_MS
+        // A video that started by itself wants its picture as it is.
+        if (done >= 1f || isPlaying(activity)) return stop()
+        val wave = sin(done * PI).toFloat()
+        val amount = wave * wave
+        picture.scaleX = 1f + GROWS_BY * amount
+        picture.scaleY = 1f + GROWS_BY * amount
+        dark.alpha = DARKENS_BY * amount
+        main.postDelayed(this, STEP_MS)
       }
-    }
+    }.also { main.post(it) }
     if (!told) TvScreenWatch.note("pictureMoved")
     told = true
   }
 
-  private fun uncover() {
-    val view = cover ?: return
-    cover = null
-    view.animate().cancel()
-    (view.parent as? ViewGroup)?.removeView(view)
+  private fun stop() {
+    moving?.let { main.removeCallbacks(it) }
+    moving = null
+    content?.run {
+      scaleX = 1f
+      scaleY = 1f
+    }
+    content = null
+    shade?.let { (it.parent as? ViewGroup)?.removeView(it) }
+    shade = null
   }
 }

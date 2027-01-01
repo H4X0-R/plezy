@@ -20,6 +20,9 @@ object TvLauncher {
   const val KEY_BOOT_START = "bootStart"
   const val KEY_AFTER_STANDBY = "afterStandby"
   const val KEY_HOME_REDIRECT = "homeRedirect"
+
+  /** See TvStillPicture; the only one that is off unless switched on. */
+  const val KEY_KEEP_PICTURE = "keepPicture"
   private const val KEY_PAUSED_UNTIL = "homeRedirectPausedUntil"
   private const val KEY_LAST_BOOT_LAUNCH = "lastBootLaunchBootTime"
 
@@ -42,10 +45,10 @@ object TvLauncher {
   fun prefs(context: Context): SharedPreferences =
     context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-  fun isEnabled(context: Context, key: String): Boolean = prefs(context).getBoolean(key, true)
+  fun isEnabled(context: Context, key: String): Boolean = prefs(context).getBoolean(key, key != KEY_KEEP_PICTURE)
 
   fun setEnabled(context: Context, key: String, value: Boolean) {
-    require(key == KEY_BOOT_START || key == KEY_AFTER_STANDBY || key == KEY_HOME_REDIRECT) { "Unknown key $key" }
+    require(key in setOf(KEY_BOOT_START, KEY_AFTER_STANDBY, KEY_HOME_REDIRECT, KEY_KEEP_PICTURE)) { "Unknown key $key" }
     prefs(context).edit().putBoolean(key, value).apply()
   }
 
