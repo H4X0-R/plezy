@@ -1,6 +1,6 @@
 # Nimmt die Untertitel-Wünsche der App an und reicht sie an Bazarr weiter.
 # Kommt ein Film oder eine Folge dazu, sucht es sofort. Um 23:30 Uhr lädt es mit dem Rest vom Tageslimit auf Vorrat: http://10.1.1.3:8097
-import base64, calendar, collections, concurrent.futures, datetime, decimal, email, html, io, itertools, json, os, pickle, re, sqlite3, threading, time, zipfile
+import base64, bisect, calendar, collections, concurrent.futures, datetime, decimal, email, html, io, itertools, json, math, os, pickle, re, sqlite3, threading, time, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode
@@ -686,15 +686,25 @@ def put(video, language, path, lines):
     if not path.lower().endswith(tuple(".%s%s.srt" % (language, more) for more in ("", ".hi", ".sdh", ".cc"))):
         # Bazarr legte sonst eine zweite daneben, etwa .de.srt neben .deu.srt.
         return in_place(video, language, path, lines)
-    hand_in(video, language, lines, next((bool(s.get("hi")) for s in subtitles(video, language) if s["path"] == path), path.lower().endswith(".hi.srt")))
-    until = time.monotonic() + 60
-    while time.monotonic() < until:
-        time.sleep(0.5)
-        try:
-            if abs(lines_of(path)[-1][0] - lines[-1][0]) < 0.1:
-                return True
-        except (Problem, IndexError, KeyError, TypeError):
-            pass
+    hi = next((bool(s.get("hi")) for s in subtitles(video, language) if s["path"] == path), path.lower().endswith(".hi.srt"))
+    for _ in range(3):
+        hand_in(video, language, lines, hi)
+        until, gone = time.monotonic() + 60, True
+        while time.monotonic() < until:
+            time.sleep(0.5)
+            try:
+                gone = True
+                there = lines_of(path)
+                gone = not there
+                if abs(there[-1][0] - lines[-1][0]) < 0.1:
+                    return True
+            except (Problem, IndexError, KeyError, TypeError):
+                pass
+        if not gone:
+            break
+        # Bazarr löscht die alte Datei, bevor es die neue schreibt. Klappt das
+        # Schreiben nicht, ist keine mehr da. Also noch einmal.
+        print("Nach dem Speichern nicht lesbar, noch einmal:", path, flush=True)
     return False
 
 def hand_in(video, language, lines, hi=False):
@@ -709,6 +719,12 @@ def hand_in(video, language, lines, hi=False):
         "X-API-KEY": config("auth").get("apikey", ""), "Content-Type": "multipart/form-data; boundary=" + mark})
     with urlopen(request, timeout=60):
         pass
+
+def drifts(offsets):
+    """Ob mindestens so viele Stücke nahebei versetzt sind, wie passen. Jedes für
+    sich kann sich irren, drei zusammen heißen: Es läuft nach hinten davon."""
+    off = sum(1 < abs(one) <= 60 for one in offsets)
+    return off >= 3 and off >= sum(abs(one) <= 0.7 for one in offsets)
 
 def sound_check(video, language, path, stop):
     """Grob und schnell, ob die Datei zum Ton passt: im Ganzen und in Stücken von
@@ -750,7 +766,7 @@ def sound_check(video, language, path, stop):
     # in einem Stück bei null, ist das kein Zufall, auch wenn es sich nicht festlegt.
     agreed = right and any(abs(vote[2]) <= 0.7 for vote in votes)
     if found or whole["verdict"] == "solid" or agreed:
-        return "passt", said, None
+        return "daneben" if whole["verdict"] != "solid" and drifts([vote[2] for vote in votes]) else "passt", said, None
     # Was auf die Schnelle nicht zu klären ist, misst die genaue Prüfung nach.
     return "unklar" if foreign and whole["verdict"] == "nothing" else "daneben", said, foreign
 
@@ -760,7 +776,7 @@ def sound_check(video, language, path, stop):
 
 sound_lock, just_loaded, quitting, trouble = threading.Lock(), [], [], {}
 # Steigt, wenn die Prüfung besser wird. Was vorher unklar blieb, kommt dann noch einmal dran.
-RULES = 16
+RULES = 18
 # Der Knopf auf der Übersicht: anhalten, was gerade läuft, und den Schreiber wecken.
 halt, nudge = [], threading.Event()
 
@@ -768,7 +784,10 @@ def today():
     return time.strftime("%d.%m.")
 
 def still_open(entry, now_there):
-    return entry.get("datei") != now_there or entry["ergebnis"] == "unklar" and (
+    # Bis Regel 16 galt auch als passend, was nur am Anfang passte.
+    wrong = entry.get("ergebnis") == "passt" and entry.get("regeln", 1) < 17 and entry.get("genau", "").startswith(("ganz unsure", "ganz nothing")) and drifts(
+        [float(one) for one in re.findall(r"([+-][\d.]+)\(", entry["genau"].partition("Teile:")[2])])
+    return entry.get("datei") != now_there or wrong or entry["ergebnis"] == "unklar" and (
         entry.get("regeln", 1) < RULES or entry.get("erneut", today()) != today())
 
 def next_night():
@@ -807,7 +826,13 @@ def keep(video, language, path, result, said="", again=False, really=""):
     if compared:
         entry["vergleiche"] = " ".join(compared)
         compared.clear()
-    change_state(lambda s: s["passt"].__setitem__(key_of(video, language), entry))
+    def remember(state):
+        state["passt"][key_of(video, language)] = entry
+        # Die andere Sprache hat jetzt etwas Neues, woran sie sich messen kann.
+        for other in ALWAYS:
+            if other != language:
+                state["passt"].get(key_of(video, other), {}).pop("verglichen", None)
+    change_state(remember)
     to_check["wann"] = 0
 
 def unchecked(state, only_new=False):
@@ -826,8 +851,9 @@ def unchecked(state, only_new=False):
         return 1 if entry.get("ergebnis") != "unklar" else 2 if "took longer" in entry.get("genau", "") else 0
     for now in (1,) if only_new else (0, 1, 2):
         for video in videos:
-            for language in wanted_for(video.kind, video.row):
-                if turn(video, language) != now:
+            # Englisch zuerst: Synchronton gibt weniger her, dann kann sich Deutsch daran ausrichten.
+            for language in sorted(wanted_for(video.kind, video.row), key=lambda one: one != "en"):
+                if turn(video, language) != now or time.time() < skipped.get(key_of(video, language), 0):
                     continue
                 for subtitle in subtitles(video, language)[:1]:
                     if still_open(state["passt"].get(key_of(video, language), {}), file_of(video, subtitle["path"])):
@@ -981,9 +1007,9 @@ def look_after(video, language, path):
             again = slow and not (before.get("erneut", today()) != today() and "took longer" in before.get("genau", ""))
             keep(video, language, path, "unklar", said, again)
         return time.sleep(20)
+    tried_with.clear()
     if result == "daneben":
         start = time.monotonic()
-        tried_with.clear()
         other_cut.clear()
         if same not in (None, "fremd"):
             step("Verschiebt alles um %s s" % ("%+.1f" % same).replace(".", ","))
@@ -993,6 +1019,17 @@ def look_after(video, language, path):
         result = "ausgerichtet" if told.endswith((" s", "verschoben")) else "passt" if told.startswith("passt") else "unklar"
         if result == "unklar" and other_cut:
             same = "fremd"
+        entry = {"wann": time.strftime("%d.%m. %H:%M"), "ergebnis": told, "sekunden": round(time.monotonic() - start), "genau": list(tried_with)}
+        change_state(lambda s: s["ton"].__setitem__(title, entry))
+        finished(title, "Ton: " + told)
+    start = time.monotonic()
+    try:
+        told = by_other(video, language, path)
+    except (Problem, OSError, ValueError, KeyError, IndexError) as e:
+        print("Kein Vergleich mit der anderen Sprache:", title, repr(e), flush=True)
+        told = ""
+    if told:
+        result, same = "ausgerichtet", None
         entry = {"wann": time.strftime("%d.%m. %H:%M"), "ergebnis": told, "sekunden": round(time.monotonic() - start), "genau": list(tried_with)}
         change_state(lambda s: s["ton"].__setitem__(title, entry))
         finished(title, "Ton: " + told)
@@ -1026,11 +1063,37 @@ def look_after(video, language, path):
     elif result != "unklar":
         forget_swap(key_of(video, language))
     keep(video, language, path, result, said, again, really)
+    beside_it = next((one for one in reversed(tried_with) if one.startswith("Wie ")), "")
+    if beside_it:
+        change_state(lambda s: s["passt"].get(key_of(video, language), {}).__setitem__("andere", beside_it))
     print("Ton:", title, result, said, flush=True)
+
+# Was sich nicht lesen ließ, und bis wann es deshalb übergangen wird.
+unreadable, skipped = {}, {}
+
+def set_aside(video, language):
+    """Eine Datei, die Bazarr nennt, aber nicht herausgibt, hielte alle anderen auf.
+    Nach dem zweiten Mal sieht Bazarr auf der Platte nach, was wirklich da ist,
+    und sie wartet eine Stunde. Ist sie weg, fehlt sie und wird neu geladen."""
+    bazarr("system/jobs")
+    key = key_of(video, language)
+    unreadable[key] = unreadable.get(key, 0) + 1
+    if unreadable[key] < 2:
+        return
+    unreadable.pop(key)
+    skipped[key] = time.time() + 3600
+    if (video, language) in just_loaded:
+        just_loaded.remove((video, language))
+    print("Nicht lesbar, Bazarr sieht nach:", video.title, language, flush=True)
+    change_state(lambda s: s["passt"].pop(key, None))
+    bazarr("movies" if video.kind == "movie" else "series",
+           {"radarrid": video.id, "action": "scan-disk"} if video.kind == "movie" else {"seriesid": video.series["sonarrSeriesId"], "action": "scan-disk"}, "PATCH")
+    library_kept[0] = 0
 
 def sound_clerk():
     while True:
         time.sleep(2)
+        job = None
         try:
             if halt:
                 # Was noch wartet, ist in der nächsten Nacht dran.
@@ -1041,6 +1104,8 @@ def sound_clerk():
             with sound_lock:
                 try:
                     sweep_ads()
+                    if time.time() >= read_state()["hand"].get("bis", 0):
+                        sweep_others()
                 finally:
                     live.update(titel="", schritt="", prozent=None)
             job = None
@@ -1070,7 +1135,12 @@ def sound_clerk():
                     live.update(titel="", schritt="", prozent=None)
         except Exception as e:
             print("Ton ungeprüft:", repr(e), flush=True)
-            time.sleep(60)
+            time.sleep(30)
+            if job and str(e) == "bazarr":
+                try:
+                    set_aside(*job[:2])
+                except (Problem, OSError) as more:
+                    print("Bazarr antwortet nicht:", repr(more), flush=True)
 
 def is_right(told):
     """Ob die Datei im Ganzen schon stimmt."""
@@ -1180,6 +1250,202 @@ def without_missing(lines, offsets, ask_all):
                 continue  # gehört schon zu einem Schnitt weiter hinten
             kept[k] = (line, left) if line[0] + left < at else (line, right) if line[0] + right >= at else None
     return [(max(0, a + o), max(0, b + o), text) for (a, b, text), o in filter(None, kept)]
+
+# Am Untertitel der anderen Sprache ----------------------------------
+# Wo der Ton zu wenig hergibt, hilft der andere Untertitel desselben Videos: Beide
+# erscheinen, wenn jemand spricht. Das geht ohne LAPSE und in einer Sekunde. Ob es
+# so besser ist, entscheidet danach trotzdem der Ton.
+
+def spoken(lines):
+    """Nur, was jemand sagt, ohne beschriebene Geräusche und Lieder."""
+    return [line for line in lines if re.sub(r"\[[^\]]*\]|\([^)]*\)|♪[^\n]*|<[^>]*>|[-\s]", "", line[2])]
+
+def nearest(sorted_times, at):
+    i = bisect.bisect(sorted_times, at)
+    return min((one - at for one in sorted_times[max(i - 1, 0):i + 1]), key=abs, default=99)
+
+def votes_beside(lines, other):
+    """Je drei Minuten der Versatz, mit dem Anfang und Ende der Zeilen auf die des
+    anderen Untertitels fallen. Nur wo eine Stelle klar heraussticht, dazu wie
+    viele Abschnitte es gab."""
+    sides, votes, asked = [sorted(line[k] for line in other) for k in (0, 1)], [], 0
+    soft = [(off, math.exp(-(off / 5) ** 2)) for off in range(-9, 10)]
+    for at in range(0, int(lines[-1][0]) + 1, 45):
+        piece = [line for line in lines if at <= line[0] < at + 180]
+        if len(piece) < 15:
+            continue
+        asked += 1
+        # Wie oft welcher Abstand vorkommt, in Zwanzigstelsekunden, dann weichgezeichnet.
+        counts = collections.Counter(round((one - line[k]) * 20) + 610 for line in piece for k in (0, 1) for times in (sides[k],)
+                                     for one in times[bisect.bisect(times, line[k] - 30):bisect.bisect(times, line[k] + 30)])
+        bins = [0.0] * 1221
+        for at_bin, often in counts.items():
+            for off, weight in soft:
+                bins[at_bin + off] += often * weight
+        middle = sum(bins) / len(bins)
+        spread = (sum((one - middle) ** 2 for one in bins) / len(bins)) ** 0.5 or 1
+        top = max(range(len(bins)), key=bins.__getitem__)
+        rest = max(one for b, one in enumerate(bins) if abs(b - top) > 20)
+        if bins[top] - middle >= 5 * spread and bins[top] - middle >= 1.4 * (rest - middle):
+            votes.append((piece[0][0], piece[-1][1], (top - 610) / 20, (bins[top] - middle) / spread))
+    return votes, asked
+
+def beside(lines, other):
+    """Die Zeilen so verschoben, dass sie zum anderen Untertitel passen, und was
+    dafür nötig war. None, wenn das nicht fast überall klar ist."""
+    other, best = spoken(other), None
+    if min(len(lines), len(other)) < 100:
+        return None
+    for pace in (1, 1.001, 1 / 1.001, 23.976 / 25, 25 / 23.976, 24 / 25, 25 / 24):
+        paced = [(a * pace, b * pace, text) for a, b, text in lines]
+        votes, asked = votes_beside(paced, other)
+        found = steps_in(paced, votes) if len(votes) >= 0.6 * asked else None
+        if found:
+            # Im richtigen Tempo sind sich die Stücke zwischen zwei Schnitten ganz einig.
+            at = [line[0] for line in paced]
+            miss = sum(min(abs(vote[2] - found[0][min(bisect.bisect(at, (vote[0] + vote[1]) / 2), len(at) - 1)]), 2) for vote in votes) / len(votes)
+            if best is None or miss < best[0] - 0.02:
+                best = miss, pace, paced, found[0]
+    if not best:
+        return None
+    _, pace, paced, offsets = best
+    sides = [sorted(line[k] for line in other) for k in (0, 1)]
+    fit = lambda line, o: sum(math.exp(-(nearest(sides[k], line[k] + o) / 0.25) ** 2) for k in (0, 1))
+    for i in [i for i in range(1, len(paced)) if offsets[i] != offsets[i - 1]]:
+        # Der Schnitt liegt dort, wo davor und danach am meisten zusammenfällt, am ehesten in einer Pause.
+        left, right = offsets[i - 1], offsets[i]
+        low = next((k + 1 for k in range(i - 1, -1, -1) if offsets[k] != left or paced[i][0] - paced[k][0] > 150), 0)
+        high = next((k for k in range(i, len(paced)) if offsets[k] != right or paced[k][0] - paced[i][0] > 150), len(paced))
+        gains, total = {}, 0
+        for k in range(low, high):
+            gains[k] = total + 0.1 * min(max(paced[k][0] - paced[k - 1][1], 0), 10) if k else -99
+            total += fit(paced[k], left) - fit(paced[k], right)
+        cut = max(gains, key=gains.get)
+        offsets[low:high] = [left if k < cut else right for k in range(low, high)]
+    moved = shifted(paced, offsets)
+    votes, asked = votes_beside(moved, other)
+    if len(votes) < 0.7 * asked or sum(abs(vote[2]) <= 0.35 for vote in votes) < 0.9 * len(votes):
+        return None
+    starts = [i for i in range(len(paced)) if not i or abs(offsets[i] - offsets[i - 1]) > 0.05]
+    return moved, ("Tempo %.4f, " % pace if pace != 1 else "") + ", ".join(
+        "ab %d:%02d %+.1f s" % (paced[i][0] // 60, paced[i][0] % 60, offsets[i]) for i in starts)
+
+def at_odds(video, track, lines, moved, stop, other=(), other_track=None):
+    """Wo sich beide Fassungen uneinig sind, fragt das den Ton: Wie oft er genau dort
+    die neue bestätigt und wie oft die alte. LAPSE sucht eine Viertelstunde in beide
+    Richtungen, den erwarteten Versatz trifft es nicht aus Zufall. [other] ist der
+    andere Untertitel, den es genauso an seiner eigenen Tonspur misst."""
+    apart, pieces = [i for i, (a, b) in enumerate(zip(lines, moved)) if abs(a[0] - b[0]) > 1], {}
+    for i in apart:
+        pieces.setdefault((int(lines[i][0] // 240), round((moved[i][0] - lines[i][0]) * 1.5)), []).append(i)
+    pieces = sorted((one for one in pieces.values() if len(one) >= 15), key=len, reverse=True)[:6]
+    yes = no = 0
+    for piece in pieces:
+        if stop():
+            break
+        far = sorted(moved[i][0] - lines[i][0] for i in piece)[len(piece) // 2]
+        old, new = (ask_lapse(video, track, [some[i] for i in piece], 60) for some in (lines, moved))
+        beside_it = [line for line in other if moved[piece[0]][0] - 1 <= line[0] <= moved[piece[-1]][1]]
+        told = ask_lapse(video, other_track, beside_it, 60) if len(beside_it) >= 15 else {}
+        if told.get("sigma") and told.get("ratio") == 1 and told.get("parts") == 1:
+            yes += abs(told["offset_ms"] / 1000) <= 0.5
+            no += abs(told["offset_ms"] / 1000 + far) <= 0.5
+        if not all(told.get("sigma") and told.get("ratio") == 1 and told.get("parts") == 1 for told in (old, new)):
+            continue
+        old, new = old["offset_ms"] / 1000, new["offset_ms"] / 1000
+        yes += abs(old - far) <= 0.5 and abs(new) <= 0.5
+        no += abs(old) <= 0.5 and abs(new + far) <= 0.5
+    return yes, no, len(pieces)
+
+def by_other(video, language, path, stop=lambda: False):
+    """Richtet die Datei am geprüften Untertitel der anderen Sprache aus, wenn sie
+    davon abweicht und es dem Ton nach so besser ist. Sonst leer."""
+    for there in ("en", "de"):
+        judged = read_state()["passt"].get(key_of(video, there), {})
+        found = subtitles(video, there)[:1] if there != language and judged.get("ergebnis") in ("passt", "ausgerichtet") else []
+        if not found or judged.get("datei") != file_of(video, found[0]["path"]):
+            continue
+        step("Vergleicht mit dem Untertitel auf " + {"en": "Englisch", "de": "Deutsch"}[there])
+        lines = lines_of(path)
+        theirs = lines_of(found[0]["path"])
+        answer = beside(lines, theirs)
+        if not answer or sum(abs(a[0] - b[0]) > 1 for a, b in zip(lines, answer[0])) < 0.05 * len(lines):
+            continue
+        other_track, track = (int(stream[2:]) if stream else None for stream in (
+            next(iter(own_sound(video, one, where)), "") for one, where in ((there, found[0]["path"]), (language, path))))
+        step("Fragt den Ton, was stimmt")
+        yes, no, asked = at_odds(video, track, lines, answer[0], stop, spoken(theirs), other_track)
+        before, after = ({} if stop() else ask_lapse(video, track, some, 240) for some in (lines, answer[0]))
+        if stop():
+            return ""
+        tried_with.append("Wie %s: %s. Strittige Stücke %d, dafür %d, dagegen %d. Vorher %s, nachher %s" % (there.upper(), answer[1], asked, yes, no, *(
+            {key: told.get(key) for key in ("offset_ms", "ratio", "sigma", "verdict", "error")} for told in (before, after))))
+        print("Am anderen Untertitel:", video.title, language, tried_with[-1], flush=True)
+        # Im Ganzen klar besser als vorher, oder an den strittigen Stellen bestätigt und im Ganzen nicht schlechter.
+        was, now = before.get("sigma") or 0, after.get("sigma") or 0
+        clear = now >= max(6, 1.1 * (was or 99)) and abs(after["offset_ms"]) <= 1000 and after["verdict"] != "nothing" and yes >= no
+        # Fand der Ton im Ganzen schon vorher nichts, sagt dieser Wert auch nachher nichts.
+        sure = yes >= 1 and not no and (yes >= 2 or now >= was > 0) and now >= 0.94 * was or yes >= 3 and not no and before.get("verdict") == "nothing"
+        # Falsches Tempo: Der Ton nennt für sich allein dasselbe wie der andere Untertitel, und danach stimmt es.
+        pace = (answer[0][-1][0] - answer[0][0][0]) / max(lines[-1][0] - lines[0][0], 1)
+        same_pace = abs(pace - 1) > 0.02 and abs((before.get("ratio") or 0) - pace) < 0.002 and not no and (
+            now >= max(6, 0.94 * was) and after.get("ratio") == 1 and abs(after["offset_ms"]) <= 400)
+        if clear or sure or same_pace:
+            step("Speichert")
+            if lines_of(path) == lines and put(video, language, path, answer[0]):
+                return "ausgerichtet wie der Untertitel auf " + {"en": "Englisch", "de": "Deutsch"}[there]
+            # Ist die Datei weg, soll es der Aufrufer merken.
+            lines_of(path)
+    return ""
+
+# Steigt, wenn der Vergleich besser wird. Dann kommt der ganze Bestand noch einmal dran.
+SIDE_RULES = 3
+
+def side_open(entry):
+    """Was sich schon einig war, bleibt es auch mit neuen Regeln."""
+    return entry.get("verglichen", 0) < (SIDE_RULES if "andere" in entry and not entry.get("verschoben") else 2)
+
+def sweep_others():
+    """Vergleicht, was schon am Ton geprüft ist, einmal mit der anderen Sprache. Jede
+    Datei braucht Sekunden, nur wo sie sich uneinig sind, wird der Ton gefragt."""
+    judged = read_state()["passt"]
+    todo = [key for key, entry in judged.items() if entry["ergebnis"] in ("passt", "ausgerichtet", "unklar") and side_open(entry)
+            and judged.get(key[:-2] + {"de": "en", "en": "de"}.get(key[-2:], ""), {}).get("ergebnis") in ("passt", "ausgerichtet")]
+    if not todo:
+        return
+    series = {one["sonarrSeriesId"]: one for one in all_series()}
+    videos = {"%s %s" % (video.kind, video.id): video for video in
+              [Episode(row, series[one]) for one, rows in library(600).items() if one in series for row in rows] + all_movies()}
+    stop = lambda: bool(wishes or quitting or halt or just_loaded or evening_lock.locked())
+    for key in todo:
+        if stop():
+            return
+        video, language = videos.get(key[:-3]), key[-2:]
+        there, told, start = subtitles(video, language)[:1] if video else [], "", time.monotonic()
+        tried_with.clear()
+        if there and judged[key]["datei"] == file_of(video, there[0]["path"]):
+            title = "%s %s" % (video.title, language.upper())
+            step("Vergleicht beide Sprachen", title=title)
+            try:
+                told = by_other(video, language, there[0]["path"], stop)
+            except (Problem, OSError, ValueError, KeyError, IndexError, TypeError) as e:
+                print("Kein Vergleich mit der anderen Sprache:", title, repr(e), flush=True)
+                if str(e) == "bazarr":
+                    # Beim zweiten Mal sieht Bazarr nach, ob es die Datei noch gibt.
+                    time.sleep(5)
+                    set_aside(video, language)
+                    if key in unreadable:
+                        continue
+            if stop() and not told:
+                return
+            if told:
+                entry = {"wann": time.strftime("%d.%m. %H:%M"), "ergebnis": told, "sekunden": round(time.monotonic() - start), "genau": list(tried_with)}
+                change_state(lambda s: s["ton"].__setitem__(title, entry))
+                finished(title, "Ton: " + told)
+                forget_swap(key)
+        more = {"verglichen": SIDE_RULES, **({"andere": tried_with[-1]} if tried_with and tried_with[-1].startswith("Wie ") else {}),
+                **({"ergebnis": "ausgerichtet", "wann": time.strftime("%d.%m. %H:%M"), "verschoben": True} if told else {})}
+        change_state(lambda s: s["passt"][key].update(more) if key in s["passt"] else None)
 
 def match_parts(video, language, path, stop=lambda: wish_now["stopp"]):
     """Gleicht ab. Vermutet LAPSE nur, dass das Tempo nicht stimmt, wird das zuerst versucht."""
@@ -2696,8 +2962,15 @@ def show_state():
                 len(state["tempo"]["geprueft"]), len(state["tempo"]["umgerechnet"])) if state["tempo"].get("geprueft") else "")
             + ("<p>Links und Werbung: %d Untertitel durchgesehen, aus %d entfernt</p>" % (len(state["werbung"]["dateien"]), len({(one["titel"], one["datei"]) for one in removed_ads()}))
                if state["werbung"].get("dateien") else "")
+            + show_others(state)
             + "<p>Letzter Lauf: %s<br>Letzte Wiedergabe, die Plex gemeldet hat: %s</p>" % (
                 e(state["abend"] or "noch nie"), e(state["plex"] or "noch nie")))
+
+def show_others(state):
+    both = [entry for key, entry in state["passt"].items() if entry["ergebnis"] in ("passt", "ausgerichtet")
+            and state["passt"].get(key[:-2] + {"de": "en", "en": "de"}.get(key[-2:], ""), {}).get("ergebnis") in ("passt", "ausgerichtet")]
+    return "<p>Deutsch und Englisch verglichen: %d von %d, %d dabei neu ausgerichtet</p>" % (
+        sum(not side_open(entry) for entry in both), len(both), sum(bool(entry.get("verschoben")) for entry in both)) if both else ""
 
 def show_plan():
     """Die nächsten hundert. Für einen Abend reicht das, nicht zu allem gibt es etwas."""
