@@ -54,11 +54,13 @@ Untersammlung stecken, zählen nicht mit; das wird im Hintergrund nachgeladen.
 
 ## Bewertung auf dem Cover
 
-Oben links auf Filmen und Serien steht eine eigene Note bis 10 („★ 6.5“), auf Sammlungen
-die niedrigste bis höchste ihrer Titel, auch aus Untersammlungen („★ 4.2–7.8“).
-Auf der Detailseite eines Films oder einer Serie steht sie vor den anderen Bewertungen, oben auf
-der Startseite statt der einzelnen Bewertung (dort auch für Folgen).
+Oben links auf Filmen, Serien, Staffeln und Folgen steht eine eigene Note bis 10
+(„★ 6.5“), auf Sammlungen die niedrigste bis höchste ihrer Titel, auch aus
+Untersammlungen („★ 4.2–7.8“). Auf der Detailseite steht sie vor den anderen
+Bewertungen, oben auf der Startseite statt der einzelnen Bewertung.
 
+- **Staffeln** haben bei Plex keine Bewertung: Dort steht der Durchschnitt der
+  Folgen, die eine haben. Auf der Serienseite auch hinter dem Namen der Staffel.
 - **Formel** (`lib/utils/cover_score.dart`): IMDb 40 % (unverändert),
   Popcornmeter 25 % (3 + 0,55 × Wert), TMDB 20 % (Wert − 0,5), Kritiker 15 %
   (3,5 + 0,5 × Wert). Fehlt eine Quelle, teilen sich die anderen ihren Anteil.
@@ -512,6 +514,10 @@ Fernseher.
 - **Starts ohne Bild**: Wer nach 5 s oder später aufgibt, dessen Start geht auch
   an die Startzeiten („Start fehlgeschlagen“), samt Player-Protokoll.
 
+Derselbe Kern wechselt den Untertitel, ohne dass der Film steht: Er liest die neuen
+im Hintergrund nach, bis dahin fehlt kurz der Untertitel. Handy und PC haben den
+Original-Kern und laden beim Wechsel weiterhin kurz.
+
 ## Besetzung unter der Zeitleiste
 
 Im Player steht vor „Kapitel“ und „Warteschlange“ als erste Seite „Besetzung“
@@ -676,7 +682,11 @@ Zurücksetzen: Einstellungen → Erweitert → „Gemerkte PINs vergessen“.
   Jeder Knopf zum Aktualisieren fragt (`RefreshSpin.run`), auch Strg+R am PC und
   auch kurz nach „Später“; nur was die App von selbst neu lädt, wartet dann 30 min.
 - Android: Download + System-Dialog „App aktualisieren?“ (einmalig „Unbekannte
-  Apps installieren“ erlauben). Windows: PowerShell-Skript
+  Apps installieren“ erlauben). Die geladene Datei bleibt liegen, bis der Build
+  installiert ist (`custom_update_download.dart`): Kommt das Fenster nicht oder
+  wird es abgebrochen, geht es mit „Installieren“ ohne neues Laden weiter. Der
+  Dateiname trägt die Build-Nummer und der Installer startet als eigene Aufgabe;
+  sonst holt Android nur den erledigten vom letzten Mal nach vorn. Windows: PowerShell-Skript
   (`lib/services/windows_update_installer.dart`) tauscht die Dateien nach dem
   Beenden aus und startet neu. Plezy beendet sich erst, wenn das Skript
   wirklich läuft. Ein kleines Fenster zeigt die Schritte und bleibt bei einem

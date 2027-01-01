@@ -3,10 +3,10 @@
 `android/app/src/tv/jniLibs/*/libmpv.so` ist die libmpv aus
 [edde746/mpv-build](https://github.com/edde746/mpv-build) (Commit
 `a788e5899c3ca14189d3dadbc3377becc0d0b590`, AAR siehe `aar.txt`) plus
-`bild-vor-ton.patch`. Alles andere (FFmpeg, libplayer, libc++) kommt weiter aus
+`bild-vor-ton.patch` und `untertitel-wechsel.patch`. Alles andere (FFmpeg, libplayer, libc++) kommt weiter aus
 dem AAR. Handy, Windows und Android-TV mit x86_64 behalten das Original.
 
-## Was der Patch macht
+## Was `bild-vor-ton.patch` macht
 
 Neue Option `audio-open-async`:
 
@@ -31,13 +31,28 @@ follows the audio clock after …“ (ab da sind beide genau zusammen, dahinter 
 größte Abstand bis dahin). Bei Dolby dazu „the first audio of a new track was heard
 after … ms, expected … ms“.
 
+## Was `untertitel-wechsel.patch` macht
+
+Beim Wechsel auf einen anderen eingebetteten Untertitel wirft das Original den
+ganzen Puffer weg, auch Bild und Ton, und liest ab 10 s vor der Stelle neu: Der
+Film steht, bis das da ist. Mit dem Patch behalten Bild und Ton ihren Puffer und
+laufen weiter. Im Hintergrund wird ab 4 s vor der Stelle neu gelesen; nur die
+neuen Untertitel kommen dazu, was schon da ist, wird übersprungen. Bis dahin
+fehlt kurz der Untertitel. Im mpv-Protokoll: „refresh seek to … (in the
+background)“.
+
+Gemessen mit 20-Mbit/s-Film über 40 Mbit/s: 7,2 s Standbild vorher, jetzt keins.
+Ist der Puffer fast leer und die Leitung kaum schneller als der Film, puffert es
+weiterhin, aber kürzer.
+
 ## Neu bauen (bei neuem mpv-build-Stand)
 
 Unter Linux mit NDK r29:
 
 1. mpv-build auf dem Commit aus `mpv-build.lock.json` holen,
    `platforms/android/download.sh` ausführen.
-2. In `platforms/android/deps/mpv`: `patch -p1 < bild-vor-ton.patch`.
+2. In `platforms/android/deps/mpv`: `patch -p1 < bild-vor-ton.patch`,
+   dann `patch -p1 < untertitel-wechsel.patch`.
 3. `platforms/android/build.sh --arch armv7l mpv` und `--arch arm64 mpv`
    (ohne `-n` mit allen Abhängigkeiten).
 4. `llvm-strip --strip-unneeded` auf `prefix/<abi>/lib/libmpv.so`, Ergebnis nach
@@ -46,5 +61,5 @@ Unter Linux mit NDK r29:
    `test/services/sound_opening_test.dart` fehl, denn alter Kern und neues AAR
    passen nicht sicher zusammen.
 
-Lizenz wie mpv (GPL-2.0-or-later/LGPL-2.1-or-later); der Patch ist die
+Lizenz wie mpv (GPL-2.0-or-later/LGPL-2.1-or-later); die Patches sind die
 vollständige Änderung am Quelltext.
