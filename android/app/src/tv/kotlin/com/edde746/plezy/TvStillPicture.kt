@@ -22,8 +22,9 @@ import kotlin.math.sin
  * slowly for the eye to notice. Nothing happens while a video plays.
  */
 object TvStillPicture {
-  /** From the last key, or from one time to the next. Over before ten minutes are. */
+  /** How long the picture stands still at most. Over before ten minutes are. */
   private const val EVERY_MS = 510_000L
+  private const val CHECK_MS = 5_000L
   private const val LASTS_MS = 30_000L
 
   /** Moves the edges by about 14 pixels of 1920, that is one in a second. */
@@ -34,37 +35,51 @@ object TvStillPicture {
   private const val STEP_MS = 40L
 
   private val main = Handler(Looper.getMainLooper())
-  private var waiting: Runnable? = null
+  private var check: Runnable? = null
+  private var stillSince = 0L
   private var moving: Runnable? = null
   private var shade: View? = null
   private var content: View? = null
   private var told = false
 
   fun onResumed(activity: Activity) {
+    onPaused()
     told = false
-    await(activity)
+    stillSince = SystemClock.elapsedRealtime()
+    check = object : Runnable {
+      override fun run() {
+        look(activity)
+        main.postDelayed(this, CHECK_MS)
+      }
+    }.also { main.postDelayed(it, CHECK_MS) }
   }
 
   fun onPaused() {
-    waiting?.let { main.removeCallbacks(it) }
-    waiting = null
+    check?.let { main.removeCallbacks(it) }
+    check = null
     stop()
   }
 
   /** A key arrived. */
-  fun onUserInteraction(activity: Activity) {
+  fun onUserInteraction() {
     told = false
+    stillSince = SystemClock.elapsedRealtime()
     stop()
-    // Not while leaving the app, see [onPaused].
-    if (waiting != null) await(activity)
   }
 
-  private fun await(activity: Activity) {
-    waiting?.let { main.removeCallbacks(it) }
-    waiting = Runnable {
-      if (TvLauncher.isEnabled(activity, TvLauncher.KEY_KEEP_PICTURE) && !isPlaying(activity)) move(activity)
-      await(activity)
-    }.also { main.postDelayed(it, EVERY_MS) }
+  /**
+   * Looks at the player itself, as not every pause comes with a key: play/pause
+   * on the remote and Alexa go past the window.
+   */
+  private fun look(activity: Activity) {
+    val now = SystemClock.elapsedRealtime()
+    if (isPlaying(activity)) {
+      stillSince = now
+      told = false
+    } else if (now - stillSince >= EVERY_MS) {
+      stillSince = now
+      if (TvLauncher.isEnabled(activity, TvLauncher.KEY_KEEP_PICTURE)) move(activity)
+    }
   }
 
   /** The player keeps the screen on, and only while it plays. */

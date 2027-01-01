@@ -57,7 +57,8 @@ object FlavorHooks {
   }
 
   /** A key arrived in the app. */
-  fun onUserInteraction(activity: Activity) = TvStillPicture.onUserInteraction(activity)
+  @Suppress("UNUSED_PARAMETER")
+  fun onUserInteraction(activity: Activity) = TvStillPicture.onUserInteraction()
 
   /** Back in Plezy ends a paused Home redirect ("Amazon-Startseite öffnen"). */
   private fun registerLifecycle(application: Application) {

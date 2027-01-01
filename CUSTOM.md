@@ -190,7 +190,8 @@ Nur `tv` enthält aus `android/app/src/tv/`:
 Steht das Bild 10 Minuten still, legt Toms Fernseher sein Logo darüber und lässt
 es dort, egal was man am Stick drückt (auch die Startseite-Taste hilft nicht).
 Dagegen hilft Einstellungen → Fire TV → „Logo vom Fernseher verhindern“, ab Werk
-aus: 8½ Minuten nach der letzten Taste, und dann immer wieder, wird das ganze
+aus: 8½ Minuten nach der letzten Taste oder dem Ende der Wiedergabe (Pause, auch
+per Sprache), und dann immer wieder, wird das ganze
 Bild 30 Sekunden lang um höchstens 1,5 % größer und 10 % dunkler und wieder
 normal, zu langsam fürs Auge (`TvStillPicture.kt`). Jede Taste beendet das sofort.
 Nicht während ein Video läuft, aber bei Pause. Im Startbericht steht unter
