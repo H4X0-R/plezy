@@ -30,6 +30,7 @@ import '../widgets/hub_section.dart';
 import '../widgets/focusable_media_card.dart';
 import '../widgets/focusable_popup_menu_button.dart';
 import '../widgets/loading_indicator_box.dart';
+import '../widgets/refresh_spin.dart';
 import '../widgets/search_input_field.dart';
 import '../widgets/settings_builder.dart';
 import '../widgets/toolbar_scrim.dart';
@@ -115,8 +116,11 @@ class ExploreScreenState extends State<ExploreScreen>
     unawaited(runSearch(query));
   }
 
+  /// Custom fork: turns the refresh icon.
+  final RefreshSpin _refreshSpin = RefreshSpin();
+
   @override
-  void manualRefresh() => unawaited(_handleRefresh());
+  void manualRefresh() => unawaited(_refreshSpin.run(_handleRefresh));
 
   /// Pull-to-refresh and the toolbar refresh action: re-run the query that is
   /// actually on screen, not the hidden rows behind it.
@@ -144,6 +148,7 @@ class ExploreScreenState extends State<ExploreScreen>
 
   @override
   void dispose() {
+    _refreshSpin.dispose();
     _sources.removeListener(_onActiveSourceChanged);
     _spotlight.dispose();
     super.dispose();
@@ -316,7 +321,7 @@ class ExploreScreenState extends State<ExploreScreen>
           key: _actionBarKey,
           onNavigateDown: searchFocusNode.requestFocus,
           actions: [
-            FocusableAction(icon: Symbols.refresh_rounded, tooltip: t.common.refresh, onPressed: manualRefresh),
+            FocusableAction(refreshSpin: _refreshSpin, tooltip: t.common.refresh, onPressed: manualRefresh),
           ],
         ),
       ],

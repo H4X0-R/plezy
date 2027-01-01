@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:plezy/widgets/app_icon.dart';
+import '../widgets/refresh_spin.dart';
 import '../widgets/server_activities_button.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:provider/provider.dart';
@@ -532,6 +533,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
 
   @override
   void dispose() {
+    _refreshSpin.dispose();
     _discover.removeListener(_onDiscoverChanged);
     ContentChanges.instance.removeListener(_onContentChanged);
     PlaybackPrewarmer.instance.cancel(this);
@@ -702,8 +704,11 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     return 8.0; // Normal size
   }
 
+  /// Custom fork: turns the refresh icon.
+  final RefreshSpin _refreshSpin = RefreshSpin();
+
   @override
-  void manualRefresh() => unawaited(_refreshFromToolbar());
+  void manualRefresh() => unawaited(_refreshSpin.run(_refreshFromToolbar));
 
   Future<void> _refreshFromToolbar() async {
     CustomUpdater.checkOnRefresh();
@@ -947,7 +952,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                 onNavigateLeft: _navigateToSidebar,
                 onNavigateDown: _focusContentFromAppBar,
                 actions: [
-                  FocusableAction(icon: Symbols.refresh_rounded, iconColor: foregroundColor, onPressed: manualRefresh),
+                  FocusableAction(refreshSpin: _refreshSpin, iconColor: foregroundColor, onPressed: manualRefresh),
                   // Watch Together
                   FocusableAction(
                     onPressed: openWatchTogether,

@@ -18,6 +18,7 @@ import '../../mixins/refreshable.dart';
 import '../../mixins/tab_navigation_mixin.dart';
 import '../../providers/multi_server_provider.dart';
 import '../../services/settings_service.dart';
+import '../../widgets/refresh_spin.dart';
 import '../../widgets/settings_builder.dart';
 import '../../utils/app_logger.dart';
 import '../../utils/error_message_utils.dart';
@@ -155,6 +156,7 @@ class _LiveTvScreenState extends State<LiveTvScreen>
 
   @override
   void dispose() {
+    _refreshSpin.dispose();
     _guideTabFocusNode.dispose();
     _whatsOnTabFocusNode.dispose();
     _recordingsTabFocusNode.dispose();
@@ -192,7 +194,10 @@ class _LiveTvScreenState extends State<LiveTvScreen>
   }
 
   @override
-  void manualRefresh() => unawaited(_onRefresh());
+  void manualRefresh() => unawaited(_refreshSpin.run(_onRefresh));
+
+  /// Custom fork: turns the refresh icon.
+  final RefreshSpin _refreshSpin = RefreshSpin();
 
   /// Tab-aware refresh handler bound to the AppBar refresh button.
   /// - Guide / What's On: server-side `reloadGuide` per DVR-capable client +
@@ -817,7 +822,7 @@ class _LiveTvScreenState extends State<LiveTvScreen>
                   onPressed: _processRecordingRules,
                 ),
               FocusableAction(
-                icon: Symbols.refresh_rounded,
+                refreshSpin: _refreshSpin,
                 tooltip: isRecordings ? t.common.refresh : t.liveTv.reloadGuide,
                 onPressed: manualRefresh,
               ),

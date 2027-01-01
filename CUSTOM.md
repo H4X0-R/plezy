@@ -127,6 +127,11 @@ Erscheinungsbild → Episodenposter-Stil gewählter Posterstil hat Vorrang.
 In „Durchsuchen“ und auf Sammlungsseiten lädt Runterziehen alles neu
 (inklusive Untersammlungen), ohne die App neu zu starten.
 
+Das Aktualisieren-Symbol dreht sich, bis alles geladen ist, mindestens einmal
+(`lib/widgets/refresh_spin.dart`): Startseite, Entdecken, Durchsuchen, Sammlungen
+und Live-TV, am PC auch bei Strg+R. Am Handy steckt es in „Durchsuchen“ im
+⋮-Menü; dort dreht es sich so lange anstelle der drei Punkte.
+
 ## Automatisch neu laden
 
 Änderungen aus der App (bearbeiten, löschen, Sammlungen) meldet

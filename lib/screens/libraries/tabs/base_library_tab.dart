@@ -81,8 +81,11 @@ abstract class BaseLibraryTabState<T, W extends BaseLibraryTab<T>> extends State
 
   @override
   void refresh() {
-    loadItems();
+    refreshing = loadItems();
   }
+
+  /// Custom fork: the load [refresh] started last.
+  Future<void>? refreshing;
 
   // State management
   List<T> _items = [];

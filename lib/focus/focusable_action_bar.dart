@@ -3,6 +3,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../widgets/app_icon.dart';
 import '../widgets/clickable_cursor.dart';
+import '../widgets/refresh_spin.dart';
 import 'focus_theme.dart';
 import 'input_mode_tracker.dart';
 import 'key_event_utils.dart';
@@ -32,6 +33,10 @@ class FocusableAction {
   final Widget? child;
   final FocusableActionBuilder? builder;
 
+  /// Custom fork: shows the refresh icon instead of [icon], turning while this
+  /// reloads.
+  final RefreshSpin? refreshSpin;
+
   /// Row gap between this action and the one before it, overriding the bar's
   /// uniform [FocusableActionBar.spacing]. Lets visually joined pairs (the
   /// detail screen's split Play button) sit tighter than the rest of the row.
@@ -50,6 +55,7 @@ class FocusableAction {
     this.onPressed,
     this.child,
     this.builder,
+    this.refreshSpin,
     this.spacingBefore,
   });
 }
@@ -352,7 +358,15 @@ class FocusableActionBarState extends State<FocusableActionBar> {
                 child:
                     action.child ??
                     IconButton(
-                      icon: AppIcon(action.icon, size: action.iconSize, fill: action.iconFill, color: action.iconColor),
+                      icon: switch (action.refreshSpin) {
+                        final spin? => RefreshSpinIcon(spin: spin, size: action.iconSize, color: action.iconColor),
+                        null => AppIcon(
+                          action.icon,
+                          size: action.iconSize,
+                          fill: action.iconFill,
+                          color: action.iconColor,
+                        ),
+                      },
                       tooltip: action.tooltip,
                       onPressed: action.onPressed,
                     ),

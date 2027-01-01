@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
@@ -31,6 +32,7 @@ import '../widgets/collapsible_text.dart';
 import '../widgets/cycling_media_backdrop.dart';
 import '../widgets/optimized_media_image.dart';
 import '../widgets/rasterized_gradient.dart';
+import '../widgets/refresh_spin.dart';
 import '../i18n/strings.g.dart';
 import 'base_media_list_detail_screen.dart';
 import 'focusable_detail_screen_mixin.dart';
@@ -131,6 +133,9 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   @override
   void didPopNext() => _reloadQuietly();
 
+  /// Custom fork: turns the refresh icon.
+  final RefreshSpin _refreshSpin = RefreshSpin();
+
   /// Custom fork: refetch everything while the current content stays visible.
   Future<void> _reloadQuietly() async {
     if (!mounted || widget.isOffline || isLoading) return;
@@ -193,6 +198,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
 
   @override
   void dispose() {
+    _refreshSpin.dispose();
     ContentChanges.instance.removeListener(_reloadQuietly);
     _routeObserver?.unsubscribe(this);
     disposePagination();
@@ -467,11 +473,11 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       ),
       // Custom fork: reload button (pull-to-refresh needs touch).
       FocusableAction(
-        icon: Symbols.refresh_rounded,
+        refreshSpin: _refreshSpin,
         tooltip: t.common.refresh,
         onPressed: () {
           SubCollectionIndex.invalidate();
-          loadItems();
+          unawaited(_refreshSpin.run(loadItems));
         },
       ),
       // Custom fork: edit name, sort title and labels right here.

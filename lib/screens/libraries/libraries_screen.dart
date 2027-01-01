@@ -19,6 +19,7 @@ import '../../providers/libraries_provider.dart';
 import '../../providers/multi_server_provider.dart';
 import '../../services/sub_collections.dart';
 import '../../services/settings_service.dart';
+import '../../widgets/refresh_spin.dart';
 import '../../widgets/settings_builder.dart';
 import '../../utils/app_logger.dart';
 import '../../utils/platform_detector.dart';
@@ -416,6 +417,7 @@ class _LibrariesScreenState extends State<LibrariesScreen>
 
   @override
   void dispose() {
+    _refreshSpin.dispose();
     _outerScrollController.dispose();
     for (final node in _tabFocusNodes) {
       node.dispose();
@@ -607,7 +609,7 @@ class _LibrariesScreenState extends State<LibrariesScreen>
       _initializeWithLibraries();
       return;
     }
-    _refreshSelectedLibraryTabs();
+    unawaited(_refreshSelectedLibraryTabs());
   }
 
   /// Returning to the Libraries tab consumes push-marked staleness (#1646)
@@ -631,19 +633,25 @@ class _LibrariesScreenState extends State<LibrariesScreen>
   @override
   void manualRefresh() {
     if (_selectedLibraryGlobalKey == null) {
-      unawaited(context.read<LibrariesProvider>().refresh());
+      unawaited(_refreshSpin.run(context.read<LibrariesProvider>().refresh));
       return;
     }
-    _refreshSelectedLibraryTabs();
+    unawaited(_refreshSpin.run(_refreshSelectedLibraryTabs));
   }
 
-  void _refreshSelectedLibraryTabs() {
+  /// Custom fork: turns the refresh icon.
+  final RefreshSpin _refreshSpin = RefreshSpin();
+
+  Future<void> _refreshSelectedLibraryTabs() async {
+    final loads = <Future<void>>[];
     for (var i = 0; i < _visibleTabs.length; i++) {
       final Object? tabState = _getTabState(i);
       if (tabState is Refreshable) {
         tabState.refresh();
+        if (tabState case BaseLibraryTabState(:final refreshing?)) loads.add(refreshing);
       }
     }
+    await Future.wait(loads);
   }
 
   // Public method to fully reload all content (for profile switches)
@@ -703,7 +711,8 @@ class _LibrariesScreenState extends State<LibrariesScreen>
       onPressed: () => _toolbarMenuKey.currentState?.showButtonMenu(focusFirstItem: true),
       child: AppMenuButton<_LibrariesToolbarAction>(
         key: _toolbarMenuKey,
-        icon: const AppIcon(Symbols.more_vert_rounded, fill: 1),
+        // Custom fork: refreshing is in this menu on a phone.
+        icon: RefreshSpinIcon(spin: _refreshSpin, idle: Symbols.more_vert_rounded),
         tooltip: t.common.options,
         adaptiveSheet: true,
         anchorAlignment: AppMenuAnchorAlignment.end,
@@ -1001,7 +1010,7 @@ class _LibrariesScreenState extends State<LibrariesScreen>
       else
         FocusableAction(
           debugLabel: 'libraries_refresh',
-          icon: Symbols.refresh_rounded,
+          refreshSpin: _refreshSpin,
           tooltip: t.common.refresh,
           onPressed: manualRefresh,
         ),
