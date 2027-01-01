@@ -38,7 +38,7 @@ class CoverScore {
   int get hashCode => Object.hash(low, high);
 }
 
-/// Custom fork: the scores on the covers of films and collections, and of
+/// Custom fork: the scores on the covers of films, shows and collections, and of
 /// whatever is presented at the top of the home page.
 ///
 /// Lists name only one or two ratings of a film, all of them come with the
@@ -135,7 +135,7 @@ class CoverScores {
     if (_wishes.isEmpty) _timer?.cancel();
   }
 
-  /// What stands on the cover of the film [item], null when that is not known.
+  /// What stands on the cover of the film or show [item], null when that is not known.
   double? knownScoreOf(MediaItem item) => switch (_entries[item.globalKey]?.score) {
     final score? => score.low / 10,
     null => null,

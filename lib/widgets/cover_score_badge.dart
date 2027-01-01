@@ -61,8 +61,8 @@ class _CoverScoreBuilderState extends State<CoverScoreBuilder> {
   Widget build(BuildContext context) => widget.builder(context, _score);
 }
 
-/// Custom fork: the score at the top left of a cover, "★ 6.5" for a film and
-/// "★ 4.2–7.8" for a collection. Goes into the [Stack] of the cover.
+/// Custom fork: the score at the top left of a cover, "★ 6.5" for a film or
+/// a show and "★ 4.2–7.8" for a collection. Goes into the [Stack] of the cover.
 class CoverScoreBadge extends StatelessWidget {
   const CoverScoreBadge({super.key, required this.item, this.isOffline = false});
 
@@ -76,7 +76,11 @@ class CoverScoreBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (item.kind != MediaKind.movie && item.kind != MediaKind.collection) return const SizedBox.shrink();
+    final hasOne = switch (item.kind) {
+      MediaKind.movie || MediaKind.show || MediaKind.collection => true,
+      _ => false,
+    };
+    if (!hasOne) return const SizedBox.shrink();
     return Positioned(
       top: _inset,
       left: _inset,

@@ -918,10 +918,10 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
   }
 
   /// [metadata]'s scores with the connected trackers' merged in. Custom fork:
-  /// for a film the score on its cover comes first.
+  /// for a film or a show the score on its cover comes first.
   List<MediaRatingSource> _titleRatings(MediaItem metadata) {
     final ratings = withCommunityRatings(mediaRatingsFor(metadata), _communityRatings);
-    final own = metadata.isMovie
+    final own = metadata.isMovie || metadata.isShow
         ? CoverScores.instance.knownScoreOf(metadata) ?? coverScoreOf(mediaRatingsFor(metadata))
         : null;
     return own == null ? ratings : [MediaRatingSource(source: ownScoreSource, value: own), ...ratings];
