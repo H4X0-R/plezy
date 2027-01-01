@@ -1,6 +1,6 @@
 # Nimmt die Untertitel-Wünsche der App an und reicht sie an Bazarr weiter.
 # Kommt ein Film oder eine Folge dazu, sucht es sofort. Um 23:30 Uhr lädt es mit dem Rest vom Tageslimit auf Vorrat: http://10.1.1.3:8097
-import base64, calendar, collections, concurrent.futures, datetime, decimal, email, html, io, itertools, json, os, pickle, re, sqlite3, threading, time
+import base64, calendar, collections, concurrent.futures, datetime, decimal, email, html, io, itertools, json, os, pickle, re, sqlite3, threading, time, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode
@@ -43,7 +43,7 @@ def read_state():
     except (OSError, ValueError):
         state = {}
     for key, empty in (("serien", {}), ("filme", {}), ("sprachen", {}), ("wahl", {}),
-                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("neues", ""), ("frisch", {}), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {}), ("hand", {}), ("getauscht", {}), ("vertauscht", {})):
+                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("neues", ""), ("frisch", {}), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {}), ("hand", {}), ("getauscht", {}), ("vertauscht", {}), ("selbst", {})):
         state.setdefault(key, empty)
     # Bis Ende 2026 stand die Sprache bei der Serie.
     for key, seen in state["serien"].items():
@@ -337,11 +337,19 @@ def nobody_left(found):
         return None
     return "limit" if any("LimitExceeded" in why for why in found.values()) else "pause"
 
+def ask_again():
+    """Bazarr merkt sich ein volles Limit sechs Stunden lang, auch wenn längst ein
+    neuer Tag ist oder das Konto jetzt mehr darf. Danach fragt es wieder nach."""
+    bazarr("providers", {"action": "reset"}, "POST")
+
 def limit_reached():
     return nobody_left(providers()) == "limit"
 
 def origin(video, language, path):
-    """Der Eintrag in Bazarrs Verlauf, mit dem Anbieter."""
+    """Der Eintrag in Bazarrs Verlauf, mit dem Anbieter. Leer, wenn die Datei
+    jemand selbst hochgeladen hat, auch wenn dort vorher eine andere lag."""
+    if by_myself(video, language, path):
+        return {}
     rows = bazarr(video.kind + "s/history", {video.kind + "id" if video.kind == "episode" else "radarrid": video.id, "length": 20})["data"]
     return next((row for row in rows if row.get("subtitles_path") == path and row.get("provider") not in (None, "", "manual")
                  and (row.get("language") or {}).get("code2") == language), {})
@@ -358,7 +366,10 @@ def too_short(video, path):
     """Nur für fremdsprachige Stellen oder Lieder, auch wenn der Anbieter das
     nicht dazusagt: weniger als zwei Zeilen in drei Minuten, oder drei Viertel
     des Videos ganz ohne Text."""
-    lines, minutes = lines_of(path), minutes_of(video)
+    return too_few(video, lines_of(path))
+
+def too_few(video, lines):
+    minutes = minutes_of(video)
     return len(lines) * 3 < minutes * 2 or len({int(line[0] // 60) for line in lines}) * 4 < minutes
 
 def refuse(video, language, path, row):
@@ -403,7 +414,7 @@ def load(video, language):
                     fit_pace(video, language, path)
                 except (Problem, KeyError, TypeError, ValueError) as e:
                     print("Tempo ungeprüft:", video.title, language, repr(e), flush=True)
-                change_state(lambda s: s["passt"].pop(key_of(video, language), None))
+                change_state(lambda s: (s["passt"].pop(key_of(video, language), None), s["selbst"].pop(key_of(video, language), None)))
                 # Was jemand gerade sehen will, zuerst.
                 just_loaded.insert(len(just_loaded) if evening_lock.locked() else 0, (video, language))
                 return {**new[0], "von": row.get("provider") or ""}
@@ -562,7 +573,19 @@ def put(video, language, path, lines):
     if not path.lower().endswith(tuple(".%s%s.srt" % (language, more) for more in ("", ".hi", ".sdh", ".cc"))):
         # Bazarr legte sonst eine zweite daneben, etwa .de.srt neben .deu.srt.
         return in_place(video, language, path, lines)
-    hi = next((bool(s.get("hi")) for s in subtitles(video, language) if s["path"] == path), path.lower().endswith(".hi.srt"))
+    hand_in(video, language, lines, next((bool(s.get("hi")) for s in subtitles(video, language) if s["path"] == path), path.lower().endswith(".hi.srt")))
+    until = time.monotonic() + 60
+    while time.monotonic() < until:
+        time.sleep(0.5)
+        try:
+            if abs(lines_of(path)[-1][0] - lines[-1][0]) < 0.1:
+                return True
+        except (Problem, IndexError, KeyError, TypeError):
+            pass
+    return False
+
+def hand_in(video, language, lines, hi=False):
+    """Gibt Bazarr einen Untertitel, es legt ihn neben das Video."""
     ids = {"radarrid": video.id} if video.kind == "movie" else {"seriesid": video.series["sonarrSeriesId"], "episodeid": video.id}
     mark, body = "plezy" + os.urandom(12).hex(), b""
     for key, value in {**ids, "language": language, "forced": "false", "hi": str(hi).lower()}.items():
@@ -573,15 +596,6 @@ def put(video, language, path, lines):
         "X-API-KEY": config("auth").get("apikey", ""), "Content-Type": "multipart/form-data; boundary=" + mark})
     with urlopen(request, timeout=60):
         pass
-    until = time.monotonic() + 60
-    while time.monotonic() < until:
-        time.sleep(0.5)
-        try:
-            if abs(lines_of(path)[-1][0] - lines[-1][0]) < 0.1:
-                return True
-        except (Problem, IndexError, KeyError, TypeError):
-            pass
-    return False
 
 def sound_check(video, language, path, stop):
     """Grob und schnell, ob die Datei zum Ton passt: im Ganzen und in Stücken von
@@ -868,6 +882,13 @@ def look_after(video, language, path):
         change_state(lambda s: s["ton"].__setitem__(title, entry))
         finished(title, "Ton: " + told)
     again, really, right = False, "", []
+    if by_myself(video, language, path):
+        foreign, same = same == "fremd", None
+        # Was jemand selbst ausgesucht hat, wird ausgerichtet, aber nie ausgetauscht.
+        if result == "unklar":
+            finished(title, "selbst hochgeladen, " + ("gehört wohl nicht zu diesem Video" if foreign else "am Ton nicht sicher zu prüfen") + ", bleibt so")
+        elif result == "passt":
+            finished(title, "selbst hochgeladen, passt zum Ton")
     if result == "unklar" and same == "fremd":
         really, right = really_is(video, language, stop)
         if stop():
@@ -1692,6 +1713,8 @@ def evening():
     loaded, tries, troubles = 0, 0, 0
     ended = "nichts mehr zu tun"
     try:
+        if any("LimitExceeded" in str(free) for free in providers().values()):
+            ask_again()
         state = read_state()
         for key, video, language, why in coming_up(state):
             if key in state["gesucht"] and nobody_new(state["gesucht"][key]):
@@ -1828,10 +1851,176 @@ def others_all(name, videos, language):
             json.dump({"datei": name_of(video.row["path"]), "fassungen": found}, f, ensure_ascii=False)
     change_state(lambda s: s.__setitem__("knopf", "%s: %d Fassungen gefunden" % (name, len(found)) if videos else "unbekannt"))
 
+# Selbst hochgeladen ---------------------------------------------------
+# Eine Datei von der Übersicht. Sie kommt neben das Video und wird danach am Ton
+# geprüft und ausgerichtet wie eine geladene.
+
+UPLOAD = re.compile(r"film-\d+|folge-\d+-\d+")
+MAX_UPLOAD = 5000000
+# Auftrag → Video, Sprache und Zeilen.
+uploads = {}
+COMMON = {"de": "und ich nicht das ist du die der sie wir ein es was mir mich aber wenn auch haben", "en": "the you and is to it that what of i my your this we are have for not"}
+
+def by_myself(video, language, path):
+    return read_state()["selbst"].get(key_of(video, language)) == file_of(video, path)
+
+def decoded(data):
+    """Viele Dateien sind noch nicht in UTF-8."""
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", "replace")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", "replace")
+
+def unpacked(name, data):
+    """Die Anbieter geben oft eine ZIP heraus. Darin muss genau ein Untertitel sein."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as box:
+            some = [one for one in box.infolist() if one.filename.lower().endswith((".srt", ".vtt", ".ass", ".ssa")) and not one.filename.startswith("__MACOSX")]
+            if len(some) != 1:
+                raise ValueError("In der ZIP sind %d Untertitel. Bitte entpacken und einen auswählen." % len(some) if some else "In der ZIP ist kein Untertitel.")
+            with box.open(some[0]) as f:
+                text = f.read(MAX_UPLOAD + 1)
+            if len(text) > MAX_UPLOAD:
+                raise ValueError("Die Datei ist zu groß für einen Untertitel.")
+            return name_of(some[0].filename), text
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError) as e:
+        raise ValueError("Die ZIP lässt sich nicht öffnen.") from e
+
+def read_lines(name, data):
+    """Die Zeilen einer srt, vtt, ass oder ssa. ValueError sagt, was nicht stimmt."""
+    if data[:4] == b"PK\x03\x04":
+        name, data = unpacked(name, data)
+    text = decoded(data).replace("\r\n", "\n").replace("\r", "\n")
+    seconds = lambda at: sum(float(part) * 60 ** i for i, part in enumerate(reversed(at.replace(",", ".").split(":"))))
+    lines = []
+    if re.search(r"^\[Events\]", text, re.M | re.I):
+        order = ["layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"]
+        for row in text[re.search(r"^\[Events\]", text, re.M | re.I).end():].split("\n"):
+            kind, _, rest = row.partition(":")
+            if kind.strip().lower() == "format":
+                order = [one.strip().lower() for one in rest.split(",")]
+            elif kind.strip().lower() == "dialogue":
+                its = dict(zip(order, rest.split(",", len(order) - 1)))
+                said = its.get("text", "")
+                if re.search(r"\{[^}]*\\p[1-9]", said):
+                    # Eine Zeichnung, kein Text.
+                    continue
+                said = re.sub(r"\{[^}]*\}", "", said).replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ").strip()
+                if said and re.fullmatch(r"\s*\d+:\d+:\d+(\.\d+)?\s*", its.get("start", "")) and re.fullmatch(r"\s*\d+:\d+:\d+(\.\d+)?\s*", its.get("end", "")):
+                    lines.append((seconds(its["start"]), seconds(its["end"]), said))
+    else:
+        at = r"((?:\d{1,3}:)?\d{1,2}:\d{1,2}[,.]\d{1,3})"
+        found = list(re.finditer(r"^[ \t]*%s[ \t]*-->[ \t]*%s.*$" % (at, at), text, re.M))
+        for i, one in enumerate(found):
+            said = text[one.end():found[i + 1].start() if i + 1 < len(found) else len(text)]
+            # Nach einer Leerzeile kommt nur noch die Nummer der nächsten.
+            said = re.sub(r"\n[ \t]*\n\s*[^\n]*\s*$", "", said) if i + 1 < len(found) else said
+            said = "\n".join(row.strip() for row in said.split("\n") if row.strip())
+            if said:
+                lines.append((seconds(one[1]), seconds(one[2]), said))
+    if not lines:
+        raise ValueError("Das ist kein lesbarer Untertitel. Es gehen srt, vtt, ass, ssa und ZIP.")
+    return sorted((a, max(b, a + 0.1), said) for a, b, said in lines)
+
+def spoken_in(lines):
+    """de oder en, wenn der Text klar eines davon ist."""
+    words = collections.Counter(re.findall(r"[a-zäöüß]+", re.sub(r"<[^>]*>", " ", " ".join(said for _, _, said in lines)).lower()))
+    every = sum(words.values())
+    counts = {code: sum(words[word] for word in some.split()) for code, some in COMMON.items()}
+    best, other = sorted(counts, key=counts.get, reverse=True)
+    return best if counts[best] >= 20 and counts[best] > 3 * counts[other] and counts[best] * 100 >= every * 12 else ""
+
+def one_video(what):
+    kind, first, *more = what.split("-")
+    if kind == "film":
+        return next((movie for movie in all_movies() if movie.id == int(first)), None)
+    series = next((one for one in all_series() if one["sonarrSeriesId"] == int(first)), None)
+    rows = bazarr("episodes", {"episodeid[]": int(more[0])})["data"] if series else []
+    return next((Episode(row, series) for row in rows if row.get("path") and row["sonarrSeriesId"] == int(first)), None)
+
+def receive(form, data):
+    """Nimmt eine Datei an oder fragt nach: [ja] nennt, was schon beantwortet ist.
+    Gibt eine Frage zurück oder None. ValueError sagt, was nicht stimmt."""
+    what, language, yes = form.get("was", ""), form.get("sprache", ""), form.get("ja", "").split(" ")
+    if not UPLOAD.fullmatch(what) or language not in ("", *ALWAYS):
+        raise ValueError("Unbekanntes Video.")
+    lines = read_lines(form.get("name", ""), data)
+    video = one_video(what)
+    if video is None:
+        raise ValueError("Das Video kennt Bazarr nicht mehr. Seite neu laden.")
+    language = language or spoken_in(lines)
+    if not language:
+        return {"frage": "sprache", "text": "%s: Welche Sprache hat der Untertitel?" % video.title}
+    name, asks = LANGUAGES[language], []
+    if "sicher" not in yes:
+        if too_few(video, lines):
+            asks.append("Er hat nur %d Zeilen, das sind vermutlich nur einzelne Stellen." % len(lines))
+        if subtitles(video, language):
+            asks.append("Es liegt schon ein Untertitel auf %s da. Er wird ersetzt." % name)
+        elif has(video, language):
+            asks.append("Im Video steckt schon einer auf %s. Plezy nimmt den zuerst." % name)
+    if asks:
+        return {"frage": "sicher", "sprache": language, "text": "%s, %s. %s" % (video.title, name, " ".join(asks))}
+    wish = "%s.%s.hoch" % (what, language)
+    uploads[wish] = video, language, lines
+    # Auch doppelt: Die erste ist vielleicht gerade in Arbeit.
+    wishes.append(wish)
+    return None
+
+def take_in(wish):
+    video, language, lines = uploads.pop(wish)
+    title = "%s %s" % (video.title, language.upper())
+    wish_now.update(titel=title, offen=1)
+    step("Wartet auf die laufende Prüfung", title=title)
+    with sound_lock, load_lock:
+        step("Legt den Untertitel neben das Video", title=title)
+        video.again()
+        old, key = subtitles(video, language), key_of(video, language)
+        if old:
+            # Was ersetzt wird, bleibt aufgehoben.
+            store = os.path.join(DATA, "ersetzt-%s-%d.json" % (key.replace(" ", "-"), time.time()))
+            with open(store, "w", encoding="utf-8") as f:
+                json.dump([{"pfad": s["path"], "zeilen": lines_of(s["path"])} for s in old], f, ensure_ascii=False)
+        hand_in(video, language, lines)
+        path, until = "", time.monotonic() + 60
+        while not path and time.monotonic() < until:
+            time.sleep(0.5)
+            video.again()
+            for subtitle in subtitles(video, language):
+                try:
+                    now = lines_of(subtitle["path"])
+                    if abs(len(now) - len(lines)) <= 2 and abs(now[0][0] - lines[0][0]) < 0.1 and abs(now[-1][0] - lines[-1][0]) < 0.1:
+                        path = subtitle["path"]
+                except (Problem, IndexError, KeyError, TypeError):
+                    pass
+        library_kept[0] = 0
+        if not path:
+            finished(title, "ließ sich nicht speichern")
+            return change_state(lambda s: s.__setitem__("knopf", title + " ließ sich nicht speichern"))
+        for subtitle in old:
+            if subtitle["path"] != path:
+                drop(video, language, subtitle["path"])
+        forget_swap(key)
+        change_state(lambda s: (s["passt"].pop(key, None), s["vertauscht"].pop(key, None), s["selbst"].__setitem__(key, file_of(video, path)),
+                                s.__setitem__("knopf", title + " hochgeladen")))
+        try:
+            fit_pace(video, language, path)
+        except (Problem, KeyError, TypeError, ValueError) as e:
+            print("Tempo ungeprüft:", video.title, language, repr(e), flush=True)
+        just_loaded.insert(0, (video, language))
+    to_check["wann"] = 0
+    print("Hochgeladen:", title, len(lines), "Zeilen", flush=True)
+    finished(title, "hochgeladen" + (", wird gleich am Ton geprüft" if lapse_on() else ""))
+    nudge.set()
+
 # Aufträge für etwas Neues, die niemand angeklickt hat, und woran einer vorzeitig endete.
 newcomers = {}
 
 def fulfil(wish):
+    if wish.endswith(".hoch"):
+        return take_in(wish) if wish in uploads else None
     new = wish in newcomers
     what, _, only = wish.partition(".")
     only, _, sound = only.partition(".")
@@ -2048,8 +2237,8 @@ def renew(mine):
 
 LANGUAGES = {"de": "Deutsch", "en": "Englisch"}
 PROVIDERS = {"opensubtitlescom": "OpenSubtitles", "subdl": "SubDL", "subsource": "SubSource"}
-# So viel geben die kostenlosen Konten am Tag her, nur für die Anzeige.
-LIMITS = {"opensubtitlescom": 20, "subdl": 50}
+# So viel geben die Konten am Tag her, nur für die Anzeige. Bei OpenSubtitles mit VIP, ohne sind es 20.
+LIMITS = {"opensubtitlescom": 1000, "subdl": 50}
 # SubSource zählt Anfragen statt Downloads.
 WINDOWS = (("Minute", 60, 60), ("Stunde", 3600, 1800), ("Tag", 86400, 7200))
 SUBSOURCE_SINCE = "28.12.2026 23:12"
@@ -2064,7 +2253,7 @@ p{margin:10px 0;color:var(--leise);font-size:14px}p b{color:var(--text)}
 main{display:grid;gap:16px;align-items:start}main>*{min-width:0}
 .karte{background:var(--karte);border:1px solid var(--rand);border-radius:16px;padding:16px}
 .kopf{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:8px}
-button{font:inherit;font-weight:600;color:#fff;background:#2d63dd;border:0;border-radius:10px;padding:10px 16px;cursor:pointer}button:hover{background:#3b72ee}
+button{font:inherit;font-weight:600;color:#fff;background:#2d63dd;border:0;border-radius:10px;padding:10px 16px;cursor:pointer}button:hover{background-color:#3b72ee}
 select,input{font:inherit;font-size:14px;color:var(--text);background:var(--innen);border:1px solid var(--rand);border-radius:9px;padding:7px 10px;max-width:100%}
 input{width:100%;margin:4px 0 0;padding:9px 12px}:focus-visible{outline:2px solid var(--blau);outline-offset:2px}
 .kacheln{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.kacheln div{background:var(--innen);border-radius:12px;padding:11px 12px}
@@ -2093,6 +2282,11 @@ summary i{font-style:normal;font-weight:400;font-size:13px;color:var(--leise);ma
 .m.e{background:none;color:var(--gruen)}.m.n{background:none;border:1px dashed #6d4448;color:var(--rot)}.m.w{background:#2d63dd;border-color:#2d63dd;color:#fff}
 .legende{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--leise);margin:10px 0 0}.legende .m{margin:0 5px 0 0}
 .k{position:relative;font-weight:700;line-height:18px;cursor:pointer}.k::after{content:"";position:absolute;inset:-9px -2px}.m.n.k:hover{background:#6d4448;color:#fff}
+.hoch{display:inline-block;vertical-align:middle;width:26px;height:20px;padding:0;margin-left:6px;border:1px solid #46506250;border-radius:6px;background:#2a3140 center/13px no-repeat;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23c3cad6' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 16V4m-5 5 5-5 5 5M5 20h14'/%3E%3C/svg%3E");position:relative}
+button.hoch::after{content:"";position:absolute;inset:-9px -3px}button.hoch:hover{background-color:#3b4558}.legende .hoch{margin:0 5px 0 0}
+#bestand>.fertige{background:none;border-top:1px solid var(--rand);border-radius:0;margin:6px 0 0;padding:0}.fertige>summary{color:var(--leise)}
+dialog{background:var(--karte);color:var(--text);border:1px solid var(--rand);border-radius:16px;padding:20px;width:min(420px,calc(100vw - 32px))}dialog::backdrop{background:#000a}dialog p{color:var(--text);font-size:15px;margin:0 0 18px}
+dialog div{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end}dialog .still{background:#2a3140}
 .m.k:not(.n):hover{filter:brightness(1.2)}.k.an{cursor:default;animation:puls 1s ease-in-out infinite alternate}@keyframes puls{to{opacity:.35}}
 .serie{background:var(--innen);margin:6px 0;padding:0 12px}.serie details{background:#272d39}.serie .z{border-color:#363e4d}
 .serie>summary{flex-wrap:wrap}.serie>summary>span:not(.lade){flex:1;min-width:0}.serie>summary i{margin:0}
@@ -2111,13 +2305,28 @@ SCRIPT = """const $=(s,e=document)=>e.querySelector(s),merk=()=>JSON.parse(sessi
 async function holen(u){const a=await fetch(u);if(!a.ok)throw 0;return a.text()}
 async function fuellen(i,u){try{i.innerHTML=await holen(u);return 1}catch{i.textContent='Ging nicht. Seite neu laden.'}}
 document.addEventListener('toggle',async e=>{const d=e.target;
- if(d.id){const m=merk().filter(x=>x!=d.id);if(d.open)m.push(d.id);sessionStorage.offen=JSON.stringify(m)}
+ if(d.id&&!(d.classList.contains('fertige')&&gesucht())){const m=merk().filter(x=>x!=d.id);if(d.open)m.push(d.id);sessionStorage.offen=JSON.stringify(m)}
  if(!d.open||!d.dataset.url||d.dataset.da)return;d.dataset.da=1;const i=$('.inhalt',d);i.textContent='Wird geladen …';
  if(!await fuellen(i,d.dataset.url))delete d.dataset.da;warten()},true);
 async function wahl(s){s.disabled=true;let ok=false;
  try{ok=(await fetch('/sprache',{method:'POST',body:new URLSearchParams({serie:s.dataset.serie,sprache:s.value})})).ok}catch{}
  s.disabled=false;if(!ok)alert('Nicht gespeichert');else document.querySelectorAll('select[data-serie=\"'+s.dataset.serie+'\"]').forEach(x=>x.value=s.value)}
-function suchen(f){const w=f.value.toLowerCase();document.querySelectorAll('#bestand [data-name]').forEach(x=>x.classList.toggle('weg',!x.dataset.name.includes(w)))}
+const gesucht=()=>$('#bestand input')?.value||'';
+function falten(){const w=gesucht();document.querySelectorAll('.fertige').forEach(d=>{const da=!!$('[data-name]:not(.weg)',d);d.classList.toggle('weg',!da);d.open=w?da:merk().includes(d.id)})}
+function suchen(f){const w=f.value.toLowerCase();document.querySelectorAll('#bestand [data-name]').forEach(x=>x.classList.toggle('weg',!x.dataset.name.includes(w)));falten()}
+function frage(text,...knoepfe){return new Promise(gut=>{const d=document.createElement('dialog'),p=document.createElement('p'),z=document.createElement('div');p.textContent=text;
+ knoepfe.forEach(([name,wert],i)=>{const b=document.createElement('button');b.textContent=name;if(wert===null)b.className='still';b.onclick=()=>{d.returnValue=String(i);d.close()};z.append(b)});
+ d.append(p,z);d.onclose=()=>{d.remove();gut(d.returnValue===''?null:knoepfe[+d.returnValue][1])};document.body.append(d);d.showModal()})}
+function hochladen(was){const f=document.createElement('input');f.type='file';if(matchMedia('(pointer:fine)').matches)f.accept='.srt,.vtt,.ass,.ssa,.zip';
+ f.onchange=()=>f.files[0]&&senden(was,f.files[0]);f.click()}
+async function senden(was,datei){if(datei.size>5e6)return frage('Die Datei ist zu groß für einen Untertitel.',['OK',null]);
+ const q={was,name:datei.name,sprache:'',ja:''};
+ for(;;){let a,t='';try{a=await fetch('/hochladen?'+new URLSearchParams(q),{method:'POST',body:datei});t=await a.text()}catch{return frage('Ging nicht. Ist der Server erreichbar?',['OK',null])}
+  if(a.status==204){alt='';return stand()}
+  if(a.status!=409)return frage(a.status==400?t:'Bazarr antwortet nicht.',['OK',null]);
+  const r=JSON.parse(t);
+  if(r.frage=='sprache'){const s=await frage(r.text,['Abbrechen',null],['Deutsch','de'],['Englisch','en']);if(!s)return;q.sprache=s}
+  else{if(!await frage(r.text+' Trotzdem hochladen?',['Abbrechen',null],['Hochladen',true]))return;q.sprache=r.sprache;q.ja='sicher'}}}
 const warten=()=>{const o=($('#laeuft')?.dataset.offen||'').split(' ');document.querySelectorAll('[data-was]').forEach(b=>b.classList.toggle('an',o.includes(b.dataset.was)))};
 async function neu(){const r=$('#rechts'),oben=[r.scrollTop,scrollY],such=$('#bestand input')?.value||'',auf={};
  document.querySelectorAll('#bestand .serie[open]').forEach(d=>auf[d.dataset.url]=[...d.querySelectorAll('details')].map(x=>x.open));
@@ -2125,7 +2334,7 @@ async function neu(){const r=$('#rechts'),oben=[r.scrollTop,scrollY],such=$('#be
   document.querySelectorAll('#links>details').forEach(d=>{const n=s.getElementById(d.id);$('.inhalt',d).innerHTML=$('.inhalt',n).innerHTML;$('i',d).innerHTML=$('i',n).innerHTML})}catch{}
  fuellen($('#plan'),'/plan');const h=document.createElement('div');if(!await fuellen(h,'/bestand'))return;
  for(const d of h.querySelectorAll('.serie')){const w=auf[d.dataset.url];if(!w)continue;await fuellen($('.inhalt',d),d.dataset.url);d.dataset.da=1;d.open=true;d.querySelectorAll('details').forEach((x,i)=>x.open=w[i])}
- $('#bestand').replaceChildren(...h.childNodes);const f=$('#bestand input');f.value=such;if(such)suchen(f);r.scrollTop=oben[0];scrollTo(0,oben[1]);warten()}
+ $('#bestand').replaceChildren(...h.childNodes);const f=$('#bestand input');f.value=such;if(such)suchen(f);else falten();r.scrollTop=oben[0];scrollTo(0,oben[1]);warten()}
 function gleich(a,b){if(a.nodeType!=1){if(a.data!=b.data)a.data=b.data;return}
  if(a.id!='stand'){for(const x of [...a.attributes])if(!b.hasAttribute(x.name))a.removeAttribute(x.name);for(const x of b.attributes)if(a.getAttribute(x.name)!=x.value)a.setAttribute(x.name,x.value)}
  const s=[...a.childNodes],n=[...b.childNodes];n.forEach((y,i)=>{const x=s[i];if(!x)a.append(y);else if(x.nodeName!=y.nodeName||x.id!=y.id)x.replaceWith(y);else gleich(x,y)});s.slice(n.length).forEach(x=>x.remove())}
@@ -2137,11 +2346,13 @@ if(h!=alt){const n=document.createElement('div');n.innerHTML=h;gleich($('#stand'
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)stand()});
 async function ton(b,w){b.disabled=true;let ok=false;try{ok=(await fetch('/ton',{method:'POST',body:new URLSearchParams({was:w})})).ok}catch{}
  b.disabled=false;alt='';if(!ok)alert('Ging nicht');stand()}
+async function nochmal(b){b.disabled=true;let ok=false;try{ok=(await fetch('/anbieter',{method:'POST'})).ok}catch{}b.disabled=false;alt='';if(!ok)alert('Ging nicht');stand()}
 async function stopp(b){b.disabled=true;try{await fetch('/stopp',{method:'POST'})}catch{}}
-document.addEventListener('click',async e=>{const b=e.target.closest('.lade,.k');if(!b)return;e.preventDefault();if(!b.dataset.was||b.classList.contains('an'))return;
+document.addEventListener('click',async e=>{const h=e.target.closest('button.hoch');if(h){e.preventDefault();return hochladen(h.dataset.hoch)}
+ const b=e.target.closest('.lade,.k');if(!b)return;e.preventDefault();if(!b.dataset.was||b.classList.contains('an'))return;
  b.classList.add('an');let ok=false;try{ok=(await fetch('/hole',{method:'POST',body:new URLSearchParams({was:b.dataset.was})})).ok}catch{}
  if(!ok){b.classList.remove('an');alert('Ging nicht')}else stand()});
-stand();fuellen($('#plan'),'/plan');fuellen($('#bestand'),'/bestand').then(warten);merk().forEach(i=>{const d=document.getElementById(i);if(d)d.open=true});"""
+stand();fuellen($('#plan'),'/plan');fuellen($('#bestand'),'/bestand').then(()=>{falten();warten()});merk().forEach(i=>{const d=document.getElementById(i);if(d)d.open=true});"""
 
 def e(text):
     return html.escape(str(text), True)
@@ -2194,11 +2405,14 @@ def chip(wish, code, text, kind="n"):
 def sound_chip(wish, code, text, kind=""):
     return "<button class='m %s k' data-was='%s.%s.ton' title='%s mit dem Ton abgleichen'>%s</button>" % (kind, e(wish), code, LANGUAGES[code], e(text))
 
+def upload_button(wish):
+    return "<button class=hoch data-hoch='%s' title='Eigenen Untertitel hochladen' aria-label='Eigenen Untertitel hochladen'></button>" % e(wish)
+
 def show_marks(kind, row, wish):
     """Die nötigen Sprachen und was sonst da ist. Was fehlt, lässt sich anklicken und laden, eine Datei abgleichen."""
     found, needed = marks(kind, row), wanted_for(kind, row)
     return "".join(chip(wish, code, code.upper()) if code not in found else sound_chip(wish, code, code.upper()) if found[code]
-                   else "<span class='m e'>%s</span>" % code.upper() for code in ALWAYS if code in needed or code in found)
+                   else "<span class='m e'>%s</span>" % code.upper() for code in ALWAYS if code in needed or code in found) + upload_button(wish)
 
 def missing(kind, rows):
     """Wie viele Untertitel noch fehlen, je Sprache. Extras zählen nicht, für die wird nie etwas geladen."""
@@ -2266,9 +2480,10 @@ def show_limits(loaded, entries):
     for name, free in found.items():
         number, most, full = counts.get(name, 0), LIMITS.get(name), "LimitExceeded" in str(free)
         share = 100 if full else min(100, 100 * number // most) if most else 0
-        rows.append("<div class=anbieter><b>%s</b><span>%s</span><span class='m %s'>%s</span>%s</div>" % (
+        rows.append("<div class=anbieter><b>%s</b><span>%s</span>%s%s</div>" % (
             e(PROVIDERS.get(name, name)), "%d von %d" % (number, most) if most else "%d geladen" % number,
-            "e" if free is True else "n", "frei" if free is True else "am Limit" if full else "macht Pause",
+            "<span class='m e'>frei</span>" if free is True else
+            "<button class='m n k' onclick='nochmal(this)' title='Bazarr fragt den Anbieter wieder'>%s · neu versuchen</button>" % ("am Limit" if full else "macht Pause"),
             "<div class=balken><u class='%s' style='width:%d%%'></u></div>" % ("voll" if full else "", share) if most or full
             else show_windows(entries) if name == "subsource" else ""))
     return "<h3>Tageslimit</h3>" + ("".join(rows) or "<p>In Bazarr ist kein Anbieter eingeschaltet.</p>")
@@ -2374,7 +2589,7 @@ def show_plan():
     return "".join(rows) or "<p>Es ist alles geladen.</p>"
 
 def show_library():
-    """Wo am meisten fehlt, steht oben, Fertiges unten. Serien ohne Folgen nicht."""
+    """Wo am meisten fehlt, steht oben, Fertiges unten und eingeklappt. Serien ohne Folgen nicht."""
     episodes, left = library(300), lambda counts: sum(counts[0].values())
     series = [(s, missing("episode", episodes[s["sonarrSeriesId"]])) for s in all_series() if episodes.get(s["sonarrSeriesId"])]
     series.sort(key=lambda one: (not one[1][1], -left(one[1]), one[0]["title"].lower()))
@@ -2392,16 +2607,24 @@ def show_library():
             s["sonarrSeriesId"], e(s["title"].lower()), button("serie-%d" % s["sonarrSeriesId"], left(counts)) if number else "", e(s["title"]), state,
             "<div class=balken><u style='width:%d%%'></u></div>" % (100 * (all_ - left(counts)) // all_) if number else ""))
     done = lambda some: sum(bool(counts[1]) and not left(counts) for _, counts in some)
+    def film(m, counts):
+        return "<div class=z data-name='%s'>%s<div>%s</div><div class=r>%s</div></div>" % (
+            e(m.title.lower()), button("film-%d" % m.id, left(counts)), e(m.title), show_marks("movie", m.row, "film-%d" % m.id))
+    def rest(name, title, some, show):
+        """Was noch fehlt, darunter eingeklappt das Fertige."""
+        ready = [one for one in some if not left(one[1])]
+        return "".join(show(*one) for one in some if left(one[1])) + (
+            "<details class=fertige id=%s><summary><span>%s</span><i>%d</i></summary><div class=inhalt>%s</div></details>" % (
+                name, title, len(ready), "".join(show(*one) for one in ready)) if ready else "")
     return ("<input type=search aria-label='Serie oder Film suchen' placeholder='Serie oder Film suchen' oninput='suchen(this)'>"
             + "<div class=legende><span><span class=m>EN</span>als Datei, anklicken gleicht mit dem Ton ab</span>"
             + ("<span><span class='m e'>EN</span>im Video</span>" if forced_tracks() is not None else "")
-            + "<span><span class='m n'>EN</span>fehlt, anklicken lädt</span></div>"
+            + "<span><span class='m n'>EN</span>fehlt, anklicken lädt</span><span><span class=hoch></span>eigenen hochladen</span></div>"
             + ("" if forced_tracks() is not None else "<p>Die im Video zählen noch nicht mit, dafür fehlt der Zugriff auf Bazarrs Datenbank.</p>")
             + "<h3>Serien · %d von %d fertig</h3>" % (done(series), sum(bool(counts[1]) for _, counts in series))
-            + "".join(row(*one) for one in series)
+            + rest("serienfertig", "Fertige Serien", series, row)
             + "<h3>Filme · %d von %d fertig</h3>" % (done(movies), len(movies))
-            + "".join("<div class=z data-name='%s'>%s<div>%s</div><div class=r>%s</div></div>" % (e(m.title.lower()), button("film-%d" % m.id, left(counts)), e(m.title), show_marks("movie", m.row, "film-%d" % m.id))
-                      for m, counts in movies))
+            + rest("filmefertig", "Fertige Filme", movies, film))
 
 def show_series(series_id):
     seasons = {}
@@ -2479,10 +2702,18 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self):
-        size = int(self.headers.get("Content-Length") or 0)
-        if size > (5000000 if self.path == "/plex" else 20000):
+        size, (path, _, query) = int(self.headers.get("Content-Length") or 0), self.path.partition("?")
+        if size > (MAX_UPLOAD if path in ("/plex", "/hochladen") else 20000):
             return self.reply(413, "zu gross")
         body = self.rfile.read(size)
+        if path == "/hochladen":
+            try:
+                asked = receive({key: values[0] for key, values in parse_qs(query).items()}, body)
+            except ValueError as e:
+                return self.reply(400, str(e))
+            except Problem as e:
+                return self.reply(502, str(e))
+            return self.reply(409, json.dumps(asked), "application/json") if asked else self.reply(204)
         if self.path == "/abend":
             threading.Thread(target=run_evening, daemon=True).start()
             return self.reply(303, extra=[("Location", "/")])
@@ -2498,6 +2729,12 @@ class Handler(BaseHTTPRequestHandler):
             if what not in ("an", "aus"):
                 return self.reply(400, "unbekannt")
             by_hand(what)
+            return self.reply(204)
+        if self.path == "/anbieter":
+            try:
+                ask_again()
+            except Problem as e:
+                return self.reply(502, str(e))
             return self.reply(204)
         if self.path == "/stopp":
             wish_now["stopp"] = bool(wishes)
