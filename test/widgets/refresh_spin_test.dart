@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:plezy/focus/focusable_action_bar.dart';
 import 'package:plezy/focus/input_mode_tracker.dart';
+import 'package:plezy/services/custom_updater.dart';
 import 'package:plezy/widgets/refresh_spin.dart';
 
 /// Custom fork: the refresh icon turns while a page reloads.
@@ -18,6 +19,15 @@ void main() {
       )
       .turns
       .value;
+
+  test('every reload by hand also looks for a new build', () async {
+    var checks = 0;
+    CustomUpdater.debugOnRefresh = () => checks++;
+    addTearDown(() => CustomUpdater.debugOnRefresh = null);
+    await spin.run(() async {});
+    await spin.run(() async {});
+    expect(checks, 2);
+  });
 
   testWidgets('turns as long as it takes and ends on a full turn', (tester) async {
     final loaded = Completer<void>();

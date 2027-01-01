@@ -19,6 +19,7 @@ import '../mixins/refreshable.dart';
 import '../providers/hidden_libraries_provider.dart';
 import '../providers/libraries_provider.dart';
 import '../providers/multi_server_provider.dart';
+import '../services/custom_updater.dart';
 import '../services/data_aggregation_service.dart';
 import '../services/settings_service.dart';
 import '../utils/app_logger.dart';
@@ -242,7 +243,10 @@ class _SearchScreenState extends State<SearchScreen>
   /// Cmd+R / Ctrl+R re-runs the query currently on screen; `runSearch` no-ops
   /// on an empty field.
   @override
-  void manualRefresh() => refresh();
+  void manualRefresh() {
+    CustomUpdater.checkOnRefresh();
+    refresh();
+  }
 
   /// Focus the search input field
   @override

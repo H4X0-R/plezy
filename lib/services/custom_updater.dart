@@ -39,7 +39,8 @@ class CustomUpdater {
     return null;
   }
 
-  /// After "Später", a manual refresh does not ask again for this long.
+  /// After "Später", a refresh that came by itself does not ask again for this
+  /// long. One by hand always does.
   static const _askAgainAfter = Duration(minutes: 30);
 
   static GlobalKey<NavigatorState>? _navigatorKey;
@@ -55,10 +56,16 @@ class CustomUpdater {
     _startCheck(delay: const Duration(seconds: 4));
   }
 
-  /// Fire-and-forget check when the user refreshes a page by hand.
-  static void checkOnRefresh() {
+  /// Called with every check on a refresh, which does nothing in tests.
+  @visibleForTesting
+  static VoidCallback? debugOnRefresh;
+
+  /// Fire-and-forget check when a page is refreshed, [byHand] or after Plezy
+  /// was away for a while.
+  static void checkOnRefresh({bool byHand = true}) {
+    debugOnRefresh?.call();
     final declinedAt = _declinedAt;
-    if (declinedAt != null && DateTime.now().difference(declinedAt) < _askAgainAfter) return;
+    if (!byHand && declinedAt != null && DateTime.now().difference(declinedAt) < _askAgainAfter) return;
     _startCheck();
   }
 

@@ -4,10 +4,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../services/custom_updater.dart';
 import 'app_icon.dart';
 
 /// Custom fork: whether a page is being reloaded by hand, for the
-/// [RefreshSpinIcon] on its button.
+/// [RefreshSpinIcon] on its button. Each time also looks for a new build.
 class RefreshSpin extends ChangeNotifier implements ValueListenable<bool> {
   int _running = 0;
   bool _disposed = false;
@@ -16,6 +17,7 @@ class RefreshSpin extends ChangeNotifier implements ValueListenable<bool> {
   bool get value => _running > 0;
 
   Future<void> run(Future<void> Function() reload) async {
+    CustomUpdater.checkOnRefresh();
     if (_running++ == 0) notifyListeners();
     try {
       await reload();

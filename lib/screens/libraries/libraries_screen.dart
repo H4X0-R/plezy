@@ -602,7 +602,7 @@ class _LibrariesScreenState extends State<LibrariesScreen>
   /// was empty at startup) it re-runs initialization instead.
   @override
   void refresh() {
-    CustomUpdater.checkOnRefresh();
+    CustomUpdater.checkOnRefresh(byHand: false);
     // Custom fork: the refresh button also re-reads sub-collections.
     SubCollectionIndex.invalidate();
     if (_selectedLibraryGlobalKey == null) {

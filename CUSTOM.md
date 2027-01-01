@@ -673,6 +673,8 @@ Zurücksetzen: Einstellungen → Erweitert → „Gemerkte PINs vergessen“.
   (10.1.1.3:8099) und schreibt `version.json`.
 - Die App fragt beim Start und beim manuellen Aktualisieren im Hintergrund `http://10.1.1.3:8099/version.json`
   ab (`lib/services/custom_updater.dart`). Nicht erreichbar → nichts passiert.
+  Jeder Knopf zum Aktualisieren fragt (`RefreshSpin.run`), auch Strg+R am PC und
+  auch kurz nach „Später“; nur was die App von selbst neu lädt, wartet dann 30 min.
 - Android: Download + System-Dialog „App aktualisieren?“ (einmalig „Unbekannte
   Apps installieren“ erlauben). Windows: PowerShell-Skript
   (`lib/services/windows_update_installer.dart`) tauscht die Dateien nach dem
