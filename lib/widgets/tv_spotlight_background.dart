@@ -4,16 +4,20 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../i18n/strings.g.dart';
+import '../media/catalog_item_ref.dart';
 import '../media/media_item.dart';
 import '../media/media_item_types.dart';
+import '../media/media_rating.dart';
 import '../media/media_server_client.dart';
 import '../services/device_performance.dart';
 import '../utils/content_utils.dart';
+import '../utils/cover_score.dart';
 import '../utils/formatters.dart';
 import '../utils/layout_constants.dart';
 import '../utils/media_image_helper.dart';
 import '../services/settings_service.dart';
 import '../utils/tone_mapped_logo_image.dart';
+import 'cover_score_badge.dart';
 import 'cycling_media_backdrop.dart';
 import 'fitting_title_text.dart';
 import 'fitted_metadata_line.dart';
@@ -320,7 +324,19 @@ class TvSpotlightBackground extends StatelessWidget {
     );
   }
 
+  /// Custom fork: our own score stands here in place of the ratings the list
+  /// happens to name. Catalog items keep theirs, no server knows them.
   Widget _buildMetadataLine(BuildContext context, MediaItem media) {
+    if (media.isCatalogItem) return _buildMetadataLineWith(context, media, mediaRatingsFor(media));
+    return CoverScoreBuilder(
+      item: media,
+      builder: (context, score) => _buildMetadataLineWith(context, media, [
+        if (score != null) MediaRatingSource(source: ownScoreSource, value: score.low / 10),
+      ]),
+    );
+  }
+
+  Widget _buildMetadataLineWith(BuildContext context, MediaItem media, List<MediaRatingSource> ratings) {
     final scale = _scale(context);
     final colorScheme = Theme.of(context).colorScheme;
     final episodeLabel = formatSeasonEpisodeLabel(media.parentIndex, media.index);
@@ -338,10 +354,6 @@ class TvSpotlightBackground extends StatelessWidget {
     } else if (media.isShow) {
       parts.add(MetadataLineText(t.discover.tvShow, dropPriority: 3));
     }
-    // Hub listings carry the scalar rating pair, so the dashboard spotlight
-    // shows every score the shelf request already returned — no per-item
-    // hydration to lengthen it.
-    final ratings = mediaRatingsFor(media);
     if (ratings.isNotEmpty) parts.add(MetadataLineRatings(ratings, dropPriority: 4));
     if (media.contentRating != null) {
       parts.add(MetadataLineText(formatContentRating(media.contentRating!), dropPriority: 2));

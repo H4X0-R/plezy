@@ -21,6 +21,8 @@ import '../media/media_server_client.dart';
 import '../media/media_hub.dart';
 import '../utils/media_image_helper.dart';
 import '../utils/content_utils.dart';
+import '../widgets/cover_pill.dart';
+import '../widgets/cover_score_badge.dart';
 import '../widgets/cycling_media_backdrop.dart';
 import '../widgets/hero_carousel_backdrop.dart';
 import '../widgets/optimized_media_image.dart' show ClearLogoImage, blurArtwork;
@@ -51,7 +53,6 @@ import '../mixins/tab_visibility_aware.dart';
 import '../i18n/strings.g.dart';
 import '../utils/app_logger.dart';
 import '../utils/dialogs.dart';
-import '../utils/formatters.dart';
 import '../utils/hub_icons.dart';
 import '../utils/media_navigation_helper.dart';
 import '../utils/provider_extensions.dart';
@@ -1670,19 +1671,34 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                             // Metadata as dot-separated text with content type
                             if (heroItem.year != null || heroItem.contentRating != null || heroItem.rating != null) ...[
                               const SizedBox(height: 16),
-                              Text(
-                                [
-                                  contentTypeLabel,
-                                  if (heroItem.rating != null) '★ ${formatRating(heroItem.rating!)}',
-                                  if (heroItem.contentRating != null) formatContentRating(heroItem.contentRating!),
-                                  if (heroItem.year != null) heroItem.year.toString(),
-                                ].join(' • '),
-                                style: TextStyle(
-                                  color: colorScheme.onSurface,
-                                  fontSize: isTv ? 18 : 14,
-                                  fontWeight: .w600,
+                              // Custom fork: our own score in place of the one
+                              // rating the list names.
+                              CoverScoreBuilder(
+                                item: heroItem,
+                                builder: (context, score) => Text.rich(
+                                  TextSpan(
+                                    children: [
+                                      TextSpan(text: contentTypeLabel),
+                                      if (score != null) ...[
+                                        const TextSpan(text: ' • '),
+                                        const TextSpan(
+                                          text: '★',
+                                          style: TextStyle(color: CoverPill.yellow),
+                                        ),
+                                        TextSpan(text: ' ${score.label}'),
+                                      ],
+                                      if (heroItem.contentRating != null)
+                                        TextSpan(text: ' • ${formatContentRating(heroItem.contentRating!)}'),
+                                      if (heroItem.year != null) TextSpan(text: ' • ${heroItem.year}'),
+                                    ],
+                                  ),
+                                  style: TextStyle(
+                                    color: colorScheme.onSurface,
+                                    fontSize: isTv ? 18 : 14,
+                                    fontWeight: .w600,
+                                  ),
+                                  textAlign: alignLeft ? TextAlign.left : TextAlign.center,
                                 ),
-                                textAlign: alignLeft ? TextAlign.left : TextAlign.center,
                               ),
                             ],
 

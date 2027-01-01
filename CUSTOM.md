@@ -56,7 +56,8 @@ Untersammlung stecken, zählen nicht mit; das wird im Hintergrund nachgeladen.
 
 Oben links auf Filmen steht eine eigene Note bis 10 („★ 6.5“), auf Sammlungen
 die niedrigste bis höchste ihrer Titel, auch aus Untersammlungen („★ 4.2–7.8“).
-Auf der Detailseite eines Films steht sie vor den anderen Bewertungen.
+Auf der Detailseite eines Films steht sie vor den anderen Bewertungen, oben auf
+der Startseite statt der einzelnen Bewertung (dort auch für Serien und Folgen).
 
 - **Formel** (`lib/utils/cover_score.dart`): IMDb 40 % (unverändert),
   Popcornmeter 25 % (3 + 0,55 × Wert), TMDB 20 % (Wert − 0,5), Kritiker 15 %

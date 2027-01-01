@@ -38,7 +38,8 @@ class CoverScore {
   int get hashCode => Object.hash(low, high);
 }
 
-/// Custom fork: the scores on the covers of films and collections.
+/// Custom fork: the scores on the covers of films and collections, and of
+/// whatever is presented at the top of the home page.
 ///
 /// Lists name only one or two ratings of a film, all of them come with the
 /// film itself. So the films on screen are asked for together, in the
@@ -93,16 +94,20 @@ class CoverScores {
   static int _now() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
   static bool _hasScore(MediaItem item) =>
-      (item.kind == MediaKind.movie || item.kind == MediaKind.collection) && !item.isCatalogItem;
+      !item.isCatalogItem &&
+      switch (item.kind) {
+        MediaKind.movie || MediaKind.show || MediaKind.season || MediaKind.episode || MediaKind.collection => true,
+        _ => false,
+      };
 
   /// The score of [item] as far as it is known, and has it looked up with
   /// [client] when it is not, or is old. Null while it is being looked up.
   /// [cover] is what shows it, until [gone].
   CoverScore? scoreOf(MediaItem item, MediaServerClient? client, {Object? cover}) {
     if (!_hasScore(item)) return null;
-    final isFilm = item.kind == MediaKind.movie;
+    final isTitle = item.kind != MediaKind.collection;
     // Other servers name every rating in their lists.
-    if (isFilm && client != null && client is! PlexClient) return _fromList(item);
+    if (isTitle && client != null && client is! PlexClient) return _fromList(item);
 
     final key = item.globalKey;
     final entry = _entries[key];
@@ -117,7 +122,7 @@ class CoverScores {
       unawaited(_load());
     }
     if (entry != null) return entry.score;
-    return isFilm && (client == null || failed) ? _fromList(item) : null;
+    return isTitle && (client == null || failed) ? _fromList(item) : null;
   }
 
   /// [cover] does not show [item] any more, so its score is not looked up
@@ -204,10 +209,10 @@ class CoverScores {
   /// The films on screen in one go, then the collections one by one.
   List<_Wish> _next() {
     final wishes = _wishes.values.toList().reversed;
-    final film = wishes.where((wish) => wish.item.kind == MediaKind.movie).firstOrNull;
+    final film = wishes.where((wish) => wish.item.kind != MediaKind.collection).firstOrNull;
     if (film == null) return wishes.take(1).toList();
     return wishes
-        .where((wish) => wish.item.kind == MediaKind.movie && identical(wish.client, film.client))
+        .where((wish) => wish.item.kind != MediaKind.collection && identical(wish.client, film.client))
         .take(_filmsAtOnce)
         .toList();
   }

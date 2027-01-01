@@ -12,9 +12,9 @@ import 'package:plezy/widgets/tv_spotlight_background.dart';
 import '../test_helpers/prefs.dart';
 
 /// The TV dashboard spotlight (Discover, Explore, and the library recommended
-/// tab all render through [TvSpotlightBackground]) shows every score the hub
-/// listing already returned. Listings carry the scalar rating pair, so this is
-/// normally one or two entries — never a reason to re-fetch an item.
+/// tab all render through [TvSpotlightBackground]) shows the custom fork's own
+/// score in place of the ratings the hub listing returned. Without a server to
+/// ask it is made of those.
 Future<void> _pumpSpotlight(WidgetTester tester, MediaItem item) async {
   await SettingsService.getInstance();
   tester.view.physicalSize = const Size(1920, 1080);
@@ -58,7 +58,7 @@ void main() {
 
   tearDown(() => TvDetectionService.debugSetAppleTVOverride(null));
 
-  testWidgets('dashboard spotlight badges every rating the listing carried', (tester) async {
+  testWidgets('dashboard spotlight shows our own score instead of the ratings (custom fork)', (tester) async {
     await _pumpSpotlight(
       tester,
       const MediaItem.plex(
@@ -73,9 +73,9 @@ void main() {
       ),
     );
 
-    expect(find.text('92%'), findsOneWidget);
-    expect(find.text('85%'), findsOneWidget);
-    expect(find.byType(SvgPicture), findsNWidgets(2));
+    expect(find.text('7.8'), findsOneWidget);
+    expect(find.text('92%'), findsNothing);
+    expect(find.byType(SvgPicture), findsNothing);
   });
 
   testWidgets('dashboard spotlight still shows one badge for a single-score listing', (tester) async {
@@ -96,6 +96,21 @@ void main() {
     expect(find.byType(SvgPicture), findsNothing);
   });
 
+  testWidgets('an episode has our score as well', (tester) async {
+    await _pumpSpotlight(
+      tester,
+      const MediaItem.plex(
+        id: 'episode_1',
+        kind: MediaKind.episode,
+        title: 'Spotlight Episode',
+        ratings: [MediaRatingSource(source: 'tmdb', value: 8.1)],
+      ),
+    );
+
+    expect(find.text('7.6'), findsOneWidget);
+    expect(find.text('81%'), findsNothing);
+  });
+
   testWidgets('dashboard spotlight omits the rating slot when the item has no score', (tester) async {
     await _pumpSpotlight(
       tester,
@@ -104,30 +119,5 @@ void main() {
 
     expect(find.text('2024'), findsOneWidget);
     expect(find.byType(SvgPicture), findsNothing);
-  });
-
-  testWidgets('dashboard spotlight announces each rating with its source name', (tester) async {
-    final semantics = tester.ensureSemantics();
-
-    await _pumpSpotlight(
-      tester,
-      const MediaItem.plex(
-        id: 'movie_4',
-        kind: MediaKind.movie,
-        title: 'Announced Movie',
-        ratings: [
-          MediaRatingSource(source: 'rottenTomatoesCritic', value: 9.2),
-          MediaRatingSource(source: 'imdb', value: 7.4),
-        ],
-      ),
-    );
-
-    // Without the group's own label a reader would hear "92%, 7.4" with no
-    // way to tell which score belongs to which source.
-    expect(
-      find.bySemanticsLabel('${t.common.ratingSource.rottenTomatoesCritic} 92%, ${t.common.ratingSource.imdb} 7.4'),
-      findsOneWidget,
-    );
-    semantics.dispose();
   });
 }

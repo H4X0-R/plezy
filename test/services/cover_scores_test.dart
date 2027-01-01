@@ -127,10 +127,14 @@ void main() {
     expect(scores.scoreOf(item, client)?.label, '6.4');
   });
 
-  test('shows and episodes have none', () {
+  test('episodes and shows are asked for along with films', () async {
     final scores = CoverScores.forTesting(directory: directory);
-    for (final kind in [MediaKind.show, MediaKind.season, MediaKind.episode]) {
-      expect(scores.scoreOf(testMediaItem(kind: kind, serverId: 's'), client), isNull);
-    }
+    final episode = testMediaItem(id: '3', serverId: 's', kind: MediaKind.episode);
+    scores
+      ..scoreOf(film('1'), client)
+      ..scoreOf(episode, client);
+    await scores.run();
+    expect(asked, hasLength(1));
+    expect(scores.scoreOf(episode, client)?.label, '7.0');
   });
 }
