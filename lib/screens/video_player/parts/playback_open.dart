@@ -881,9 +881,10 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
         _currentMetadata.serverId != null;
   }
 
-  /// Custom fork: fetches [late] while the video opens and hands them to the
-  /// player once its picture is there. [TrackManager] selects the one wanted as
-  /// soon as it shows up among the tracks.
+  /// Custom fork: fetches what is missing of [late] while the video opens and
+  /// hands them to the player once its picture is there, on a TV once the sound
+  /// had time to start as well: taking one in keeps mpv busy for a moment.
+  /// [TrackManager] selects the one wanted as soon as it is among the tracks.
   Future<void> _addLateSubtitles(
     Player player,
     List<SubtitleTrack> late, {
@@ -900,6 +901,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       ], download: client.downloadExternalSubtitle);
       final shown = await outcome.firstFrame;
       await fetched;
+      if (shown && SparePlayer.onTv) await Future<void>.delayed(const Duration(milliseconds: 300));
       for (final track in late) {
         if (!shown || !_isCurrentPlaybackGeneration(generation, player)) return;
         // The player fetches itself what the app could not.
@@ -1025,13 +1027,14 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     final subtitles = PlaybackPrewarmer.instance.subtitles;
     final subtitleUrls = [for (final track in externalSubtitlesAtOpen ?? const <SubtitleTrack>[]) ?track.uri];
     final subtitleCopies = player is PlayerNative ? subtitles.pathsOf(subtitleUrls) : const <String, String>{};
-    // The others join the running video: mpv would fetch them one by one before
-    // it starts. Until they are there no track is chosen, so the sound has to be
-    // settled without that.
+    // They join the running video: before its first picture mpv would fetch the
+    // missing ones one by one, and even those at hand take a TV up to 150 ms to
+    // open and select. Until they are there no track is chosen, so the sound has
+    // to be settled without that.
     final lateSubtitles = [
       if (player is RunningSubtitlePlayer && audioTrack != null && !isLocalMedia && !isTranscoding && !widget.isLive)
         for (final track in externalSubtitlesAtOpen ?? const <SubtitleTrack>[])
-          if (!subtitleCopies.containsKey(track.uri) && _canJoinLate(track)) track,
+          if (_canJoinLate(track)) track,
     ];
     if (lateSubtitles.isNotEmpty) {
       externalSubtitlesAtOpen = [

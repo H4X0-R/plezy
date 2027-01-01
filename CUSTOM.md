@@ -426,10 +426,12 @@ Fernseher.
   springt mpv 11 s zurück und liest dort noch einmal, außerhalb des
   Vorgewärmten; das Video begann dadurch 5 bis 13 s zu früh. Liegt die Zahl
   falsch, berichtigt `TrackManager` sie wie bisher.
-- **Untertitel nach dem ersten Bild (mpv, Plex)**: Textdateien neben dem Video,
-  die nicht vorgeladen sind, holt die App während des Öffnens und gibt sie dem
-  laufenden Player (`_addLateSubtitles`). Nur, wenn die Tonspur schon feststeht.
-  Im Starttext: „0 von 1, 1 nach dem ersten Bild“, „Untertitel nachgeladen“.
+- **Untertitel nach dem ersten Bild (mpv, Plex)**: Textdateien neben dem Video
+  bekommt erst der laufende Player (`_addLateSubtitles`), am Fernseher 0,3 s nach
+  dem Bild, damit der Ton vorgeht. Öffnen und Wählen hielt einen Fernseher sonst
+  bis 150 ms auf. Was nicht vorgeladen ist, holt die App während des Öffnens.
+  Nur, wenn die Tonspur schon feststeht, sonst wie bisher beim Öffnen. Im
+  Starttext: „1 von 1, 1 nach dem ersten Bild“, „Untertitel nachgeladen“.
 - **mpv-Skripte aus (Windows, Linux)**: Konsole, Statistik und Menüs von mpv
   werden nicht mehr geladen (`shared/mpv/mpv_player_common.h`), wie auf Android.
 - **Vorwärmen (alle Geräte)**: `lib/services/playback_prewarmer.dart` liest die
