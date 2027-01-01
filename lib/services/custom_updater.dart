@@ -1,10 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
-import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -13,6 +10,7 @@ import '../utils/app_logger.dart';
 import '../utils/dialogs.dart';
 import '../utils/snackbar_helper.dart';
 import '../widgets/custom_update_progress_dialog.dart';
+import 'custom_update_download.dart';
 import 'windows_update_installer.dart';
 
 /// Custom fork: build number and flavor, injected by the custom workflow.
@@ -103,7 +101,21 @@ class CustomUpdater {
     final remoteBuild = (entry['build'] as num?)?.toInt() ?? 0;
     final file = entry['file'] as String?;
     final sha256Hex = entry['sha256'] as String?;
-    if (file == null || remoteBuild <= customBuildNumber) return;
+    if (file == null) return;
+
+    final job = CustomUpdateDownload(
+      url: Uri.parse('$customUpdateBase/$file'),
+      directory: await getTemporaryDirectory(),
+      serverFile: file,
+      build: remoteBuild,
+      sha256Hex: sha256Hex,
+      expectedSize: (entry['size'] as num?)?.toInt(),
+    );
+    if (remoteBuild <= customBuildNumber) {
+      await job.cleanUp(all: true);
+      return;
+    }
+    final ready = await job.isReady();
     appLogger.i('Custom update available: build $remoteBuild (installed $customBuildNumber)');
 
     final ctx = navigatorKey.currentContext;
@@ -111,8 +123,10 @@ class CustomUpdater {
     final confirmed = await showConfirmDialog(
       ctx,
       title: 'Neue Version verfügbar',
-      message: 'Auf deinem Server liegt Build $remoteBuild (installiert: $customBuildNumber). Jetzt aktualisieren?',
-      confirmText: 'Jetzt aktualisieren',
+      message: ready
+          ? 'Build $remoteBuild ist schon geladen (installiert: $customBuildNumber). Jetzt installieren?'
+          : 'Auf deinem Server liegt Build $remoteBuild (installiert: $customBuildNumber). Jetzt aktualisieren?',
+      confirmText: ready ? 'Installieren' : 'Jetzt aktualisieren',
       cancelText: 'Später',
     );
     if (!confirmed) {
@@ -120,13 +134,7 @@ class CustomUpdater {
       return;
     }
 
-    final job = _UpdateDownload(
-      url: Uri.parse('$customUpdateBase/$file'),
-      fileName: file,
-      sha256Hex: sha256Hex,
-      expectedSize: (entry['size'] as num?)?.toInt(),
-    );
-    final closeDialog = _showProgressDialog(navigatorKey, job);
+    final closeDialog = ready ? () {} : _showProgressDialog(navigatorKey, job);
 
     try {
       final File downloaded;
@@ -136,12 +144,11 @@ class CustomUpdater {
         closeDialog();
       }
       if (Platform.isAndroid) {
-        final ok = await _channel.invokeMethod<bool>('installApk', {'path': downloaded.path}) ?? false;
-        if (!ok) throw Exception('Installer konnte nicht geöffnet werden');
+        await _installAndroid(navigatorKey, downloaded, remoteBuild);
       } else if (Platform.isWindows) {
         await _installWindows(downloaded);
       }
-    } on _UpdateCancelled {
+    } on CustomUpdateCancelled {
       appLogger.i('Custom update cancelled by user');
     } catch (e, st) {
       appLogger.e('Custom update failed', error: e, stackTrace: st);
@@ -152,7 +159,7 @@ class CustomUpdater {
 
   /// Shows the progress dialog and returns a function that closes exactly this
   /// dialog. The function may be called any number of times.
-  static VoidCallback _showProgressDialog(GlobalKey<NavigatorState> navigatorKey, _UpdateDownload job) {
+  static VoidCallback _showProgressDialog(GlobalKey<NavigatorState> navigatorKey, CustomUpdateDownload job) {
     final navigator = navigatorKey.currentState;
     if (navigator == null || !navigator.mounted) return () {};
 
@@ -177,6 +184,28 @@ class CustomUpdater {
     return close;
   }
 
+  /// Android: opens the system dialog. Plezy is replaced and restarted when it
+  /// is confirmed. The dialog below waits behind it, so that one press asks
+  /// again when it was cancelled or did not come.
+  static Future<void> _installAndroid(GlobalKey<NavigatorState> navigatorKey, File apk, int build) async {
+    while (true) {
+      final ok = await _channel.invokeMethod<bool>('installApk', {'path': apk.path}) ?? false;
+      if (!ok) throw Exception('Installer konnte nicht geöffnet werden');
+      final ctx = navigatorKey.currentContext;
+      if (ctx == null || !ctx.mounted) return;
+      final again = await showConfirmDialog(
+        ctx,
+        title: 'Update ist geladen',
+        message: 'Build $build liegt bereit. Kam kein Fenster zum Installieren, drücke auf „Installieren“.',
+        confirmText: 'Installieren',
+        cancelText: 'Später',
+      );
+      if (again) continue;
+      _declinedAt = DateTime.now();
+      return;
+    }
+  }
+
   /// Windows: a script swaps the files once Plezy has exited, then restarts it.
   static Future<void> _installWindows(File zip) async {
     await WindowsUpdateInstaller(zip: zip, exe: Platform.resolvedExecutable).start();
@@ -199,112 +228,3 @@ class CustomUpdater {
     }
   }
 }
-
-class _UpdateCancelled implements Exception {
-  const _UpdateCancelled();
-}
-
-/// One cancellable download with progress and checksum verification.
-class _UpdateDownload {
-  _UpdateDownload({required this.url, required this.fileName, this.sha256Hex, this.expectedSize});
-
-  /// No data for this long counts as a failed download.
-  static const _stallTimeout = Duration(seconds: 30);
-  static const _progressInterval = Duration(milliseconds: 100);
-  static const _writeBufferSize = 1024 * 1024;
-
-  final Uri url;
-  final String fileName;
-  final String? sha256Hex;
-
-  /// Size from version.json, used when the server sends no Content-Length.
-  final int? expectedSize;
-
-  final ValueNotifier<CustomUpdateProgress> progress = ValueNotifier(const CustomUpdateProgress());
-  final HttpClient _client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
-  bool _cancelled = false;
-
-  void cancel() {
-    if (_cancelled) return;
-    _cancelled = true;
-    // Aborts a pending request or a running transfer right away.
-    _client.close(force: true);
-  }
-
-  void _throwIfCancelled() {
-    if (_cancelled) throw const _UpdateCancelled();
-  }
-
-  Future<File> run() async {
-    final dir = await getTemporaryDirectory();
-    final target = File('${dir.path}${Platform.pathSeparator}$fileName');
-    final partial = File('${target.path}.part');
-    try {
-      await _transfer(partial);
-      _throwIfCancelled();
-      await _verify(partial);
-      _throwIfCancelled();
-      if (await target.exists()) await target.delete();
-      return await partial.rename(target.path);
-    } catch (_) {
-      try {
-        if (await partial.exists()) await partial.delete();
-      } catch (e) {
-        appLogger.d('Could not delete partial update: $e');
-      }
-      // Closing the client surfaces as a network error; report the real cause.
-      _throwIfCancelled();
-      rethrow;
-    } finally {
-      _client.close(force: true);
-    }
-  }
-
-  Future<void> _transfer(File partial) async {
-    _throwIfCancelled();
-    final request = await _client.getUrl(url).timeout(_stallTimeout);
-    final response = await request.close().timeout(_stallTimeout);
-    if (response.statusCode != 200) throw HttpException('HTTP ${response.statusCode}', uri: url);
-
-    final total = response.contentLength > 0 ? response.contentLength : expectedSize;
-    var received = 0;
-    progress.value = CustomUpdateProgress(totalBytes: total);
-
-    final sinceUpdate = Stopwatch()..start();
-    final buffer = BytesBuilder(copy: false);
-    final output = await partial.open(mode: FileMode.write);
-    try {
-      await for (final chunk in response.timeout(_stallTimeout)) {
-        _throwIfCancelled();
-        received += chunk.length;
-        buffer.add(chunk);
-        if (buffer.length >= _writeBufferSize) await output.writeFrom(buffer.takeBytes());
-        if (sinceUpdate.elapsed >= _progressInterval) {
-          sinceUpdate.reset();
-          progress.value = CustomUpdateProgress(receivedBytes: received, totalBytes: total);
-        }
-      }
-      if (buffer.isNotEmpty) await output.writeFrom(buffer.takeBytes());
-    } finally {
-      await output.close();
-    }
-    progress.value = CustomUpdateProgress(receivedBytes: received, totalBytes: total);
-  }
-
-  Future<void> _verify(File partial) async {
-    final expected = sha256Hex;
-    if (expected == null || expected.isEmpty) return;
-    progress.value = CustomUpdateProgress(
-      receivedBytes: progress.value.receivedBytes,
-      totalBytes: progress.value.totalBytes,
-      verifying: true,
-    );
-    final actual = await _sha256OfFile(partial.path);
-    if (actual.toLowerCase() != expected.toLowerCase()) throw Exception('Prüfsumme stimmt nicht');
-  }
-}
-
-/// Hashes in a background isolate so the UI stays smooth on slow devices.
-/// Top level so the closure captures nothing but the path.
-Future<String> _sha256OfFile(String path) =>
-    Isolate.run(() async => (await sha256.bind(File(path).openRead()).first).toString());

@@ -70,10 +70,15 @@ object CustomUpdater {
         val file = File(path)
         if (!file.exists()) return false
         val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+        // Without MULTIPLE_TASK Android may only bring the installer of the last
+        // update back, which is done and closes at once: no dialog appears.
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_MULTIPLE_TASK
         @Suppress("DEPRECATION")
         val intent = Intent(Intent.ACTION_INSTALL_PACKAGE)
             .setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            .addFlags(flags)
         return try {
             activity.startActivity(intent)
             true
@@ -82,7 +87,7 @@ object CustomUpdater {
                 activity.startActivity(
                     Intent(Intent.ACTION_VIEW)
                         .setDataAndType(uri, "application/vnd.android.package-archive")
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+                        .addFlags(flags),
                 )
                 true
             } catch (_: ActivityNotFoundException) {
