@@ -6,9 +6,10 @@ import '../media/media_item.dart';
 import '../media/media_server_client.dart';
 import '../services/found_backgrounds.dart';
 
-/// Custom fork: hands [item] on with a background, also when none is chosen
-/// for it on the server (see [FoundBackgrounds]). While one is looked up,
-/// `searching` is true, so that the cover does not flash up before it.
+/// Custom fork: hands [item] on with the background to show (see
+/// [FoundBackgrounds]). While that is looked up, `searching` is true and the
+/// item comes without one, so that neither the cover nor the background of
+/// Plex flashes up before it. Plex's own is not held back for long.
 class FoundBackgroundBuilder extends StatefulWidget {
   const FoundBackgroundBuilder({super.key, required this.item, required this.client, required this.builder});
 
@@ -23,7 +24,10 @@ class FoundBackgroundBuilder extends StatefulWidget {
 }
 
 class _FoundBackgroundBuilderState extends State<FoundBackgroundBuilder> {
+  static const _patience = Duration(milliseconds: 400);
+
   bool _searching = false;
+  Timer? _impatient;
 
   @override
   void initState() {
@@ -37,11 +41,22 @@ class _FoundBackgroundBuilderState extends State<FoundBackgroundBuilder> {
     if (!identical(oldWidget.item, widget.item) || !identical(oldWidget.client, widget.client)) _look();
   }
 
+  @override
+  void dispose() {
+    _impatient?.cancel();
+    super.dispose();
+  }
+
   void _look() {
+    _impatient?.cancel();
     final item = widget.item;
     _searching = false;
-    if (item == null || widget.client == null || !FoundBackgrounds.isMissing(item)) return;
+    if (item == null || widget.client == null) return;
     _searching = !FoundBackgrounds.instance.isKnown(item, widget.client);
+    // Without a background of its own there is nothing better to show meanwhile.
+    if (_searching && item.heroBackdropPaths.isNotEmpty) {
+      _impatient = Timer(_patience, () => setState(() => _searching = false));
+    }
     unawaited(_find(item));
   }
 
@@ -49,13 +64,23 @@ class _FoundBackgroundBuilderState extends State<FoundBackgroundBuilder> {
     final before = FoundBackgrounds.instance.pathOf(item);
     await FoundBackgrounds.instance.find(item, widget.client);
     if (!mounted || !identical(item, widget.item)) return;
+    _impatient?.cancel();
     if (_searching || FoundBackgrounds.instance.pathOf(item) != before) setState(() => _searching = false);
   }
 
-  @override
-  Widget build(BuildContext context) {
+  MediaItem? _shown() {
     final item = widget.item;
-    final path = item == null || widget.client == null ? null : FoundBackgrounds.instance.pathOf(item);
-    return widget.builder(context, path == null ? item : item!.copyWith(artPath: path), _searching);
+    if (item == null || widget.client == null) return item;
+    if (!_searching) return FoundBackgrounds.instance.shown(item);
+    return item.copyWith(
+      artPath: '',
+      backdropPaths: const [],
+      grandparentArtPath: '',
+      grandparentBackdropPaths: const [],
+      backgroundSquarePath: '',
+    );
   }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _shown(), _searching);
 }

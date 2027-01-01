@@ -191,6 +191,36 @@ mixin _PlexMetadataEditMethods on _PlexClientInternals {
     }
   }
 
+  /// Custom fork: for each of [ids] how other services call the title, and
+  /// whether its background was chosen by hand, in one request.
+  Future<Map<String, ({ExternalIds ids, bool chosen})>> fetchBackgroundFacts(List<String> ids) async {
+    final response = await _http.get(
+      '/library/metadata/${ids.join(',')}',
+      queryParameters: {
+        'X-Plex-Container-Start': 0,
+        'X-Plex-Container-Size': ids.length,
+        'includeGuids': 1,
+        'excludeElements':
+            'Media,Image,Role,Director,Writer,Producer,Genre,Country,Collection,Label,Chapter,Marker,UltraBlurColors,Rating',
+        'excludeFields': 'summary,tagline',
+      },
+    );
+    final container = _getMediaContainer(response);
+    if (container == null) throw StateError('No titles in the answer');
+    return {
+      for (final row in container['Metadata'] as List? ?? const [])
+        if (row case {'ratingKey': final Object id})
+          '$id': (
+            ids: ExternalIds.fromGuids(
+              row['Guid'] is List ? row['Guid'] as List : const [],
+            ).fillFrom(ExternalIds.fromLegacyPlexGuid(row['guid'])),
+            chosen: (row['Field'] is List ? row['Field'] as List : const []).any(
+              (field) => field is Map && field['name'] == 'art' && const [true, 1, '1'].contains(field['locked']),
+            ),
+          ),
+    };
+  }
+
   /// Custom fork: the background Plex puts first among those it has for
   /// [ratingKey], null when it has none. Throws when it could not be asked.
   Future<String?> fetchBestBackground(String ratingKey) async {

@@ -3,13 +3,16 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../media/media_item.dart';
 import '../media/media_kind.dart';
+import '../media/media_server_client.dart';
 import '../services/cover_scores.dart';
+import '../services/found_backgrounds.dart';
 import '../utils/provider_extensions.dart';
 import 'app_icon.dart';
 import 'cover_pill.dart';
 
 /// Custom fork: has the score of [item] looked up and builds again once it is
-/// there. Null until then, and for what has none.
+/// there. Null until then, and for what has none. The background of the title
+/// is looked up along with it.
 class CoverScoreBuilder extends StatefulWidget {
   const CoverScoreBuilder({super.key, required this.item, this.isOffline = false, required this.builder});
 
@@ -29,28 +32,34 @@ class _CoverScoreBuilderState extends State<CoverScoreBuilder> {
     super.initState();
     CoverScores.instance.revision.addListener(_read);
     _score = _look();
+    _prepareBackground();
   }
 
   @override
   void didUpdateWidget(covariant CoverScoreBuilder oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (identical(oldWidget.item, widget.item) && oldWidget.isOffline == widget.isOffline) return;
-    if (oldWidget.item.globalKey != widget.item.globalKey) CoverScores.instance.gone(oldWidget.item, this);
+    if (oldWidget.item.globalKey != widget.item.globalKey) {
+      CoverScores.instance.gone(oldWidget.item, this);
+      FoundBackgrounds.instance.gone(oldWidget.item);
+    }
     _score = _look();
+    _prepareBackground();
   }
 
   @override
   void dispose() {
     CoverScores.instance.revision.removeListener(_read);
     CoverScores.instance.gone(widget.item, this);
+    FoundBackgrounds.instance.gone(widget.item);
     super.dispose();
   }
 
-  CoverScore? _look() => CoverScores.instance.scoreOf(
-    widget.item,
-    context.getMediaClientForItemOrNull(widget.item, isOffline: widget.isOffline),
-    cover: this,
-  );
+  MediaServerClient? get _client => context.getMediaClientForItemOrNull(widget.item, isOffline: widget.isOffline);
+
+  CoverScore? _look() => CoverScores.instance.scoreOf(widget.item, _client, cover: this);
+
+  void _prepareBackground() => FoundBackgrounds.instance.prepare(widget.item, _client);
 
   void _read() {
     final score = _look();

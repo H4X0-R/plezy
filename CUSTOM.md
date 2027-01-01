@@ -76,16 +76,29 @@ Fernseher, unten am Handy (`lib/navigation/library_entries.dart`, Schalter
 `librariesEntryEnabled`). Das Auswahlmenü neben dem Namen entfällt. Ausgeblendete
 Bibliotheken fehlen dort; einblenden über „Mediatheken verwalten“.
 
-## Hintergrund, wenn keiner gewählt ist
+## Hintergründe aus Radarr und Sonarr
 
-Plex nennt einen Hintergrund nur, wenn für den Titel einer gewählt ist. Fehlt
-er bei Film oder Serie, nimmt `lib/services/found_backgrounds.dart` den ersten
-aus `/library/metadata/{id}/arts` (bei Folgen und Staffeln den der Serie) und
-merkt ihn sich auf dem Gerät (`backgrounds.json`, 7 Tage, „keiner“ 1 Tag). Am
-Server ändert sich nichts. Das Bild lädt der Plex-Server, auch wenn es aus dem
-Internet kommt. Eingebunden über `lib/widgets/found_background_builder.dart` auf
-Startseite, Detailseite und Fernseher. Das Cover steht dort nur noch, wenn der
-Server gar keinen Hintergrund hat.
+Plex wählt Hintergründe selbst, oft schlechte, manchmal gar keinen. Die App
+zeigt stattdessen den, den Radarr bzw. Sonarr als ersten führt.
+
+- **Selbst gewählte bleiben:** Plex sperrt dann das Feld `art`. In Plex ändert
+  sich nichts.
+- **Liste:** `custom/server/hintergruende.py` fragt stündlich Radarr und Sonarr
+  (nur lesend, Adresse und Schlüssel aus Bazarrs Einstellungen) und schreibt
+  `hintergruende.json` (Kennung → Bildadresse) neben `version.json`.
+- **App:** `lib/services/found_backgrounds.dart`. Titel auf dem Schirm werden
+  gebündelt (40 je Anfrage) im Hintergrund geklärt, nie während ein Video
+  startet. Das Ergebnis liegt auf dem Gerät (`backgrounds.json`) und gilt 30
+  Tage (nicht in der Liste: 2 Tage, gar keiner: 1 Tag) oder bis Plex einen
+  anderen Hintergrund nennt. So lange fragt die App nichts.
+- **Außer Haus** ist die Liste nicht erreichbar: Bekanntes bleibt, sonst
+  entscheidet Plex. Hat ein Titel dort keinen, nimmt die App den ersten aus
+  `/library/metadata/{id}/arts`.
+- Das Bild lädt der Plex-Server, auch wenn es aus dem Internet kommt. Lädt es
+  nicht, kommt das von Plex.
+- Eingebunden über `lib/widgets/found_background_builder.dart` auf Startseite,
+  Detailseite und Fernseher, auch hochkant am Handy. Folgen und Staffeln zeigen
+  den der Serie.
 
 ## Zur Sammlung hinzufügen: zuletzt verwendete oben
 
