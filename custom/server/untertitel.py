@@ -434,11 +434,12 @@ def srt(lines):
 # Viele Untertitel tragen Links auf Seiten oder Übersetzer, oft am Anfang und am
 # Ende. Die Zeilen kommen weg. Steigt AD_RULES, wird alles noch einmal durchgesehen.
 
-AD_RULES = 2
+AD_RULES = 3
 ENDINGS = r"(?:com|org|net|de|tv|to|info|io|me|cc|eu|ru|at|ch|link|app|xyz|site|online)\b"
 # Diese Seiten nennt niemand in einem Film.
-AD_SITE = re.compile(r"open[\s._-]?subtitles|osdb\.link|addic7ed|subscene|podnapisi|subsource|subdl\.|tvsubtitles|tv-?subs\b|subcentral|tv4user|titlovi|yify|\byts\b|subtitlecat|subf2m|psa\.?rips", re.I)
-AD_LINK = re.compile(r"https?\s?:\s?/\s?/|\bwww\s?\.\s?[\w-]", re.I)
+AD_SITE = re.compile(r"open[\s._-]?subtitles|osdb\.link|addic7ed|subscene|podnapisi|subsource|subdl\.|tvsubtitles|tv-?subs\b|subcentral|tv4user|hiqve|titlovi|yify|\byts\b|subtitlecat|subf2m|psa\.?rips", re.I)
+AD_HTTP = re.compile(r"https?\s?:\s?/\s?/", re.I)
+AD_LINK = re.compile(r"\bwww\s?\.\s?[\w-]", re.I)
 AD_NAME = re.compile(r"\b[\w-]{2,}\." + ENDINGS, re.I)
 AD_WORD = re.compile(r"subtitle|untertitel|\bsubs?\b|\bsync|resync|correct(?:ed|ions?)\b|korrektur|korrigiert|übersetz|translat|transcri|ripped|encoded|download|advertis|werbung|vip[ -]member|"
                      r"browser|rate this|casino|torrent|watch .*(?:online|movies|free)|(?:filme|serien) .*(?:online|kostenlos)|brought to you|präsentiert von|besuch\w* (?:uns|unsere)|visit (?:us|our)", re.I)
@@ -446,12 +447,13 @@ AD_WORD = re.compile(r"subtitle|untertitel|\bsubs?\b|\bsync|resync|correct(?:ed|
 def without_ads(lines):
     """Die Zeilen ohne Werbung und was wegfiel: von, Text, bis. Immer der ganze
     Block, um den Link herum steht meist noch mehr davon, und was direkt daneben
-    nach Werbung klingt („Untertitel von ...“). Einen fremden Link mitten im Film
-    könnte jemand vorlesen oder es ist ein Schild, der bleibt."""
+    nach Werbung klingt („Untertitel von ...“). Ein fremdes www
+    mitten im Film könnte jemand vorlesen oder es ist ein Schild, das bleibt. Ein
+    http:// spricht niemand aus, das ist immer Werbung."""
     ads, plain_of = set(), lambda i: re.sub(r"<[^>]*>", "", lines[i][2]).strip()
     for i, (start, _, said) in enumerate(lines):
         edge = i < 3 or i >= len(lines) - 5 or start < 180 or start > lines[-1][0] - 180
-        if AD_SITE.search(said) or AD_LINK.search(said) and (edge or AD_WORD.search(said)) or AD_NAME.search(said) and AD_WORD.search(said) or re.fullmatch(r"https?:?/?", plain_of(i)):
+        if AD_SITE.search(said) or AD_HTTP.search(said) or AD_LINK.search(said) and (edge or AD_WORD.search(said)) or AD_NAME.search(said) and AD_WORD.search(said) or re.fullmatch(r"https?:?/?", plain_of(i)):
             ads.add(i)
     for way in (1, -1):
         for i in sorted(ads):
