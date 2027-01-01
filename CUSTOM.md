@@ -187,17 +187,24 @@ Nur `tv` enthält aus `android/app/src/tv/`:
 
 ## Springendes Logo am Fernseher (nur TV-Build)
 
-Steht das Bild 10 Minuten still, legt Toms Fernseher sein Logo darüber und lässt
-es dort, egal was man am Stick drückt (auch die Startseite-Taste hilft nicht).
-Dagegen hilft Einstellungen → Fire TV → „Logo vom Fernseher verhindern“, ab Werk
-aus: 8½ Minuten nach der letzten Taste oder dem Ende der Wiedergabe (Pause, auch
-per Sprache), und dann immer wieder, wird das ganze
-Bild 30 Sekunden lang um höchstens 1,5 % größer und 10 % dunkler und wieder
-normal, zu langsam fürs Auge (`TvStillPicture.kt`). Jede Taste beendet das sofort.
-Nicht während ein Video läuft, aber bei Pause. Im Startbericht steht unter
-„Fernseher“ einmal je Ruhezeit „Bild bewegt“. Nachteil: Der Schutz des Fernsehers
-gegen Einbrennen greift dann nicht. Vorher (Build 83) war es ein Blenden nach
-Grau alle 4 Minuten; das half sicher, war aber zu sehen.
+Steht das Bild 10 Minuten still, legt Toms Fernseher (Philips) sein Logo darüber
+und lässt es dort, egal was man am Stick drückt. Abschalten lässt es sich nicht.
+Bekommt er vorher „Einschalten“, beginnen die 10 Minuten neu, ohne dass man etwas
+sieht. Über HDMI darf eine App das nicht senden, deshalb geht es übers Heimnetz:
+
+- `TvAwake.kt` ruft 4 Minuten nach der letzten Taste oder dem Ende der Wiedergabe
+  (Pause, auch per Sprache) und dann immer wieder `POST /fernseher` auf Port 8098
+  auf; klappt es nicht, noch zweimal nach je 20 s. Nicht während ein Video läuft
+  und nicht, wenn der Fernseher aus ist.
+- `startzeiten.py` ruft den Webhook in Home Assistant auf, dessen Adresse in
+  `programme/fernseher.txt` steht (nur auf dem Server). Die Automation dort schickt
+  `remote.send_command` mit `PowerOn`, aber nur, wenn der Fernseher an ist.
+- Schalter: Einstellungen → Fire TV → „Logo vom Fernseher verhindern“, ab Werk aus.
+  Nachteil: Der Schutz des Fernsehers gegen Einbrennen greift dann nicht.
+- Im Startbericht steht unter „Fernseher“ einmal je Ruhezeit „Fernseher wach
+  gehalten“ oder „Fernseher nicht erreicht“.
+- Vorher probiert: Blenden nach Grau alle 4 Minuten (Build 83, half, war aber zu
+  sehen), unmerkliches Vergrößern (Build 84 bis 88, half nicht).
 
 ## Windows: weißes Fenster mit FancyZones
 

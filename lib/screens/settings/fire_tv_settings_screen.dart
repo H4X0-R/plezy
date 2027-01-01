@@ -164,7 +164,7 @@ class _FireTvSettingsScreenState extends State<FireTvSettingsScreen> with Widget
               icon: Symbols.tv_rounded,
               title: 'Logo vom Fernseher verhindern',
               subtitle:
-                  'Bewegt ein stehendes Bild alle 8 bis 9 Minuten unmerklich, damit der Fernseher an bleibt. '
+                  'Hält den Fernseher bei stehendem Bild über Home Assistant wach. '
                   'Sein Schutz gegen Einbrennen greift dann nicht.',
             ),
           ],

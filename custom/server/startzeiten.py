@@ -1,5 +1,5 @@
 # Sammelt die Startzeiten der App: http://10.1.1.3:8098
-import html, os, re, time
+import html, os, re, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 from urllib.parse import parse_qs, urlparse
@@ -16,6 +16,8 @@ PORT = int(os.environ.get("PORT", "8098"))
 IN_FILE, KEEP, MAX_BYTES = 40, 200, 300000
 NAME = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(-\d+)?_(tv|phone|windows|app)\.txt")
 LINE = "=" * 70
+# Darin steht die Webhook-Adresse in Home Assistant, die den Fernseher weckt.
+TV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fernseher.txt")
 lock = Lock()
 os.makedirs(SINGLE, exist_ok=True)
 
@@ -54,6 +56,17 @@ def clear():
         for name in names():
             os.remove(os.path.join(SINGLE, name))
         write_all()
+
+def wake_tv():
+    """Lässt Home Assistant den Fernseher wecken, damit er kein Logo zeigt."""
+    try:
+        with open(TV, encoding="utf-8") as f:
+            address = f.read().strip()
+        with urllib.request.urlopen(urllib.request.Request(address, data=b"", method="POST"), timeout=4) as answer:
+            return answer.status < 300
+    except (OSError, ValueError) as e:
+        print("Fernseher nicht geweckt:", type(e).__name__, flush=True)
+        return False
 
 STYLE = """body{font:16px system-ui,sans-serif;background:#111;color:#eee;max-width:900px;margin:0 auto;padding:16px}
 a,button{display:inline-block;font:inherit;color:#fff;background:#2b5fd9;border:0;border-radius:8px;padding:10px 16px;margin:0 8px 8px 0;text-decoration:none;cursor:pointer}
@@ -112,6 +125,8 @@ class Handler(BaseHTTPRequestHandler):
             device = self.headers.get("X-Plezy-Device", "app")
             save(device if device in ("tv", "phone", "windows") else "app", body)
             return self.reply(204)
+        if self.path == "/fernseher":
+            return self.reply(204 if wake_tv() else 502)
         if self.path == "/leeren":
             clear()
             return self.reply(303, extra=[("Location", "/")])

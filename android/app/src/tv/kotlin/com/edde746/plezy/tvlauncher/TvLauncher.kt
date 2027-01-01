@@ -21,7 +21,7 @@ object TvLauncher {
   const val KEY_AFTER_STANDBY = "afterStandby"
   const val KEY_HOME_REDIRECT = "homeRedirect"
 
-  /** See TvStillPicture; the only one that is off unless switched on. */
+  /** See TvAwake; the only one that is off unless switched on. */
   const val KEY_KEEP_PICTURE = "keepPicture"
   private const val KEY_PAUSED_UNTIL = "homeRedirectPausedUntil"
   private const val KEY_LAST_BOOT_LAUNCH = "lastBootLaunchBootTime"

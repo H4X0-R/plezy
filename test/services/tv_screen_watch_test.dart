@@ -54,9 +54,9 @@ void main() {
     test('tells of a still picture that was moved', () {
       fakeAsync((async) {
         watch.start();
-        tellTvScreen('pictureMoved', plugged: true);
+        tellTvScreen('tvKeptAwake', plugged: true);
         expect(watch.tv.value, isTrue);
-        expect(watch.describe(), endsWith('Bild bewegt'));
+        expect(watch.describe(), endsWith('Fernseher wach gehalten'));
       });
     });
 

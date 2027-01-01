@@ -39,6 +39,9 @@ object TvScreenWatch {
   private var sleptAt = 0L
   private var sound: String? = null
 
+  /** Seen before and not there any more. */
+  val isTvGone: Boolean get() = plugged == false || listed == false
+
   fun configure(engine: FlutterEngine, context: Context) {
     watch(context)
     channel = MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL).apply {
