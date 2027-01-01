@@ -51,6 +51,15 @@ void main() {
       });
     });
 
+    test('tells of a picture that was started anew', () {
+      fakeAsync((async) {
+        watch.start();
+        tellTvScreen('pictureRestarted', plugged: true);
+        expect(watch.tv.value, isTrue);
+        expect(watch.describe(), endsWith('Bildsignal neu gestartet'));
+      });
+    });
+
     test('either signal takes the TV away, and both bring it back', () {
       fakeAsync((async) {
         watch.start();

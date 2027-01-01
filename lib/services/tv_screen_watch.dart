@@ -68,6 +68,8 @@ class TvScreenWatch {
       'devices' => listed == true ? 'Tonausgang da' : 'Tonausgang weg',
       'asleep' => 'Standby',
       'awake' => 'aufgewacht',
+      'pictureRestarted' => 'Bildsignal neu gestartet',
+      'pictureKept' => 'Bildsignal nicht neu gestartet',
       _ => null,
     };
     if (said != null) log(said);

@@ -185,6 +185,16 @@ Nur `tv` enthält aus `android/app/src/tv/`:
 - Tests: `test/services/tv_screen_watch_test.dart`,
   `test/screens/video_player/tv_gone_player_test.dart`.
 
+## Springendes Logo am Fernseher (nur TV-Build)
+
+Steht das Bild 10 Minuten still, legt Toms Fernseher sein Logo darüber und lässt
+es dort, egal was man am Stick drückt (auch die Startseite-Taste hilft nicht).
+Die erste Taste nach so langer Zeit startet deshalb das HDMI-Signal neu: 2
+Sekunden eine andere Bildfrequenz, möglichst 50 Hz, dann wieder die alte
+(`TvPictureRestart.kt`). Nicht während ein Video läuft. Ob der Fernseher
+wirklich etwas davorgelegt hat, verrät er nicht. Im Startbericht steht unter
+„Fernseher“ „Bildsignal neu gestartet“ oder „nicht neu gestartet“.
+
 ## Windows: weißes Fenster mit FancyZones
 
 Workaround im Windows-Runner (`windows/runner/flutter_window.cpp`): Kurz nach

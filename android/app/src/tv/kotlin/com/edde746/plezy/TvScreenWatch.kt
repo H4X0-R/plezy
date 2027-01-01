@@ -116,6 +116,9 @@ object TvScreenWatch {
     tell("devices")
   }
 
+  /** Something else worth keeping for the start times. */
+  fun note(what: String) = tell(what)
+
   private fun tell(what: String) {
     channel?.invokeMethod(what, state())
   }

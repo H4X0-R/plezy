@@ -1300,6 +1300,12 @@ class PlezyActivity : FlutterActivity() {
     }
   }
 
+  // Custom fork: no-op in the phone build.
+  override fun onUserInteraction() {
+    super.onUserInteraction()
+    FlavorHooks.onUserInteraction(this)
+  }
+
   override fun onUserLeaveHint() {
     super.onUserLeaveHint()
     appIconChannel.onUserLeaveHint()

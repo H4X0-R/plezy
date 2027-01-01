@@ -10,4 +10,7 @@ import io.flutter.embedding.engine.FlutterEngine
 object FlavorHooks {
   @Suppress("UNUSED_PARAMETER")
   fun configure(engine: FlutterEngine, activity: Activity) = Unit
+
+  @Suppress("UNUSED_PARAMETER")
+  fun onUserInteraction(activity: Activity) = Unit
 }
