@@ -141,6 +141,7 @@ TrackManager _make({
   // The MediaBrowser shape: no per-part persister, picks ride the progress
   // reports and only the account flag is settled here.
   TrackSelectionMemoryEnabler? memoryEnabler,
+  RunningSubtitleReporter? reporter,
   bool primarySubtitleIsServerRendered = false,
   SubtitleTrack? preferredSecondarySubtitleTrack,
 }) {
@@ -149,6 +150,7 @@ TrackManager _make({
     isActive: isActive ?? () => true,
     persistTrackPreference: memoryEnabler != null ? null : persister ?? _noopPersister,
     enableTrackSelectionMemory: memoryEnabler,
+    reportRunningSubtitle: reporter,
     getProfileSettings: () => null,
     waitForProfileSettings: waitForProfileSettings ?? () async {},
     metadata: metadata ?? _meta(),
@@ -1333,6 +1335,67 @@ void main() {
 
       expect(player.selectedSubtitle.map((track) => track.id), ['1']);
       expect(writes, isEmpty);
+    });
+
+    group('the server is told about a subtitle that came on by itself', () {
+      const english = SubtitleTrack(id: '1', language: 'eng');
+      // What the device remembers, what the server has, what is shown, what is told.
+      for (final (name, choice, selected, shown, expected) in [
+        ('on, unknown to the server', 'en', false, english, [10]),
+        ('on, as the server has it', 'en', true, english, <int>[]),
+        ('off, but on at the server', '', true, SubtitleTrack.off, [0]),
+        ('off on both sides', '', false, SubtitleTrack.off, <int>[]),
+        ('wanted, but not there yet', 'en', true, SubtitleTrack.off, <int>[]),
+      ]) {
+        test(name, () async {
+          final settings = await SettingsService.getInstance();
+          await settings.write(SettingsService.subtitlesOnDevice, choice);
+          fakeAsync((async) {
+            final told = <int>[];
+            final mgr = _make(
+              player: _FakePlayer(
+                tracks: const Tracks(audio: audioTracks, subtitle: [english]),
+                track: TrackSelection(subtitle: shown),
+              ),
+              mediaInfo: _writableMediaInfo(selected: selected),
+              reporter: ({required int partId, required int streamID}) async => told.add(streamID),
+            )..persistAutomaticSubtitleSelection = false;
+            unawaited(mgr.applyTrackSelection());
+            async.elapse(const Duration(seconds: 4));
+            expect(told, isEmpty, reason: 'the start goes first');
+            async.elapse(const Duration(seconds: 2));
+            expect(told, expected);
+            mgr.dispose();
+          });
+        });
+      }
+
+      test('not once the viewer has picked or the video is over', () async {
+        final settings = await SettingsService.getInstance();
+        await settings.write(SettingsService.subtitlesOnDevice, 'en');
+        for (final end in <void Function(TrackManager)>[
+          (mgr) => unawaited(mgr.onSubtitleTrackSelectedByUser(SubtitleTrack.off)),
+          (mgr) => mgr.dispose(),
+        ]) {
+          fakeAsync((async) {
+            final told = <int>[];
+            final mgr = _make(
+              player: _FakePlayer(
+                tracks: const Tracks(audio: audioTracks, subtitle: [english]),
+                track: const TrackSelection(subtitle: english),
+              ),
+              mediaInfo: _writableMediaInfo(),
+              reporter: ({required int partId, required int streamID}) async => told.add(streamID),
+            );
+            unawaited(mgr.applyTrackSelection());
+            async.elapse(const Duration(seconds: 2));
+            end(mgr);
+            async.elapse(const Duration(seconds: 10));
+            expect(told, isEmpty);
+            mgr.dispose();
+          });
+        }
+      });
     });
 
     test('an explicit user pick is written even when automatic write-back is gated', () async {

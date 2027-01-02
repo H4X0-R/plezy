@@ -7,6 +7,7 @@ import '../mpv/mpv.dart';
 import '../media/media_item.dart';
 import '../media/media_server_user_profile.dart';
 import '../media/media_source_info.dart';
+import '../services/device_subtitles.dart';
 import '../services/scoped_player_prefs.dart';
 import '../services/settings_service.dart';
 import '../services/subtitle_preference.dart';
@@ -36,6 +37,10 @@ typedef TrackPreferencePersister =
 /// account refused the change.
 typedef TrackSelectionMemoryEnabler = Future<bool> Function(String trackType);
 
+/// Custom fork: tells Plex which subtitle came on by itself, 0 for none, so
+/// that its lists of what is playing name it.
+typedef RunningSubtitleReporter = Future<void> Function({required int partId, required int streamID});
+
 /// Manages track (audio + subtitle) lifecycle: automatic track selection,
 /// server preference sync, and cycling.
 ///
@@ -55,6 +60,9 @@ class TrackManager {
   /// Makes a MediaBrowser server keep the picks its progress reports carry.
   /// `null` for Plex and for playback with no server.
   final TrackSelectionMemoryEnabler? enableTrackSelectionMemory;
+
+  /// Null where nobody has to be told.
+  final RunningSubtitleReporter? reportRunningSubtitle;
 
   /// Resolves the user's profile settings (may be null during loading).
   final MediaServerUserProfile? Function() getProfileSettings;
@@ -98,6 +106,7 @@ class TrackManager {
   Future<void>? _activePlayerMutationDrain;
   StreamSubscription<Tracks>? _trackLoadingSubscription;
   Timer? _trackSelectionFallbackTimer;
+  Timer? _runningSubtitleTimer;
   bool _disposed = false;
   int _selectionGeneration = 0;
 
@@ -127,6 +136,7 @@ class TrackManager {
     required this.isActive,
     this.persistTrackPreference,
     this.enableTrackSelectionMemory,
+    this.reportRunningSubtitle,
     required this.getProfileSettings,
     required this.waitForProfileSettings,
     required this.metadata,
@@ -157,6 +167,7 @@ class TrackManager {
     _trackLoadingSubscription = null;
     _trackSelectionFallbackTimer?.cancel();
     _trackSelectionFallbackTimer = null;
+    _runningSubtitleTimer?.cancel();
     return activePlayerMutationDrain ?? Future<void>.value();
   }
 
@@ -335,7 +346,7 @@ class TrackManager {
         plexMediaInfo: mediaInfo,
       );
 
-      return await trackService.selectAndApplyTracks(
+      final applied = await trackService.selectAndApplyTracks(
         preferredAudioTrack: preferredAudioTrack,
         preferredSubtitleTrack: preferredSubtitleTrack,
         preferredSecondarySubtitleTrack: preferredSecondarySubtitleTrack,
@@ -349,6 +360,8 @@ class TrackManager {
         waitForPendingSource: waitForPendingSource,
         primarySubtitleIsServerRendered: primarySubtitleIsServerRendered,
       );
+      if (applied && selectionIsActive()) _reportSubtitleSoon();
+      return applied;
     } catch (e) {
       appLogger.w('Failed to apply track selection', error: e);
       return false;
@@ -359,6 +372,38 @@ class TrackManager {
         idleCompleter.complete();
       }
     }
+  }
+
+  /// Custom fork: the device decides about the subtitles by itself
+  /// ([DeviceSubtitles]), and the server only hears of a pick by hand. Told once
+  /// the start is over; a pick by hand or another video ends the wait.
+  void _reportSubtitleSoon() {
+    final report = reportRunningSubtitle;
+    if (report == null || primarySubtitleIsServerRendered) return;
+    _runningSubtitleTimer?.cancel();
+    _runningSubtitleTimer = Timer(const Duration(seconds: 5), () async {
+      final partId = mediaInfo?.partId;
+      final streamID = _subtitleUnknownToServer();
+      if (!_managerIsActive || partId == null || streamID == null) return;
+      try {
+        if (await shouldPersistTrackSelections()) await report(partId: partId, streamID: streamID);
+      } catch (e) {
+        appLogger.d('The server was not told about the subtitle', error: e);
+      }
+    });
+  }
+
+  /// The stream that is shown, or 0 for none, if the server names another.
+  int? _subtitleUnknownToServer() {
+    final rows = mediaInfo?.subtitleTracks ?? const <MediaSubtitleTrack>[];
+    final known = rows.where((row) => row.selected).firstOrNull;
+    final shown = player.state.track.subtitle;
+    if (shown == null || shown.id == SubtitleTrack.off.id) {
+      // One that should be there and has not arrived is not "off".
+      return known == null || DeviceSubtitles.rowFor(rows) != null ? null : 0;
+    }
+    final row = findPlexTrackForMpvSubtitle(shown, rows, allMpvTracks: player.state.tracks.subtitle);
+    return row == null || row.id == known?.id ? null : row.id;
   }
 
   // ── Backend fallback ───────────────────────────────────────────────

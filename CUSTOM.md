@@ -647,7 +647,9 @@ zeigt nur Sprachen. Jede Auswahl schließt das Menü sofort, auch auf der Seite
   für jedes weitere Video, bis man es ändert. Vor der ersten Wahl entscheidet
   wie bisher der Server. Fehlt die Sprache, kommt Deutsch, sonst Englisch.
   Beim Wechsel zum nächsten Video geht nur mit, was dazu passt
-  (`subtitlePreferenceForNextItem`). Geladen wird dafür nichts.
+  (`subtitlePreferenceForNextItem`). Geladen wird dafür nichts. 5 s nach dem Start
+  erfährt Plex, was so von selbst läuft (`reportRunningSubtitle`), sonst fehlt es in
+  den Serveraufgaben und im Plex-Dashboard. Nicht beim Umwandeln.
 - **Erzwungene gehen nie von selbst an**, auch nicht, wenn der Server oder die
   Datei sie vorgibt. Selbst gewählt gelten sie nur für dieses Video.
 - **Erzwungene ohne Kennzeichnung** (`unmarkedForcedIndex`): Ist ein Untertitel

@@ -1530,7 +1530,10 @@ class PlexClient
   /// Select specific audio and subtitle streams for playback
   /// This updates which streams are "selected" in the media metadata
   /// Uses the part ID from media info for accurate stream selection
-  Future<bool> selectStreams(int partId, {int? audioStreamID, int? subtitleStreamID}) async {
+  ///
+  /// Custom fork: with [automatic] nobody picked anything, and what the cache
+  /// holds of the video stays good for its next start.
+  Future<bool> selectStreams(int partId, {int? audioStreamID, int? subtitleStreamID, bool automatic = false}) async {
     final queryParams = <String, dynamic>{};
     if (audioStreamID != null) {
       queryParams['audioStreamID'] = audioStreamID;
@@ -1548,7 +1551,7 @@ class PlexClient
       () => _http.put('/library/parts/$partId', queryParameters: queryParams),
       'Failed to select streams',
     );
-    if (chosen) _streamsChosenAt[partId] = DateTime.now();
+    if (chosen && !automatic) _streamsChosenAt[partId] = DateTime.now();
     return chosen;
   }
 

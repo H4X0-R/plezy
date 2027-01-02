@@ -741,6 +741,14 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       enableTrackSelectionMemory: mediaClient is JellyfinClient
           ? _mediaBrowserTrackMemoryEnabler(mediaClient, context.read<AccountPreferencesController>())
           : null,
+      // A transcode may carry the subtitles itself; choosing others under it is
+      // up to the reload.
+      reportRunningSubtitle: mediaClient is PlexClient
+          ? ({required int partId, required int streamID}) async {
+              if (_isTranscoding || HomeSubtitleTrack.isId(streamID)) return;
+              await mediaClient.selectStreams(partId, subtitleStreamID: streamID, automatic: true);
+            }
+          : null,
       getProfileSettings: getProfileSettings,
       waitForProfileSettings: _waitForProfileSettingsIfNeeded,
       metadata: metadata,

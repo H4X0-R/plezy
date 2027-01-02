@@ -488,7 +488,7 @@ class _Client with PlaybackReportRecorder implements PlexClient {
   Map<String, String> get streamHeaders => const {};
 
   @override
-  Future<bool> selectStreams(int partId, {int? audioStreamID, int? subtitleStreamID}) async {
+  Future<bool> selectStreams(int partId, {int? audioStreamID, int? subtitleStreamID, bool automatic = false}) async {
     if (subtitleStreamID != null) selected.add(subtitleStreamID);
     return true;
   }
