@@ -13,10 +13,14 @@ import '../i18n/strings.g.dart';
 import '../theme/mono_tokens.dart';
 import 'package:plezy/widgets/app_icon.dart';
 import '../models/plex/plex_activity.dart';
+import '../models/plex/plex_play_session.dart';
 import '../providers/multi_server_provider.dart';
 import '../services/media_selection.dart';
+import '../services/plex_client.dart';
+import '../utils/formatters.dart';
 import '../utils/media_server_http_client.dart';
 import '../utils/platform_detector.dart';
+import 'optimized_media_image.dart';
 
 class ServerActivitiesButton extends StatefulWidget {
   const ServerActivitiesButton({super.key});
@@ -32,7 +36,19 @@ class _ServerResult {
   final String serverName;
   final List<PlexActivity> activities;
 
-  const _ServerResult({required this.serverId, required this.serverName, required this.activities});
+  /// Custom fork: what is being played, above the tasks.
+  final List<PlexPlaySession> sessions;
+  final PlexClient client;
+
+  const _ServerResult({
+    required this.serverId,
+    required this.serverName,
+    required this.activities,
+    required this.sessions,
+    required this.client,
+  });
+
+  int get count => sessions.length + activities.length;
 }
 
 class _PanelData {
@@ -129,8 +145,17 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
       // Plex-only: `/activities` API is Plex-specific.
       final client = multiServer.getPlexClientForServer(ServerId(serverId));
       if (client == null) return null;
-      final activities = await client.getActivities(abort: abort);
-      return _ServerResult(serverId: serverId, serverName: client.serverName ?? serverId, activities: activities);
+      final (activities, sessions) = await (
+        client.getActivities(abort: abort),
+        client.getPlaySessions(abort: abort),
+      ).wait;
+      return _ServerResult(
+        serverId: serverId,
+        serverName: client.serverName ?? serverId,
+        activities: activities,
+        sessions: sessions,
+        client: client,
+      );
     });
 
     final rawResults = await Future.wait(futures);
@@ -271,7 +296,7 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
 
   Widget _buildPanelHeader(BuildContext context, _PanelData data) {
     final theme = Theme.of(context);
-    final count = data.results.fold<int>(0, (sum, result) => sum + result.activities.length);
+    final count = data.results.fold<int>(0, (sum, result) => sum + result.count);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Row(
@@ -321,8 +346,8 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
       );
     }
 
-    final hasAnyActivities = data.results.any((r) => r.activities.isNotEmpty);
-    if (!hasAnyActivities) {
+    final busy = data.results.where((r) => r.count > 0).toList();
+    if (busy.isEmpty) {
       return Padding(
         padding: const EdgeInsets.all(24),
         child: Center(
@@ -334,7 +359,6 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
       );
     }
 
-    final busy = data.results.where((r) => r.activities.isNotEmpty).toList();
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
@@ -352,6 +376,9 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
                   overflow: .ellipsis,
                 ),
               ),
+            for (final session in result.sessions) _buildSessionTile(context, result.client, session),
+            if (result.sessions.isNotEmpty && result.activities.isNotEmpty)
+              Divider(height: 17, color: theme.dividerColor),
             for (final activity in _generalFirst(result.activities))
               _buildActivityTile(context, ServerId(result.serverId), activity),
           ],
@@ -368,6 +395,76 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
     ...activities.where((a) => !_hasDetail(a)),
     ...activities.where(_hasDetail),
   ];
+
+  Widget _buildSessionTile(BuildContext context, PlexClient client, PlexPlaySession session) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final muted = theme.textTheme.bodySmall?.copyWith(color: tokens(context).textMuted);
+    final who = [?session.user, ?session.player].join(' · ');
+    final method = switch (session.method) {
+      PlexPlayMethod.directPlay => t.fileInfo.directPlay,
+      PlexPlayMethod.directStream => t.fileInfo.directStream,
+      PlexPlayMethod.transcode => t.fileInfo.transcoding,
+    };
+    Widget line(String text, TextStyle? style) => Text(text, style: style, maxLines: 1, overflow: .ellipsis);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: OptimizedMediaImage.poster(client: client, imagePath: session.thumb, width: 56, height: 84),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: .stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: line(
+                        session.title,
+                        theme.textTheme.bodyMedium?.copyWith(color: colors.onSurface, fontWeight: .w500),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    AppIcon(
+                      session.paused ? Symbols.pause_rounded : Symbols.play_arrow_rounded,
+                      fill: 1,
+                      size: 18,
+                      color: colors.onSurface,
+                    ),
+                  ],
+                ),
+                if (session.subtitle != null) line(session.subtitle!, muted),
+                if (who.isNotEmpty) line(who, muted),
+                const SizedBox(height: 6),
+                LinearProgressIndicator(
+                  value: session.progress,
+                  borderRadius: BorderRadius.circular(4),
+                  backgroundColor: colors.onSurface.withValues(alpha: 0.16),
+                  minHeight: 4,
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Expanded(child: line(method, muted)),
+                    if (session.duration > Duration.zero)
+                      Text(
+                        '${formatDurationTimestamp(session.position)} / ${formatDurationTimestamp(session.duration)}',
+                        style: muted,
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _buildActivityTile(BuildContext context, ServerId serverId, PlexActivity activity) {
     final theme = Theme.of(context);

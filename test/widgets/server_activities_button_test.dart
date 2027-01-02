@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:plezy/database/app_database.dart';
 import 'package:plezy/focus/focusable_button.dart';
 import 'package:plezy/focus/input_mode_tracker.dart';
@@ -219,6 +220,65 @@ void main() {
     harness.buttonKey.currentState!.togglePanel();
     await tester.pump();
   });
+
+  testWidgets('what is being played stands above the tasks', (tester) async {
+    final transport = _ControlledActivitiesClient()
+      ..sessions = [
+        {
+          'sessionKey': '7',
+          'type': 'episode',
+          'title': 'Pilot',
+          'grandparentTitle': 'Some Show',
+          'parentIndex': 2,
+          'index': 1,
+          'viewOffset': 600000,
+          'duration': 2400000,
+          'User': {'title': 'Tom'},
+          'Player': {'title': 'Wohnzimmer', 'state': 'playing'},
+        },
+        {
+          'sessionKey': '8',
+          'type': 'movie',
+          'title': 'Some Film',
+          'year': 2024,
+          'viewOffset': '1000',
+          'Player': {'product': 'Plex Web', 'state': 'paused'},
+          'TranscodeSession': {'videoDecision': 'transcode'},
+        },
+        {'sessionKey': '9'},
+      ];
+    final harness = await _pumpActivitiesHarness(tester, transport);
+    transport.completeActivities(0, const ['Scanning']);
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('3'), findsOneWidget);
+    for (final text in ['Some Show', 'S2 E1 · Pilot', 'Tom · Wohnzimmer', t.fileInfo.directPlay, '10:00 / 40:00']) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    for (final text in ['Some Film', '2024', 'Plex Web', t.fileInfo.transcoding]) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    expect(find.byIcon(Symbols.pause_rounded), findsOneWidget);
+    final bars = tester.widgetList<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
+    expect(bars.map((bar) => bar.value), [0.25, 0, 0.5]);
+    expect(tester.getTopLeft(find.text('Some Film')).dy, lessThan(tester.getTopLeft(find.text('Scanning')).dy));
+
+    harness.buttonKey.currentState!.togglePanel();
+    await tester.pump();
+  });
+
+  testWidgets('tasks still show when the server refuses to tell what is played', (tester) async {
+    final transport = _ControlledActivitiesClient()..sessionStatus = 403;
+    final harness = await _pumpActivitiesHarness(tester, transport);
+    transport.completeActivities(0, const ['Scanning']);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Scanning'), findsOneWidget);
+    expect(find.text('1'), findsOneWidget);
+    harness.buttonKey.currentState!.togglePanel();
+    await tester.pump();
+  });
 }
 
 class _ActivitiesHarness {
@@ -269,12 +329,21 @@ class _ControlledActivitiesClient extends http.BaseClient {
   var activeActivityGets = 0;
   var maximumActiveActivityGets = 0;
   var deleteCount = 0;
+  List<Map<String, dynamic>> sessions = const [];
+  var sessionStatus = 200;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
     if (request.method == 'DELETE' && request.url.path.startsWith('/activities/')) {
       deleteCount++;
       return Future.value(_response(request, const {}));
+    }
+    if (request.url.path == '/status/sessions') {
+      return Future.value(
+        _response(request, {
+          'MediaContainer': {'Metadata': sessions},
+        }, status: sessionStatus),
+      );
     }
     if (request.method != 'GET' || request.url.path != '/activities') {
       return Future.value(_response(request, const {}));
@@ -334,10 +403,10 @@ class _ControlledActivitiesClient extends http.BaseClient {
     );
   }
 
-  http.StreamedResponse _response(http.BaseRequest request, Map<String, dynamic> body) {
+  http.StreamedResponse _response(http.BaseRequest request, Map<String, dynamic> body, {int status = 200}) {
     return http.StreamedResponse(
       Stream.value(utf8.encode(jsonEncode(body))),
-      200,
+      status,
       headers: const {'content-type': 'application/json'},
       request: request,
     );

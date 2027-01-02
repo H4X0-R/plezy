@@ -49,6 +49,7 @@ import '../models/livetv_program.dart';
 import '../models/media_grab_operation.dart';
 import '../models/media_subscription.dart';
 import '../models/plex/plex_activity.dart';
+import '../models/plex/plex_play_session.dart';
 import '../models/plex/plex_config.dart';
 import '../models/plex/plex_metadata_preferences.dart';
 import '../models/plex/play_queue_response.dart';
@@ -1112,6 +1113,21 @@ class PlexClient
       return [];
     } catch (e) {
       appLogger.e('Failed to get activities', error: e);
+      return [];
+    }
+  }
+
+  /// Custom fork: what is being played on the server right now. Plex tells only
+  /// its owner, so for everybody else nothing is playing.
+  Future<List<PlexPlaySession>> getPlaySessions({AbortController? abort}) async {
+    try {
+      final response = await _getWithFailover('/status/sessions', abort: abort);
+      return [
+        for (final json in flexibleMapList(_getMediaContainer(response)?['Metadata'])) ?PlexPlaySession.fromJson(json),
+      ];
+    } catch (e) {
+      if (e is MediaServerHttpException && e.isCancellation) rethrow;
+      appLogger.d('Could not read the play sessions', error: e);
       return [];
     }
   }

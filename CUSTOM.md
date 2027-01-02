@@ -731,7 +731,9 @@ Strg+Umschalt+Rechts/Links geht in Pause ein Bild vor/zurück
 ## Serveraufgaben
 
 Der Knopf auf der Startseite (laufende Plex-Aufgaben, abbrechbar) ist auch auf
-dem Handy da, nicht nur auf PC und Fernseher.
+dem Handy da, nicht nur auf PC und Fernseher. Oben steht, was gerade abgespielt
+wird (`/status/sessions`, `PlexPlaySession`): Cover, Titel, Person, Gerät, Art
+der Wiedergabe und Stand. Plex verrät das nur dem Besitzer des Servers.
 
 ## PIN merken
 
