@@ -1816,12 +1816,36 @@ def text_of(subtitle):
 
 # Auf Anfrage ---------------------------------------------------------
 
+def find_new(wanted):
+    """Wie [find]. Kennt Bazarr das Video noch nicht, holt es erst, was ihm fehlt."""
+    try:
+        return find(wanted)
+    except Problem as e:
+        if str(e) != "kennt-ich-nicht":
+            raise
+    movie = wanted.get("art") == "movie"
+    for _ in range(4):
+        try:
+            if not tell_bazarr(arr("radarr", "movie") if movie else [], all_movies() if movie else [], [] if movie else arr("sonarr", "series"),
+                               {} if movie else {series["sonarrSeriesId"]: series.get("episodeFileCount") for series in all_series()}, True):
+                break
+        except (OSError, ValueError, KeyError) as e:
+            print("Bazarr nicht angestoßen:", repr(e), flush=True)
+            break
+        time.sleep(2)
+        try:
+            return find(wanted)
+        except Problem as e:
+            if str(e) != "kennt-ich-nicht":
+                raise
+    return find(wanted)
+
 def on_request(wanted):
     language, start = str(wanted.get("sprache") or "").lower(), time.monotonic()
     if not language.isalpha() or len(language) != 2:
         raise Problem("kennt-ich-nicht")
     try:
-        video = find(wanted)
+        video = find_new(wanted)
     except Problem as e:
         note(name_of(str(wanted.get("datei") or "ohne Namen")), language, str(e), "Anfrage", time.monotonic() - start)
         raise
@@ -2492,14 +2516,50 @@ def keep_known(known):
         json.dump(known, f, ensure_ascii=False)
     os.replace(KNOWN + ".neu", KNOWN)
 
+# Wann Bazarr zu welchem Film oder welcher Serie schon angestoßen wurde.
+told_bazarr = {}
+
+def tell_bazarr(films, movies, shows, counts, now=False):
+    """Bazarr sieht nur einmal in der Stunde bei Radarr und Sonarr nach, wenn es deren
+    Nachricht verpasst. Fehlt ihm etwas, holt es das hier sofort, nur diesen Film
+    oder diese Serie. Nimmt es etwas nicht, fragt das immer seltener."""
+    here, missing = {movie.id: name_of(movie.row["path"]) for movie in movies}, {}
+    for film in films:
+        file = film.get("movieFile") or {}
+        name = name_of(str(file.get("relativePath") or file.get("path") or ""))
+        if file and (film["id"] not in here or name and name != here[film["id"]]):
+            missing["movies", film["id"]] = str(film.get("title")), file.get("id")
+    for show in shows:
+        files = (show.get("statistics") or {}).get("episodeFileCount") or 0
+        if files > (counts.get(show["id"]) or 0):
+            missing["series", show["id"]] = str(show.get("title")), files
+    # Bei einer Anfrage ist nur die eine Hälfte nachgesehen.
+    for one in [one for one in list(told_bazarr) if one not in missing and not now]:
+        told_bazarr.pop(one, None)
+    for (kind, number), (title, what) in missing.items():
+        last, times, before = told_bazarr.get((kind, number), (0, 0, None))
+        times = times if before == what else 0
+        if time.time() - last < (0, 25, 300, 1800)[min(times, 3)] and not (now and time.time() - last > 5):
+            continue
+        told_bazarr[kind, number] = time.time(), times + 1, what
+        print("Fehlt Bazarr noch, holt es jetzt:", title, flush=True)
+        bazarr(kind, {"radarrid" if kind == "movies" else "seriesid": number, "action": "sync"}, "PATCH")
+    return bool(missing)
+
 def newly_there(before):
     """Was seit dem letzten Mal dazukam: Auftrag und Pfad, Filme zuerst, Folgen
     der Reihe nach. [before] merkt sich die Zahl der Folgen je Serie: Alle
     Folgen zu lesen dauert, das geschieht nur, wenn sich etwas tut, und alle zehn Minuten."""
     # Dieselbe Fassung noch einmal geholt heißt gleich, hat bei Radarr aber eine neue Nummer.
-    files = {movie["id"]: (movie.get("movieFile") or {}).get("id") for movie in arr("radarr", "movie")}
-    there = {wish_for(movie): "%s|%s" % (movie.row["path"], files.get(movie.id)) for movie in all_movies()}
+    films, movies = arr("radarr", "movie"), all_movies()
     counts = {series["sonarrSeriesId"]: series.get("episodeFileCount") for series in all_series()}
+    try:
+        if tell_bazarr(films, movies, arr("sonarr", "series"), counts):
+            movies, counts = all_movies(), {series["sonarrSeriesId"]: series.get("episodeFileCount") for series in all_series()}
+    except (Problem, OSError, ValueError, KeyError) as e:
+        print("Bazarr nicht angestoßen:", repr(e), flush=True)
+    files = {movie["id"]: (movie.get("movieFile") or {}).get("id") for movie in films}
+    there = {wish_for(movie): "%s|%s" % (movie.row["path"], files.get(movie.id)) for movie in movies}
     if counts != before.get("zahl") or time.time() - before.get("seit", 0) > 600:
         before.update(zahl=counts, seit=time.time(), folgen=library())
     there.update({"folge-%d-%d" % (series, row["sonarrEpisodeId"]): row["path"] for series, rows in before["folgen"].items()
