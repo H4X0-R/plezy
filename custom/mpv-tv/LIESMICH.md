@@ -3,9 +3,10 @@
 `android/app/src/main/jniLibs/*/libmpv.so` ist die libmpv aus
 [edde746/mpv-build](https://github.com/edde746/mpv-build) (Commit
 `a788e5899c3ca14189d3dadbc3377becc0d0b590`, AAR siehe `aar.txt`) plus
-`bild-vor-ton.patch`, `untertitel-wechsel.patch` und `ton-wechsel.patch`. Alles andere (FFmpeg, libplayer, libc++) kommt weiter aus
+`bild-vor-ton.patch`, `untertitel-wechsel.patch`, `ton-wechsel.patch` und
+`folge-voraus.patch`. Alles andere (FFmpeg, libplayer, libc++) kommt weiter aus
 dem AAR. Android mit x86_64 behält das Original. Das Handy
-nutzt nur die beiden letzten: `audio-open-async` bleibt dort auf `no`.
+nutzt alles außer dem ersten: `audio-open-async` bleibt dort auf `no`.
 
 ## Was `bild-vor-ton.patch` macht
 
@@ -61,7 +62,25 @@ vorher, jetzt keins; die neue Sprache kommt nach 6 und 1,6 s. Muss der Tonausgan
 für ein anderes Format neu öffnen, fehlt rund eine halbe Sekunde Ton, am
 Fernseher läuft das Bild dabei weiter (`audio-open-async`).
 
-Der PC hat beide Änderungen, siehe `../mpv-windows/LIESMICH.md`.
+## Was `folge-voraus.patch` macht
+
+Neuer Befehl `open-ahead <url> [close-video]`: Der Player öffnet die nächste Datei
+schon, während die alte noch da ist. Mit `close-video` gibt die pausierte alte ihren
+Decoder frei, auf den der neue sonst wartet. Ein `loadfile` mit derselben Adresse
+macht mit beidem weiter; eine andere Adresse oder eine geänderte Demuxer-Option
+verwirft das Vorbereitete, dann geht alles wie im Original. `open-ahead ""` nimmt es
+zurück, das alte Video läuft weiter. Dazu schließt beim Wechsel ein eigener Thread die
+alte Datei, darauf wartet die neue nicht mehr.
+
+Die App schickt ihn beim Folgenwechsel gleich nach der Pause (`_openNextAhead`),
+wenn der Anfang der nächsten Folge schon vorgelesen ist und vom selben Server kommt.
+Im mpv-Protokoll: „Opening the next file ahead“, „Closing the video for the next
+file“, „Using prefetched/prefetching URL“.
+
+Geprüft unter Linux mit ASAN und TSAN, auch falsche, tote und hängende Adressen,
+schnelles Hin und Her, Zurücknehmen und Beenden währenddessen.
+
+Der PC hat alle drei Änderungen, siehe `../mpv-windows/LIESMICH.md`.
 
 ## Neu bauen (bei neuem mpv-build-Stand)
 
@@ -70,7 +89,7 @@ Unter Linux mit NDK r29:
 1. mpv-build auf dem Commit aus `mpv-build.lock.json` holen,
    `platforms/android/download.sh` ausführen.
 2. In `platforms/android/deps/mpv`: `patch -p1 < bild-vor-ton.patch`,
-   dann `untertitel-wechsel.patch` und `ton-wechsel.patch` genauso.
+   dann `untertitel-wechsel.patch`, `ton-wechsel.patch` und `folge-voraus.patch` genauso.
 3. `platforms/android/build.sh --arch armv7l mpv` und `--arch arm64 mpv`
    (ohne `-n` mit allen Abhängigkeiten).
 4. `llvm-strip --strip-unneeded` auf `prefix/<abi>/lib/libmpv.so`, Ergebnis nach

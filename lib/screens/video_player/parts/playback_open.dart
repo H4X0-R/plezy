@@ -1337,6 +1337,33 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     unawaited(opened.then((log) async => log?.file.delete()).catchError((Object _) => null));
   }
 
+  /// Custom fork: closing one episode and opening the next took a TV 0.3 s.
+  /// The player does both while the page is still getting [next] ready, as far
+  /// as that one was read ahead. [isWanted] says whether that is still so.
+  Future<void> _openNextAhead(Player player, MediaItem next, {required bool Function() isWanted}) async {
+    if (player is! NextFilePlayer) return;
+    try {
+      final address = await PlaybackPrewarmer.instance.addressAhead(next);
+      if (address == null || !isWanted() || player.disposed) return;
+      _openedAhead = true;
+      PlaybackStartTrace.instance.mark('Nächste Datei vorab');
+      await (player as NextFilePlayer).openAhead(address.toString());
+    } catch (e) {
+      appLogger.d('Next file not opened ahead', error: e);
+    }
+  }
+
+  /// Custom fork: [_openNextAhead] was for nothing, the old video goes on.
+  Future<void> _closeNextAhead(Player player) async {
+    if (!_openedAhead || player is! NextFilePlayer) return;
+    _openedAhead = false;
+    try {
+      await (player as NextFilePlayer).cancelOpenAhead();
+    } catch (e) {
+      appLogger.d('Next file not closed again', error: e);
+    }
+  }
+
   /// Custom fork: the address that plays [videoUrl] from the app's memory
   /// first, or [videoUrl] itself when nothing was read ahead.
   Future<String> _startCacheUrl(String videoUrl, {required PlaybackOpenOutcome outcome, required int run}) async {

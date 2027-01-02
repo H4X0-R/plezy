@@ -1,0 +1,278 @@
+--- a/player/command.c
++++ b/player/command.c
+@@ -1453,6 +1453,8 @@
+         return M_PROPERTY_UNAVAILABLE;
+     bool eof = mpctx->video_status == STATUS_EOF &&
+                mpctx->audio_status == STATUS_EOF;
++    if (mpctx->video_closed_ahead)
++        eof = mpctx->eof_before_close;
+     return m_property_bool_ro(action, arg, eof);
+ }
+ 
+@@ -6345,6 +6347,19 @@
+     mp_notify(mpctx, MP_EVENT_CHANGE_PLAYLIST, NULL);
+ }
+ 
++static void cmd_open_ahead(void *p)
++{
++    struct mp_cmd_ctx *cmd = p;
++    struct MPContext *mpctx = cmd->mpctx;
++    char *url = cmd->args[0].v.s;
++
++    if (url && url[0]) {
++        cmd->success = prepare_next_file(mpctx, url, cmd->args[1].v.b);
++    } else {
++        unprepare_next_file(mpctx);
++    }
++}
++
+ static void cmd_stop(void *p)
+ {
+     struct mp_cmd_ctx *cmd = p;
+@@ -7235,6 +7250,13 @@
+     { "quit-watch-later", cmd_quit, { {"code", OPT_INT(v.i),
+                                        .flags = MP_CMD_OPT_ARG} },
+         .priv = &(const bool){1} },
++    // For a file the user is about to switch to; an empty URL takes it back.
++    { "open-ahead", cmd_open_ahead,
++        {
++            {"url", OPT_STRING(v.s)},
++            {"close-video", OPT_BOOL(v.b), OPTDEF_INT(0)},
++        },
++    },
+     { "stop", cmd_stop,
+         { {"flags", OPT_FLAGS(v.i, {"keep-playlist", 1}), .flags = MP_CMD_OPT_ARG} }
+     },
+--- a/player/core.h
++++ b/player/core.h
+@@ -481,6 +481,7 @@
+     char *open_url;
+     char *open_format;
+     int open_url_flags;
++    bool open_allow_playlist_create;
+     bool open_for_prefetch;
+     bool demuxer_changed;
+     // --- All fields below are owned by open_thread, unless open_done was set
+@@ -488,6 +489,14 @@
+     struct demuxer *open_res_demuxer;
+     int open_res_error;
+ 
++    // --- Owned by MPContext
++    // The running file's video is already closed for the next one, see
++    // prepare_next_file().
++    bool video_closed_ahead;
++    bool eof_before_close; // what eof-reached said then
++    mp_thread demux_close_thread;
++    bool demux_close_active; // demux_close_thread is a valid thread handle
++
+     struct mp_als *als_state; // lazily initialized on first use
+ } MPContext;
+ 
+@@ -579,6 +588,8 @@
+ struct track *select_default_track(struct MPContext *mpctx, int order,
+                                    enum stream_type type);
+ void prefetch_next(struct MPContext *mpctx);
++bool prepare_next_file(struct MPContext *mpctx, const char *url, bool close_video);
++void unprepare_next_file(struct MPContext *mpctx);
+ void update_lavfi_complex(struct MPContext *mpctx);
+ 
+ // main.c
+--- a/player/loadfile.c
++++ b/player/loadfile.c
+@@ -190,6 +190,82 @@
+     MP_DBG(mpctx, "Done terminating demuxers.\n");
+ }
+ 
++struct demux_close_job {
++    struct demux_free_async_state **items;
++    int num_items;
++    double timeout;
++};
++
++static MP_THREAD_VOID demux_close_thread(void *ctx)
++{
++    struct demux_close_job *job = ctx;
++    mp_thread_set_name("demux-close");
++
++    double end = mp_time_sec() + job->timeout;
++    bool forced = false;
++    while (job->num_items) {
++        for (int n = job->num_items - 1; n >= 0; n--) {
++            if (demux_free_async_finish(job->items[n]))
++                MP_TARRAY_REMOVE_AT(job->items, job->num_items, n);
++        }
++        if (!job->num_items)
++            break;
++        if (!forced && mp_time_sec() >= end) {
++            for (int n = 0; n < job->num_items; n++)
++                demux_free_async_force(job->items[n]);
++            forced = true;
++        }
++        mp_sleep_ns(MP_TIME_MS_TO_NS(2));
++    }
++
++    talloc_free(job);
++    MP_THREAD_RETURN();
++}
++
++static void join_demux_close(struct MPContext *mpctx)
++{
++    if (mpctx->demux_close_active)
++        mp_thread_join(mpctx->demux_close_thread);
++    mpctx->demux_close_active = false;
++}
++
++// Like kill_demuxers_reentrant(), but doesn't wait: closing connections and
++// freeing the packets takes a while, which the next file needn't wait for.
++static void kill_demuxers_in_background(struct MPContext *mpctx,
++                                        struct demuxer **demuxers, int num_demuxers)
++{
++    join_demux_close(mpctx);
++
++    struct demux_close_job *job = talloc_zero(NULL, struct demux_close_job);
++    job->timeout = mpctx->opts->demux_termination_timeout;
++    for (int n = 0; n < num_demuxers; n++) {
++        struct demuxer *d = demuxers[n];
++        struct demux_free_async_state *item = NULL;
++        if (!demux_cancel_test(d)) {
++            demux_set_wakeup_cb(d, NULL, NULL);
++            item = demux_free_async(d);
++        }
++        if (item) {
++            MP_TARRAY_APPEND(job, job->items, job->num_items, item);
++        } else {
++            demux_cancel_and_free(d);
++        }
++    }
++
++    if (!job->num_items) {
++        talloc_free(job);
++        return;
++    }
++
++    MP_DBG(mpctx, "Terminating demuxers in the background...\n");
++    if (mp_thread_create(&mpctx->demux_close_thread, demux_close_thread, job)) {
++        // No thread: do it here.
++        demux_close_thread(job);
++        return;
++    }
++    mpctx->demux_close_active = true;
++}
++
+ static void uninit_demuxer(struct MPContext *mpctx)
+ {
+     mpctx->audio_preload = NULL;
+@@ -233,7 +309,11 @@
+     }
+     mpctx->num_tracks = 0;
+ 
+-    kill_demuxers_reentrant(mpctx, demuxers, num_demuxers);
++    if (mpctx->stop_play == PT_CURRENT_ENTRY) {
++        kill_demuxers_in_background(mpctx, demuxers, num_demuxers);
++    } else {
++        kill_demuxers_reentrant(mpctx, demuxers, num_demuxers);
++    }
+     talloc_free(demuxers);
+ }
+ 
+@@ -1226,8 +1306,7 @@
+         .stream_flags = mpctx->open_url_flags,
+         .stream_record = true,
+         .is_top_level = true,
+-        .allow_playlist_create = mpctx->playlist->num_entries <= 1 &&
+-                                 !mpctx->playlist->playlist_dir,
++        .allow_playlist_create = mpctx->open_allow_playlist_create,
+     };
+     struct demuxer *demux =
+         demux_open_url(mpctx->open_url, &p, mpctx->open_cancel, mpctx->global);
+@@ -1298,6 +1377,9 @@
+     mpctx->open_format = talloc_strdup(NULL, mpctx->opts->demuxer_name);
+     mpctx->open_url_flags = url_flags;
+     mpctx->open_for_prefetch = for_prefetch && mpctx->opts->demuxer_thread;
++    // The playlist may change while the thread runs.
++    mpctx->open_allow_playlist_create = mpctx->playlist->num_entries <= 1 &&
++                                        !mpctx->playlist->playlist_dir;
+     mpctx->demuxer_changed = false;
+ 
+     if (mp_thread_create(&mpctx->open_thread, open_demux_thread, mpctx)) {
+@@ -1380,6 +1462,51 @@
+     }
+ }
+ 
++// The user is about to switch to url: open it while the running file is still
++// there, and with close_video have the (paused) running file let go of its video
++// decoder, which the next one has to wait for. The next "loadfile" with the same
++// URL continues with what is open then. Returns false if nothing can be done.
++bool prepare_next_file(struct MPContext *mpctx, const char *url, bool close_video)
++{
++    // A file being loaded owns the opener.
++    if (mpctx->playing && !mpctx->playback_initialized)
++        return false;
++
++    if (!mpctx->open_active || strcmp(mpctx->open_url, url) != 0) {
++        MP_VERBOSE(mpctx, "Opening the next file ahead: %s\n", url);
++        start_open(mpctx, (char *)url, STREAM_ORIGIN_DIRECT, false);
++    }
++
++    if (close_video && mpctx->playing && mpctx->paused && mpctx->vo_chain &&
++        mpctx->vo_chain->track)
++    {
++        MP_VERBOSE(mpctx, "Closing the video for the next file.\n");
++        mpctx->eof_before_close = mpctx->video_status == STATUS_EOF &&
++                                  mpctx->audio_status == STATUS_EOF;
++        mpctx->video_closed_ahead = true;
++        uninit_video_chain(mpctx);
++    }
++
++    return mpctx->open_active;
++}
++
++// The running file stays after all.
++void unprepare_next_file(struct MPContext *mpctx)
++{
++    if (mpctx->playing && !mpctx->playback_initialized)
++        return;
++
++    cancel_open(mpctx);
++
++    if (mpctx->video_closed_ahead) {
++        mpctx->video_closed_ahead = false;
++        reinit_video_chain(mpctx);
++        // The decoder has to start at a keyframe.
++        issue_refresh_seek(mpctx, MPSEEK_EXACT);
++        mp_wakeup_core(mpctx);
++    }
++}
++
+ static void clear_playlist_paths(struct MPContext *mpctx)
+ {
+     TA_FREEP(&mpctx->playlist_paths);
+@@ -1762,6 +1889,7 @@
+     mpctx->audio_joining = false;
+     mpctx->display_sync_error = 0.0;
+     mpctx->display_sync_active = false;
++    mpctx->video_closed_ahead = false;
+     // let get_current_time() show 0 as start time (before playback_pts is set)
+     mpctx->last_seek_pts = 0.0;
+     mpctx->seek = (struct seek_params){ 0 };
+@@ -2226,6 +2354,7 @@
+     }
+ 
+     cancel_open(mpctx);
++    join_demux_close(mpctx);
+ 
+     if (mpctx->encode_lavc_ctx) {
+         // Make sure all streams get finished.
+--- a/player/playloop.c
++++ b/player/playloop.c
+@@ -1243,6 +1243,10 @@
+     if (mpctx->seek.type)
+         return; // for proper keep-open operation
+ 
++    // Without its video the file is not over, it waits for the next one.
++    if (mpctx->video_closed_ahead)
++        return;
++
+     /* Don't quit while paused and we're displaying the last video frame. On the
+      * other hand, if we don't have a video frame, then the user probably seeked
+      * outside of the video, and we do want to quit. */

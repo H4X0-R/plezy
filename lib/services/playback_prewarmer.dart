@@ -103,6 +103,20 @@ class PlaybackPrewarmer {
 
   static bool get _onTv => PlatformDetector.isTV();
 
+  /// Item → the file that was last read ahead for it. Newest last.
+  final Map<String, Uri> _sources = {};
+
+  /// The address [item] plays from memory at, or null when nothing of it was
+  /// read ahead. The same one the player gets when it opens the item.
+  Future<Uri?> addressAhead(MediaItem item) async {
+    if (debugAddressAhead case final answer?) return answer(item);
+    final source = _sources[item.globalKey];
+    return source == null ? null : await cache.addressFor(source);
+  }
+
+  @visibleForTesting
+  Future<Uri?> Function(MediaItem item)? debugAddressAhead;
+
   /// Item and version → what was last read completely.
   final Map<String, ({DateTime at, String file, Duration position, String held})> _warmed = {};
   _PrewarmJob? _job;
@@ -693,6 +707,11 @@ class PlaybackPrewarmer {
       final inFile = position - partStart;
       final file = StartCacheWorker.keyOf(uri);
       job.files.add(file);
+      // Opened ahead, a file goes with the headers of the one still running. No
+      // trailer may get those.
+      _sources.remove(item.globalKey);
+      if (!isTrailer) _sources[item.globalKey] = uri;
+      if (_sources.length > _maxRecords) _sources.remove(_sources.keys.first);
       final id = ++_nextWarm;
       job.stopReading = () => cache.cancel(id);
       final lengthMs = item.durationMs;

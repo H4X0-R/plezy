@@ -2448,6 +2448,10 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
   /// Whether [_startLog] is the one a spare player has been writing all along.
   bool _startLogRunning = false;
 
+  /// Whether the player was told of the next episode ahead, see
+  /// [_openNextAhead], and no video was opened since.
+  bool _openedAhead = false;
+
   /// Custom fork: asks the player what it shows, a moment after the first picture.
   Timer? _firstFrameFactsTimer;
 

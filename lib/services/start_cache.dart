@@ -32,6 +32,9 @@ class StartCacheEntry {
   int servedRequests = 0;
   int? leftAt;
 
+  /// When the player was last given the address.
+  DateTime? _addressedAt;
+
   int get length => _pieces.fold(0, (sum, piece) => sum + piece.length);
 
   /// Starts a piece at [offset] and returns what appends to it. One read for a
@@ -135,6 +138,7 @@ class StartCache {
   /// on to the server.
   final Map<String, StartCacheEntry> _dropped = {};
   static const _maxDropped = 100;
+  static const _sameStart = Duration(seconds: 2);
   Iterable<StartCacheEntry> get entries => _entries.values;
 
   final math.Random _random = math.Random.secure();
@@ -241,11 +245,17 @@ class StartCache {
       }
       try {
         final server = await _running();
-        entry
-          .._target = source
-          ..servedBytes = 0
-          ..servedRequests = 0
-          ..leftAt = null;
+        entry._target = source;
+        // Asked for twice when the player opens the next episode ahead: that is
+        // one start.
+        final last = entry._addressedAt;
+        entry._addressedAt = DateTime.now();
+        if (last == null || entry._addressedAt!.difference(last) > _sameStart) {
+          entry
+            ..servedBytes = 0
+            ..servedRequests = 0
+            ..leftAt = null;
+        }
         final name = source.pathSegments.lastOrNull ?? 'video';
         return Uri(scheme: 'http', host: server.address.address, port: server.port, pathSegments: [key, name]);
       } on Object {

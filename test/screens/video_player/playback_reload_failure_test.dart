@@ -12,6 +12,7 @@ import 'package:plezy/database/app_database.dart';
 import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:plezy/media/media_backend.dart';
+import 'package:plezy/media/media_item.dart';
 import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/media/play_queue.dart';
 import 'package:plezy/media/server_capabilities.dart';
@@ -30,6 +31,7 @@ import 'package:plezy/services/offline_watch_sync_service.dart';
 import 'package:plezy/services/pip_service.dart';
 import 'package:plezy/services/playback_initialization_types.dart';
 import 'package:plezy/services/playback_coordinator.dart';
+import 'package:plezy/services/playback_prewarmer.dart';
 import 'package:plezy/services/plex_client.dart';
 import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/services/sleep_timer_service.dart';
@@ -1151,6 +1153,78 @@ void main() {
   // "Remember track selections" off there is nothing to write, so a source
   // whose metadata carries no part id must still switch instead of failing on
   // a precondition for a write nobody asked for.
+  group('the next file is opened beside the running one', () {
+    final next = testMediaItem(id: 'movie-next', serverId: 'srv-1', backend: MediaBackend.jellyfin);
+    final address = Uri.parse('http://127.0.0.1:1/key/next.mkv');
+    tearDown(() => PlaybackPrewarmer.instance.debugAddressAhead = null);
+
+    Future<List<String>> change(
+      WidgetTester tester, {
+      required Future<Uri?> Function(MediaItem item) ahead,
+      MediaItem? to,
+      bool opens = true,
+      void Function(_ReloadPlayer player)? during,
+    }) async {
+      PlaybackPrewarmer.instance.debugAddressAhead = ahead;
+      late _ReloadPlayer player;
+      await withMockPlayerChannels(
+        methodChannelName: 'com.plezy/mpv_player',
+        eventChannelName: 'com.plezy/mpv_player/events',
+        testBody: () async {
+          final screen = await pumpReloadScreen(tester);
+          player = screen.player..opens = opens;
+          if (during != null) player.openGate = Completer<void>();
+          var done = false;
+          final state = screen.key.currentState!;
+          final reload = state.navigateToQueueItem(to ?? next).whenComplete(() => done = true);
+          if (during != null) {
+            await pumpUntil(tester, () => player.openCalls > 0);
+            during(player);
+            await tester.pump();
+            player.openGate!.complete();
+          }
+          await pumpUntil(tester, () => done);
+          await reload;
+          await tester.pump(const Duration(seconds: 6));
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
+      return player.fileCalls;
+    }
+
+    testWidgets('and told so before it is opened', (tester) async {
+      final asked = <String>[];
+      final calls = await change(
+        tester,
+        ahead: (item) async {
+          asked.add(item.id);
+          return address;
+        },
+      );
+      expect(asked, ['movie-next']);
+      expect(calls, ['ahead $address', 'open']);
+    });
+
+    testWidgets('not when nothing of it was read ahead', (tester) async {
+      expect(await change(tester, ahead: (_) async => null), ['open']);
+    });
+
+    testWidgets('not from another server, which may not get the headers of this one', (tester) async {
+      final other = testMediaItem(id: 'movie-next', serverId: 'srv-2', backend: MediaBackend.jellyfin);
+      expect(await change(tester, to: other, ahead: (_) async => address), isNot(contains(startsWith('ahead'))));
+    });
+
+    testWidgets('not once the player is opening it anyway', (tester) async {
+      final late = Completer<Uri?>();
+      final calls = await change(tester, ahead: (_) => late.future, during: (_) => late.complete(address));
+      expect(calls, ['open']);
+    });
+
+    testWidgets('and taken back when it does not open', (tester) async {
+      expect(await change(tester, ahead: (_) async => address, opens: false), ['ahead $address', 'open', 'back']);
+    });
+  });
+
   for (final remember in [true, false]) {
     testWidgets('a Plex audio switch on a part-less source ${remember ? 'fails' : 'proceeds'} '
         'when remembering track selections is ${remember ? 'on' : 'off'}', (tester) async {
@@ -1239,11 +1313,20 @@ void main() {
   }
 }
 
-class _ReloadPlayer extends FakeSyncPlayer {
+class _ReloadPlayer extends FakeSyncPlayer implements NextFilePlayer {
   _ReloadPlayer({required this.opens})
     : super(playing: true, position: const Duration(seconds: 121), duration: const Duration(minutes: 40), rate: 1.25);
   bool opens;
   int openCalls = 0;
+
+  /// What it was told about the next file, and when it opened one.
+  final List<String> fileCalls = [];
+
+  @override
+  Future<void> openAhead(String uri) async => fileCalls.add('ahead $uri');
+
+  @override
+  Future<void> cancelOpenAhead() async => fileCalls.add('back');
 
   /// When set, open() waits for it before loading.
   Completer<void>? openGate;
@@ -1287,6 +1370,7 @@ class _ReloadPlayer extends FakeSyncPlayer {
     Duration timelineOffset = Duration.zero,
   }) async {
     openCalls++;
+    fileCalls.add('open');
     final gate = openGate;
     if (gate != null) await gate.future;
     if (!opens) throw StateError('open failed before the open boundary');

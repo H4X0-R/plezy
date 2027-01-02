@@ -13,6 +13,7 @@ import '../../utils/app_logger.dart';
 import '../models.dart';
 import 'audio_rendering_mode.dart';
 import 'player_base.dart';
+import 'next_file_player.dart';
 import 'running_subtitle_player.dart';
 import 'video_decoder_hold.dart';
 
@@ -28,7 +29,7 @@ typedef _AudioStateRequest = ({
 typedef _AudioStateGenerations = ({int passthrough, int normalization, int downmix, int rate});
 
 /// MPV-backed player for platforms where AetherEngine is not the native route.
-class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
+class PlayerNative extends PlayerBase implements RunningSubtitlePlayer, NextFilePlayer {
   /// Video player on the default mpv channels/core.
   ///
   /// [hardwareDecoding] mirrors the session's hardware-decoding setting so
@@ -903,6 +904,19 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer {
   Future<void> selectSubtitleTrack(SubtitleTrack track) async {
     if (_nativeCoreUnavailable) return;
     await setProperty('sid', track.id);
+  }
+
+  /// Only our own libmpv knows the command, any other one refuses it.
+  @override
+  Future<void> openAhead(String uri) async {
+    if (audioOnly || _nativeCoreUnavailable) return;
+    await command(['open-ahead', uri, 'yes']);
+  }
+
+  @override
+  Future<void> cancelOpenAhead() async {
+    if (audioOnly || _nativeCoreUnavailable) return;
+    await command(['open-ahead', '']);
   }
 
   /// How long the added file may take to show up among the tracks. It lies on

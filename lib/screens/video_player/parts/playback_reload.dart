@@ -533,6 +533,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
       Future<void>? stopReport;
       final reloadDone = Completer<void>();
       var didOpenReplacement = false;
+      var isOpening = false;
 
       // Capture context-dependent values before async gaps. The neutral
       // [PlaybackInitializationService] consumes [mediaClient] regardless of
@@ -646,6 +647,14 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
           appLogger.w('Failed to pause before $reason', error: e);
         }
         if (!isCurrentReload()) return MediaReloadOutcome.superseded;
+        // Only from the same server: the player still has that one's headers.
+        if (isItemChange &&
+            metadata.serverId == previousMetadata.serverId &&
+            targetQualityPreset.isOriginal &&
+            !targetForceTranscode &&
+            !_offlineLibraryMode) {
+          unawaited(_openNextAhead(currentPlayer, metadata, isWanted: () => isCurrentReload() && !isOpening));
+        }
 
         // Local resume lookup can overlap the old stop, but source resolution
         // below must not: Plex can use that stop to terminate any new
@@ -833,6 +842,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
             return true;
           },
           onOpening: () {
+            isOpening = true;
             _firstFrame.resetRenderedForAttempt();
             // 503s observed from here on belong to the replacement open.
             _http503Watchdog.disarm();
@@ -841,6 +851,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
             // The player now owns the new file — publish the session at the
             // same boundary so identity and source state flip together.
             didOpenReplacement = true;
+            _openedAhead = false;
             if (!attempt.isCurrent) return;
             _commitPlaybackSession(session);
             if (isItemChange) _serverLimitFallbackUsed = false;
@@ -918,6 +929,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
           // If the stop report already went out, un-latch the tracker so the
           // resumed session keeps reporting (and its eventual real stop sends).
           _progressTracker?.resumeAfterStoppedReport();
+          if (player == currentPlayer) await _closeNextAhead(currentPlayer);
           if (!wtOwnsStart && wasPlayingBeforeReload && mounted && player == currentPlayer) {
             _dispatchPlaybackIntent(_playWithPlaybackIntent(currentPlayer), source: 'Reload rollback');
           }

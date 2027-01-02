@@ -313,6 +313,19 @@ void main() {
     await until(tester, () => isDone(item) && prewarmer.describe(item).contains('Stelle 9:56'));
   });
 
+  testWidgets('tells the address an item plays from memory at, once that is read', (tester) async {
+    final context = await page(tester);
+    final item = film();
+    expect(await tester.runAsync(() => prewarmer.addressAhead(item)), isNull);
+    prewarmer.start(context, owner: 'home', items: [item]);
+    await until(tester, () => isDone(item));
+    final address = await tester.runAsync(() => prewarmer.addressAhead(item));
+    expect(address!.host, '127.0.0.1');
+    expect(address.port, isNot(server.files.port));
+    // The player gets the very same when it opens the item.
+    expect(await tester.runAsync(() => prewarmer.addressAhead(item)), address);
+  });
+
   testWidgets('a trailer is read on its own when nothing else is left', (tester) async {
     final context = await page(tester);
     final trailer = film();

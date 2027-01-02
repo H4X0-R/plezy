@@ -104,6 +104,16 @@ void main() {
     expect(entry.leftAt, head);
   });
 
+  test('asked for twice in one start, the counting goes on', () async {
+    final entry = await warm();
+    final address = await cache.addressFor(origin.uri);
+    await read(address!, 0, 1000);
+    final served = entry.servedRequests;
+    expect(served, greaterThan(0));
+    expect(await cache.addressFor(origin.uri), address);
+    expect(entry.servedRequests, served);
+  });
+
   test('gives the right bytes at any place, whatever part is there', () async {
     final entry = cache.open(origin.uri)
       ..size = size

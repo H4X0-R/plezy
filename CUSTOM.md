@@ -392,6 +392,13 @@ Fernseher.
   (`acceptOlderPlaybackData`), außer die App folgt der Spurwahl des Servers.
   Beim Wechsel wartet ein Original auch nicht mehr auf die Antwort zum Stopp
   der alten Folge; ein Transcode schon, sonst beendet Plex den neuen mit.
+- **Nächste Folge vorab öffnen (alle Geräte mit eigenem mpv-Kern)**: Gleich nach
+  der Pause sagt `_openNextAhead` dem Player die Adresse der nächsten Folge
+  (`NextFilePlayer`, Befehl `open-ahead`, `custom/mpv-tv/folge-voraus.patch`). Er
+  öffnet sie, während die App noch Angaben holt, und gibt den Decoder der alten
+  frei. Nur wenn sie vorgelesen ist, als Original läuft und vom selben Server
+  kommt. Klappt der Wechsel nicht, nimmt `_closeNextAhead` es zurück. Im
+  Startbericht: „Nächste Datei vorab“.
 - **Player auf Vorrat (Fernseher, mpv)**: Derselbe `SparePlayer` startet mpv
   dort 0,4 s nach dem ersten Vorwärmen und nach jedem Video neu, ohne Generalprobe. Die
   Ansichten bleiben unsichtbar (`visibility: hidden` bei `initialize`), damit

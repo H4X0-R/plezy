@@ -46,6 +46,7 @@ library;
 // Player
 export '../models/audio_channel_limit.dart';
 export 'player/audio_rendering_mode.dart';
+export 'player/next_file_player.dart';
 export 'player/player.dart';
 export 'player/player_state.dart';
 export 'player/player_streams.dart';
