@@ -1,10 +1,11 @@
-# Eigener mpv-Kern für den Fernseher-Build
+# Eigener mpv-Kern für Fernseher und Handy
 
-`android/app/src/tv/jniLibs/*/libmpv.so` ist die libmpv aus
+`android/app/src/main/jniLibs/*/libmpv.so` ist die libmpv aus
 [edde746/mpv-build](https://github.com/edde746/mpv-build) (Commit
 `a788e5899c3ca14189d3dadbc3377becc0d0b590`, AAR siehe `aar.txt`) plus
 `bild-vor-ton.patch` und `untertitel-wechsel.patch`. Alles andere (FFmpeg, libplayer, libc++) kommt weiter aus
-dem AAR. Handy, Windows und Android-TV mit x86_64 behalten das Original.
+dem AAR. Android mit x86_64 behält das Original. Das Handy
+nutzt nur `untertitel-wechsel.patch`: `audio-open-async` bleibt dort auf `no`.
 
 ## Was `bild-vor-ton.patch` macht
 
@@ -56,7 +57,7 @@ Unter Linux mit NDK r29:
 3. `platforms/android/build.sh --arch armv7l mpv` und `--arch arm64 mpv`
    (ohne `-n` mit allen Abhängigkeiten).
 4. `llvm-strip --strip-unneeded` auf `prefix/<abi>/lib/libmpv.so`, Ergebnis nach
-   `android/app/src/tv/jniLibs/<abi>/`.
+   `android/app/src/main/jniLibs/<abi>/`.
 5. Den Namen des neuen AAR in `aar.txt` eintragen. Sonst schlägt
    `test/services/sound_opening_test.dart` fehl, denn alter Kern und neues AAR
    passen nicht sicher zusammen.

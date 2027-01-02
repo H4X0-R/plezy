@@ -515,8 +515,8 @@ Fernseher.
   an die Startzeiten („Start fehlgeschlagen“), samt Player-Protokoll.
 
 Derselbe Kern wechselt den Untertitel, ohne dass der Film steht: Er liest die neuen
-im Hintergrund nach, bis dahin fehlt kurz der Untertitel. Handy und PC haben den
-Original-Kern und laden beim Wechsel weiterhin kurz.
+im Hintergrund nach, bis dahin fehlt kurz der Untertitel. Das Handy hat denselben
+Kern. Der PC hat noch den Original-Kern und lädt beim Wechsel kurz.
 
 ## Besetzung unter der Zeitleiste
 

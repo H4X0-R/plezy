@@ -32,14 +32,14 @@ void main() {
     }
   });
 
-  test('the TV build has its own player core, made for the AAR in use', () {
+  test('the Android builds have their own player core, made for the AAR in use', () {
     final aar = File('custom/mpv-tv/aar.txt').readAsStringSync().trim();
     expect(File('mpv-build.lock.json').readAsStringSync(), contains(aar), reason: 'see custom/mpv-tv/LIESMICH.md');
     for (final abi in ['armeabi-v7a', 'arm64-v8a']) {
-      final core = String.fromCharCodes(File('android/app/src/tv/jniLibs/$abi/libmpv.so').readAsBytesSync());
+      final core = String.fromCharCodes(File('android/app/src/main/jniLibs/$abi/libmpv.so').readAsBytesSync());
       expect(core.contains(soundOpeningOption), isTrue, reason: abi);
       expect(core.contains(pictureLookaheadOption), isTrue, reason: abi);
-      expect(File('android/app/src/main/jniLibs/$abi/libmpv.so').existsSync(), isFalse, reason: 'not for the phone');
+      expect(core.contains('(in the background)'), isTrue, reason: abi);
     }
   });
 }
