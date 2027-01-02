@@ -1,13 +1,18 @@
 # Sammelt die Startzeiten der App: http://10.1.1.3:8098
 import html, os, re, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Lock
+from threading import Lock, Thread
 from urllib.parse import parse_qs, urlparse
 try:
     import trailer
 except Exception as e:  # Die Startzeiten gehen auch ohne.
     print("Trailer aus:", e, flush=True)
     trailer = None
+try:
+    import noten
+except Exception as e:
+    print("Noten aus:", e, flush=True)
+    noten = None
 
 DATA = os.environ.get("DATA", "/data")
 ALL = os.path.join(DATA, "startzeiten.txt")
@@ -104,6 +109,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if trailer and url.path.startswith("/trailer/"):
             return trailer.serve(self)
+        if noten and url.path == "/noten":
+            return self.reply(200, noten.pack(noten.read()), "application/json")
         query = parse_qs(url.query)
         device = query.get("geraet", [""])[0]
         device = device if device in ("tv", "phone", "windows") else ""
@@ -118,9 +125,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         size = int(self.headers.get("Content-Length") or 0)
-        if size > MAX_BYTES:
+        scores = noten and self.path == "/noten"
+        if size > (noten.MAX_BYTES if scores else MAX_BYTES):
             return self.reply(413, b"zu gross")
         body = self.rfile.read(size).decode("utf-8", "replace")
+        if scores:
+            try:
+                noten.add(body)
+            except (OSError, ValueError, RecursionError) as e:
+                print("Noten nicht übernommen:", type(e).__name__, flush=True)
+                return self.reply(400, b"keine Noten")
+            return self.reply(204)
         if self.path == "/start" and body.strip():
             device = self.headers.get("X-Plezy-Device", "app")
             save(device if device in ("tv", "phone", "windows") else "app", body)
@@ -135,5 +150,35 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+def sources():
+    found = {}
+    for name in "startzeiten.py", "trailer.py", "noten.py":
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), "rb") as f:
+                found[name] = f.read()
+        except OSError:
+            pass
+    return found
+
+def renew(mine):
+    """Endet, sobald eine neue Fassung daliegt. start.sh startet dann die neue,
+    der Container bleibt an."""
+    before = mine
+    while True:
+        time.sleep(10)
+        now = sources()
+        if now == mine or now != before or not now.keys() >= mine.keys():
+            before = now
+            continue
+        try:
+            for name, text in now.items():
+                compile(text, name, "exec")
+        except (SyntaxError, ValueError) as e:
+            print("Neue Fassung nicht brauchbar, die alte läuft weiter:", repr(e), flush=True)
+            mine = now
+            continue
+        os._exit(0)
+
+Thread(target=renew, args=(sources(),), daemon=True).start()
 print("Startzeiten auf Port", PORT, "nach", ALL, flush=True)
 ThreadingHTTPServer(("", PORT), Handler).serve_forever()

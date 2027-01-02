@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -33,7 +34,12 @@ void main() {
         asked.add(request.url);
         if (broken) return http.Response('', 500);
         final path = request.url.path;
-        final rows = path.contains('/50/children')
+        final rows = path.contains('/40/grandchildren')
+            ? [
+                for (final (id, season) in [('1', '51'), ('2', '51'), ('3', '52'), ('9', '53')])
+                  {'ratingKey': id, 'type': 'episode', 'title': id, 'parentRatingKey': season},
+              ]
+            : path.contains('/50/children')
             ? [
                 for (final id in ['2', '3', '9']) {'ratingKey': id, 'type': 'episode', 'title': id},
               ]
@@ -160,4 +166,192 @@ void main() {
     expect(asked, hasLength(1));
     expect(scores.scoreOf(episode, client)?.label, '7.0');
   });
+
+  test('all seasons of a show are looked up with one list of its episodes', () async {
+    final scores = CoverScores.forTesting(directory: directory);
+    MediaItem season(String id) => testMediaItem(id: id, serverId: 's', kind: MediaKind.season, parentId: '40');
+    for (final id in ['51', '52', '53']) {
+      scores.scoreOf(season(id), client);
+    }
+    await scores.run();
+    expect(scores.scoreOf(season('51'), client)?.label, '5.5');
+    expect(scores.scoreOf(season('52'), client)?.label, '7.0');
+    expect(scores.scoreOf(season('53'), client), isNull, reason: 'its episode has no rating');
+    expect(asked.where((url) => url.path.contains('/40/grandchildren')), hasLength(1));
+    expect(asked.where((url) => url.path.contains('/children')), isEmpty);
+  });
+
+  group('shared over the home server', () {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+    test('what another device looked up is there without asking Plex', () async {
+      final shared = _Shared({
+        's:1': [64, 64, now, 0],
+        's:50': [71, 71, now, 3],
+      });
+      final scores = CoverScores.forTesting(directory: directory, shared: shared);
+      await scores.load();
+      expect(scores.scoreOf(film('1'), client)?.label, '6.4');
+      final season = testMediaItem(id: '50', serverId: 's', kind: MediaKind.season, childCount: 3);
+      expect(scores.scoreOf(season, client)?.label, '7.1');
+      await scores.run();
+      expect(asked, isEmpty);
+
+      final next = CoverScores.forTesting(directory: directory);
+      await next.load();
+      expect(next.scoreOf(film('1'), null)?.label, '6.4', reason: 'kept here as well, for the way');
+    });
+
+    test('what was looked up here goes there, also from before', () async {
+      final before = CoverScores.forTesting(directory: directory);
+      before.scoreOf(film('1'), client);
+      await before.run();
+
+      final shared = _Shared({
+        's:2': [99, 99, now - 100, 0],
+      });
+      final scores = CoverScores.forTesting(directory: directory, shared: shared);
+      await scores.load();
+      await pumpEventQueue();
+      expect(shared.sent.keys, ['s:1']);
+      expect(shared.sent['s:1']!.take(2), [50, 50]);
+
+      scores.scoreOf(film('3'), client);
+      await scores.run();
+      await pumpEventQueue();
+      expect(shared.sent.keys, containsAll(['s:1', 's:3']));
+    });
+
+    test('out of reach, the device looks everything up itself', () async {
+      final shared = _Shared({}, reachable: false);
+      final scores = CoverScores.forTesting(directory: directory, shared: shared);
+      final season = testMediaItem(id: '50', serverId: 's', kind: MediaKind.season, childCount: 3);
+      scores
+        ..scoreOf(film('1'), client)
+        ..scoreOf(season, client);
+      await scores.run();
+      await pumpEventQueue();
+      expect(scores.scoreOf(film('1'), client)?.label, '5.0');
+      expect(scores.scoreOf(season, client)?.label, '6.5');
+      expect(shared.sent, isEmpty);
+      asked.clear();
+      await scores.goRound();
+      expect(asked, isEmpty, reason: 'no round through the libraries on the way');
+    });
+
+    test('a home server that hangs holds nothing up for long', () async {
+      final shared = _Shared({}, hangs: true);
+      final scores = CoverScores.forTesting(directory: directory, shared: shared);
+      scores.scoreOf(film('1'), client);
+      final watch = Stopwatch()..start();
+      await scores.run();
+      expect(watch.elapsedMilliseconds, lessThan(3000));
+      expect(scores.scoreOf(film('1'), client)?.label, '5.0');
+    });
+
+    test('no round while another device did one lately, or on mobile data', () async {
+      final scores = CoverScores.forTesting(
+        directory: directory,
+        shared: _Shared({}, roundAt: now - 60),
+      );
+      scores.scoreOf(film('1'), client);
+      await scores.goRound();
+      expect(asked, isEmpty);
+
+      final mobile = CoverScores.forTesting(directory: directory, shared: _Shared({}))..onMobileData = true;
+      mobile.scoreOf(film('1'), client);
+      await mobile.goRound();
+      expect(asked, isEmpty);
+    });
+
+    test('the round finds the scores of everything and says so', () async {
+      final libraries = testPlexClient(
+        serverId: ServerId('s'),
+        handler: (request) async {
+          asked.add(request.url);
+          final path = request.url.path;
+          final type = request.url.queryParameters['type'];
+          Map<String, Object> row(String id, String type, {String? parent}) => {
+            'ratingKey': id,
+            'type': type,
+            'title': id,
+            'parentRatingKey': ?parent,
+          };
+          final container = path.endsWith('/library/sections')
+              ? {
+                  'Directory': [
+                    {'key': '1', 'type': 'movie', 'title': 'Films'},
+                    {'key': '2', 'type': 'show', 'title': 'Shows'},
+                  ],
+                }
+              : {
+                  'Metadata': path.endsWith('/collections')
+                      ? const []
+                      : path.contains('/sections/1/')
+                      ? [row('1', 'movie')]
+                      : path.contains('/sections/2/')
+                      ? switch (type) {
+                          '2' => [row('2', 'show')],
+                          '3' => [row('51', 'season', parent: '2')],
+                          _ => [row('3', 'episode', parent: '51'), row('4', 'episode', parent: '51')],
+                        }
+                      : [
+                          for (final id in path.split('/').last.split(','))
+                            {
+                              ...row(id, 'movie'),
+                              'Rating': [
+                                {'image': 'imdb://image.rating', 'type': 'audience', 'value': 4.0 + int.parse(id)},
+                              ],
+                            },
+                        ],
+                };
+          final size = (container['Metadata'] ?? container['Directory'])!.length;
+          return http.Response(
+            jsonEncode({
+              'MediaContainer': {'size': size, 'totalSize': size, ...container},
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        },
+      );
+      final shared = _Shared({
+        's:1': [88, 88, now, 0],
+      });
+      final scores = CoverScores.forTesting(directory: directory, shared: shared);
+      scores.scoreOf(testMediaItem(id: '2', serverId: 's', kind: MediaKind.show), libraries);
+      await scores.goRound();
+      expect(shared.sent.map((key, row) => MapEntry(key, row.first)), {'s:2': 60, 's:3': 70, 's:4': 80, 's:51': 75});
+      expect(shared.roundSent, closeTo(now, 60));
+      expect(asked.where((url) => url.path.endsWith('/1')), isEmpty, reason: 'known already');
+
+      asked.clear();
+      await scores.goRound();
+      expect(asked, isEmpty, reason: 'once a day');
+    });
+  });
+}
+
+class _Shared implements SharedCoverScores {
+  _Shared(this.scores, {this.roundAt = 0, this.reachable = true, this.hangs = false});
+
+  final Map<String, List<int>> scores;
+  final int roundAt;
+  final bool reachable;
+  final bool hangs;
+  final Map<String, List<int>> sent = {};
+  int? roundSent;
+
+  @override
+  Future<({Map<String, dynamic> scores, int roundAt})> read() async {
+    if (hangs) return Completer<({Map<String, dynamic> scores, int roundAt})>().future;
+    if (!reachable) throw const SocketException('unreachable');
+    return (scores: jsonDecode(jsonEncode(scores)) as Map<String, dynamic>, roundAt: roundAt);
+  }
+
+  @override
+  Future<void> send(Map<String, List<int>> scores, {int? roundAt}) async {
+    sent.addAll(scores);
+    roundSent = roundAt ?? roundSent;
+  }
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -13,7 +14,9 @@ import '../media/media_server_client.dart';
 import '../utils/app_logger.dart';
 import '../utils/cover_score.dart';
 import 'content_changes.dart';
+import 'custom_updater.dart';
 import 'plex_client.dart';
+import 'start_report_upload.dart';
 import 'sub_collections.dart';
 
 /// What stands on a cover: one score, or the lowest and the highest of a
@@ -45,24 +48,28 @@ class CoverScore {
 /// film itself. So the films on screen are asked for together, in the
 /// background and after everything else, and the scores are kept on the device.
 /// From then on they are there at once and only looked up again now and then.
+///
+/// The devices share them over the home server: what one looked up, all others
+/// read at their start. Once a day one of them goes through all libraries, so
+/// that new titles have theirs before anybody sees them.
 class CoverScores {
-  CoverScores._() {
+  CoverScores._() : _shared = customBuildNumber > 0 ? const SharedCoverScores() : null {
     ContentChanges.instance.addListener(() => _contentChanged = _now());
   }
 
   @visibleForTesting
-  CoverScores.forTesting({this.directory});
+  CoverScores.forTesting({this.directory, this._shared});
 
   static final CoverScores instance = CoverScores._();
 
   static const _fileName = 'cover_scores.json';
   static const _filmsAtOnce = 40;
-  static const _maxEntries = 8000;
+  static const _maxEntries = 20000;
   static const _lasts = Duration(days: 7);
 
   /// Something without a rating may get one soon.
   static const _noneLasts = Duration(days: 1);
-  static const _tryAgain = Duration(minutes: 10);
+  static const _tryAgain = Duration(minutes: 1);
 
   /// Scrolling asks for many covers; they are fetched once it slows down.
   static const _rest = Duration(milliseconds: 250);
@@ -72,6 +79,40 @@ class CoverScores {
 
   /// So long a starting video has the line for itself.
   static const _videoFirst = Duration(seconds: 20);
+
+  /// How often the shared ones are read while the app is open.
+  static const _sharedLasts = Duration(minutes: 30);
+
+  /// Nothing on screen waits longer than that for the home server.
+  static const _sharedPatience = Duration(milliseconds: 1200);
+
+  /// How old the last round through all libraries may be. A TV has better
+  /// things to do and leaves it to the others for a while.
+  static const _roundEvery = Duration(days: 1);
+  static const _roundOnTvEvery = Duration(days: 3);
+
+  /// So long after the first cover the round starts.
+  static const _roundRest = Duration(seconds: 20);
+  static const _roundPage = 500;
+  static const _roundPause = Duration(milliseconds: 100);
+
+  /// Null where there is no home server.
+  final SharedCoverScores? _shared;
+
+  /// Whether the device pays for its data; then there is no round.
+  bool onMobileData = false;
+
+  /// Looked up here and not with the home server yet.
+  final Set<String> _unsent = {};
+  Future<void>? _readingShared;
+  DateTime? _sharedAt;
+
+  /// When all libraries were last gone through, in seconds; null while the
+  /// home server is out of reach.
+  int? _roundAt;
+  Timer? _roundTimer;
+  DateTime? _roundTriedAt;
+  final Map<String, PlexClient> _clients = {};
 
   /// Where the scores are kept; the folder of the app unless given.
   Directory? directory;
@@ -86,10 +127,18 @@ class CoverScores {
   Future<void>? _loading;
   bool _loaded = false;
   Timer? _timer;
+  Timer? _retry;
   bool _running = false;
   bool _ranOnce = false;
   DateTime? _holdUntil;
   int _contentChanged = 0;
+
+  /// Reads what is known, here and at the home server, so that the scores are
+  /// there together with the first covers.
+  Future<void> load() async {
+    await _load();
+    await _readShared();
+  }
 
   static int _now() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
@@ -116,6 +165,7 @@ class CoverScores {
     final entry = _entries[key];
     final failedAt = _failed[key];
     final failed = failedAt != null && DateTime.now().difference(failedAt) < _tryAgain;
+    if (client is PlexClient) _planRound(client);
     if (client != null && !failed && !_asking.contains(key) && (!_loaded || _isOld(entry, item))) {
       // Asked for last, fetched first: that is what is on screen.
       final covers = _wishes.remove(key)?.covers ?? {};
@@ -162,6 +212,7 @@ class CoverScores {
   void videoStarts() => _holdUntil = DateTime.now().add(_videoFirst);
 
   void _schedule() {
+    unawaited(_load());
     if (_running) return;
     _timer?.cancel();
     _timer = Timer(_ranOnce ? _rest : _firstRest, () => unawaited(run()));
@@ -176,9 +227,9 @@ class CoverScores {
     var found = false;
     try {
       await _load();
+      await _readShared().timeout(_sharedPatience, onTimeout: () {});
       while (_wishes.isNotEmpty) {
-        final wait = _holdUntil?.difference(DateTime.now());
-        if (wait != null && !wait.isNegative) await Future<void>.delayed(wait);
+        await _videoStarted();
         _wishes.removeWhere((key, wish) => !_isOld(_entries[key], wish.item));
         final next = _next();
         if (next.isEmpty) break;
@@ -189,7 +240,7 @@ class CoverScores {
           if (next.first.item.kind == MediaKind.collection) {
             await _askCollection(next.first);
           } else if (next.first.item.kind == MediaKind.season) {
-            await _askSeason(next.first);
+            await _askSeasons(next);
           } else {
             await _askFilms(next.first.client as PlexClient, [for (final wish in next) wish.item]);
           }
@@ -197,9 +248,14 @@ class CoverScores {
         } catch (e) {
           appLogger.d('Cover scores not loaded', error: e);
           final now = DateTime.now();
-          for (final key in keys) {
-            _failed[key] = now;
+          for (final wish in next) {
+            if (_isOld(_entries[wish.item.globalKey], wish.item)) _failed[wish.item.globalKey] = now;
           }
+          // What is still on screen asks again by itself.
+          _retry ??= Timer(_tryAgain, () {
+            _retry = null;
+            revision.value++;
+          });
         } finally {
           _asking.removeAll(keys);
         }
@@ -208,15 +264,187 @@ class CoverScores {
     } finally {
       _running = false;
     }
-    if (found) await _save();
+    if (found) {
+      await _save();
+      unawaited(_send());
+    }
   }
 
-  /// The films and episodes on screen in one go, then seasons and collections
-  /// one by one.
+  Future<void> _videoStarted() async {
+    final wait = _holdUntil?.difference(DateTime.now());
+    if (wait != null && !wait.isNegative) await Future<void>.delayed(wait);
+  }
+
+  /// Takes over what others looked up later than this device.
+  Future<void> _readShared() {
+    final shared = _shared;
+    final at = _sharedAt;
+    if (shared == null || (at != null && DateTime.now().difference(at) < _sharedLasts)) return Future.value();
+    return _readingShared ??= () async {
+      try {
+        final all = await shared.read();
+        await _load();
+        var news = 0;
+        for (final MapEntry(:key, :value) in all.scores.entries) {
+          final entry = _Entry.fromJson(value);
+          final mine = _entries[key];
+          if (entry == null || (mine != null && mine.at >= entry.at)) continue;
+          _entries[key] = entry;
+          news++;
+        }
+        // What is known here and not there yet is of use to the others.
+        for (final MapEntry(:key, :value) in _entries.entries) {
+          final theirs = _Entry.fromJson(all.scores[key]);
+          if (theirs == null || theirs.at < value.at) _unsent.add(key);
+        }
+        _roundAt = all.roundAt;
+        unawaited(_send());
+        if (news > 0) {
+          revision.value++;
+          await _save();
+        }
+      } catch (e) {
+        _roundAt = null;
+        appLogger.d('Shared cover scores not read: $e');
+      } finally {
+        _sharedAt = DateTime.now();
+        _readingShared = null;
+      }
+    }();
+  }
+
+  Future<void> _send({int? roundAt}) async {
+    final shared = _shared;
+    if (shared == null || _roundAt == null || (_unsent.isEmpty && roundAt == null)) return;
+    final keys = _unsent.toList();
+    _unsent.clear();
+    try {
+      await shared.send({for (final key in keys) key: ?_entries[key]?.toJson()}, roundAt: roundAt);
+      if (roundAt != null) _roundAt = roundAt;
+    } catch (e) {
+      _unsent.addAll(keys);
+      appLogger.d('Cover scores not shared: $e');
+    }
+  }
+
+  void _planRound(PlexClient client) {
+    if (_shared == null) return;
+    _clients['${client.serverId}'] = client;
+    final tried = _roundTriedAt;
+    if (_roundTimer != null || (tried != null && DateTime.now().difference(tried) < _sharedLasts)) return;
+    _roundTimer = Timer(_roundRest, () async {
+      try {
+        await goRound();
+      } catch (e) {
+        appLogger.d('Cover scores: not all libraries gone through', error: e);
+      } finally {
+        _roundTriedAt = DateTime.now();
+        _roundTimer = null;
+      }
+    });
+  }
+
+  /// Looks up whatever in the libraries has no score yet or an old one, unless
+  /// a device did that lately.
+  @visibleForTesting
+  Future<void> goRound() async {
+    await load();
+    final last = _roundAt;
+    if (last == null || onMobileData) return;
+    final every = customFlavor == 'tv' ? _roundOnTvEvery : _roundEvery;
+    final begin = _now();
+    if (begin - last < every.inSeconds) return;
+
+    for (final client in _clients.values.toList()) {
+      await _goThrough(client);
+    }
+    await _send(roundAt: begin);
+  }
+
+  Future<void> _goThrough(PlexClient client) async {
+    for (final library in await client.fetchLibraries()) {
+      if (library.kind != MediaKind.movie && library.kind != MediaKind.show) continue;
+      if (library.kind == MediaKind.movie) {
+        await _lookUp(client, await _all(client, library.id, type: 1));
+      } else {
+        await _lookUp(client, await _all(client, library.id, type: 2));
+        final episodes = await _all(client, library.id, type: 4);
+        await _lookUp(client, episodes);
+        final bySeason = <String, List<MediaItem>>{};
+        for (final episode in episodes) {
+          if (episode.parentId case final season?) (bySeason[season] ??= []).add(episode);
+        }
+        for (final season in await _all(client, library.id, type: 3)) {
+          if (_isOld(_entries[season.globalKey], season)) {
+            _rememberSeason(season, _known(bySeason[season.id] ?? const []));
+          }
+        }
+      }
+      for (final collection in (await SubCollectionIndex.forLibrary(client, library.id)).all) {
+        if (!_isOld(_entries[collection.globalKey], collection)) continue;
+        await _videoStarted();
+        await _askCollection(_Wish(collection, client, {}));
+      }
+      revision.value++;
+      await _save();
+      await _send();
+    }
+  }
+
+  /// Everything of a [type] in a library, with little more than its number.
+  Future<List<MediaItem>> _all(PlexClient client, String libraryId, {required int type}) async {
+    final all = <MediaItem>[];
+    while (true) {
+      await _videoStarted();
+      final page = await client.fetchLibraryPage(
+        libraryId,
+        start: all.length,
+        size: _roundPage,
+        filters: {
+          'type': '$type',
+          'excludeElements':
+              'Media,Image,Role,Director,Writer,Producer,Genre,Country,Guid,Collection,Label,Field,UltraBlurColors',
+          'excludeFields': 'summary,tagline',
+        },
+      );
+      all.addAll(page.items);
+      if (page.items.isEmpty || all.length >= page.totalSize) return all;
+      await Future<void>.delayed(_roundPause);
+    }
+  }
+
+  Future<void> _lookUp(PlexClient client, List<MediaItem> items) async {
+    final unknown = [
+      for (final item in items)
+        if (_isOld(_entries[item.globalKey], item)) item,
+    ];
+    for (var i = 0; i < unknown.length; i += _filmsAtOnce) {
+      await _videoStarted();
+      await _askFilms(client, unknown.skip(i).take(_filmsAtOnce).toList());
+      await Future<void>.delayed(_roundPause);
+    }
+  }
+
+  /// The films and episodes on screen in one go, then the seasons of a show and
+  /// the collections one by one.
   List<_Wish> _next() {
     final wishes = _wishes.values.toList().reversed;
     final film = wishes.where((wish) => !_isGroup(wish.item)).firstOrNull;
-    if (film == null) return wishes.take(1).toList();
+    if (film == null) {
+      final first = wishes.firstOrNull;
+      if (first == null) return const [];
+      final show = first.item.parentId;
+      if (first.item.kind != MediaKind.season || show == null) return [first];
+      // All seasons of the show, in their order.
+      return _wishes.values
+          .where(
+            (wish) =>
+                wish.item.kind == MediaKind.season &&
+                wish.item.parentId == show &&
+                identical(wish.client, first.client),
+          )
+          .toList();
+    }
     return wishes
         .where((wish) => !_isGroup(wish.item) && identical(wish.client, film.client))
         .take(_filmsAtOnce)
@@ -261,13 +489,28 @@ class CoverScores {
     _remember(wish.item, CoverScore(low, high));
   }
 
-  /// The average of the episodes in it.
-  Future<void> _askSeason(_Wish wish) async {
-    final children = await wish.client.fetchChildren(wish.item.id);
-    final scores = await _scoresOf(wish.client, children.where((item) => item.kind == MediaKind.episode));
-    if (scores.isEmpty) return _remember(wish.item, null);
+  /// The average of the episodes in each. Every season shows its score as soon
+  /// as it is there.
+  Future<void> _askSeasons(List<_Wish> wishes) async {
+    final client = wishes.first.client;
+    final show = wishes.first.item.parentId;
+    final all = wishes.length > 1 && show != null && client is PlexClient
+        ? await client.fetchEpisodesInShort(show)
+        : null;
+    for (final wish in wishes) {
+      await _videoStarted();
+      final episodes = all == null || all.isEmpty
+          ? (await client.fetchChildren(wish.item.id)).where((item) => item.kind == MediaKind.episode)
+          : all.where((episode) => episode.parentId == wish.item.id);
+      _rememberSeason(wish.item, await _scoresOf(client, episodes));
+      revision.value++;
+    }
+  }
+
+  void _rememberSeason(MediaItem season, List<CoverScore> scores) {
+    if (scores.isEmpty) return _remember(season, null);
     final sum = scores.fold(0, (sum, score) => sum + score.low);
-    _remember(wish.item, CoverScore.of(sum / scores.length / 10));
+    _remember(season, CoverScore.of(sum / scores.length / 10));
   }
 
   /// The scores of those [items] that have one, looked up where not known.
@@ -280,13 +523,16 @@ class CoverScores {
     for (var i = 0; i < unknown.length; i += _filmsAtOnce) {
       await _askFilms(client, unknown.skip(i).take(_filmsAtOnce).toList());
     }
-    return [for (final item in items) ?_entries[item.globalKey]?.score];
+    return _known(items);
   }
+
+  List<CoverScore> _known(Iterable<MediaItem> items) => [for (final item in items) ?_entries[item.globalKey]?.score];
 
   void _remember(MediaItem item, CoverScore? score) {
     final count = _isGroup(item) ? _countOf(item) : 0;
     _failed.remove(item.globalKey);
     _entries[item.globalKey] = _Entry(score, _now(), count);
+    _unsent.add(item.globalKey);
   }
 
   Future<File> _file() async => File(p.join((directory ?? await getApplicationSupportDirectory()).path, _fileName));
@@ -295,7 +541,9 @@ class CoverScores {
     try {
       final file = await _file();
       if (await file.exists()) {
-        final json = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+        final text = await file.readAsString();
+        // A long list would hold up the pictures.
+        final json = text.length < 50000 ? jsonDecode(text) as Map<String, dynamic> : await _decode(text);
         _entries = {for (final MapEntry(:key, :value) in json.entries) key: ?_Entry.fromJson(value), ..._entries};
       }
     } catch (e) {
@@ -318,6 +566,49 @@ class CoverScores {
       await fresh.rename(file.path);
     } catch (e) {
       appLogger.d('Cover scores not kept', error: e);
+    }
+  }
+}
+
+Future<Map<String, dynamic>> _decode(String text) =>
+    Isolate.run(() => jsonDecode(text) as Map<String, dynamic>, debugName: 'cover scores');
+
+/// Custom fork: the scores all devices share, kept by the container in
+/// `custom/server`. Numbers of Plex and scores, no titles.
+class SharedCoverScores {
+  const SharedCoverScores();
+
+  static const _patience = Duration(seconds: 2);
+
+  /// Throws when the home server is out of reach or does not keep scores yet.
+  Future<({Map<String, dynamic> scores, int roundAt})> read() async {
+    final client = HttpClient()..connectionTimeout = _patience;
+    try {
+      final request = await client.getUrl(Uri.parse('${StartReportUpload.address}/noten'));
+      final response = await request.close().timeout(_patience);
+      if (response.statusCode != 200) throw HttpException('${response.statusCode}');
+      final text = await response.transform(utf8.decoder).join().timeout(const Duration(seconds: 10));
+      final json = await _decode(text);
+      return (scores: json['noten'] as Map<String, dynamic>, roundAt: json['runde'] as int);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// [roundAt] says that all libraries were gone through then.
+  Future<void> send(Map<String, List<int>> scores, {int? roundAt}) async {
+    final client = HttpClient()..connectionTimeout = _patience;
+    try {
+      final body = utf8.encode(jsonEncode({'noten': scores, 'runde': ?roundAt}));
+      final request = await client.postUrl(Uri.parse('${StartReportUpload.address}/noten'));
+      request
+        ..contentLength = body.length
+        ..add(body);
+      final response = await request.close().timeout(const Duration(seconds: 10));
+      await response.drain<void>();
+      if (response.statusCode >= 300) throw HttpException('${response.statusCode}');
+    } finally {
+      client.close(force: true);
     }
   }
 }

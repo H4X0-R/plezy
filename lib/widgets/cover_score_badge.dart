@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:provider/provider.dart';
 
 import '../media/media_item.dart';
 import '../media/media_kind.dart';
 import '../media/media_server_client.dart';
+import '../providers/offline_mode_provider.dart';
 import '../services/cover_scores.dart';
 import '../services/found_backgrounds.dart';
 import '../utils/provider_extensions.dart';
@@ -57,7 +59,10 @@ class _CoverScoreBuilderState extends State<CoverScoreBuilder> {
 
   MediaServerClient? get _client => context.getMediaClientForItemOrNull(widget.item, isOffline: widget.isOffline);
 
-  CoverScore? _look() => CoverScores.instance.scoreOf(widget.item, _client, cover: this);
+  CoverScore? _look() {
+    CoverScores.instance.onMobileData = context.read<OfflineModeProvider?>()?.isCellularOnly ?? false;
+    return CoverScores.instance.scoreOf(widget.item, _client, cover: this);
+  }
 
   void _prepareBackground() => FoundBackgrounds.instance.prepare(widget.item, _client);
 

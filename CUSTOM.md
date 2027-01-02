@@ -60,7 +60,9 @@ Untersammlungen („★ 4.2–7.8“). Auf der Detailseite steht sie vor den and
 Bewertungen, oben auf der Startseite statt der einzelnen Bewertung.
 
 - **Staffeln** haben bei Plex keine Bewertung: Dort steht der Durchschnitt der
-  Folgen, die eine haben. Auf der Serienseite auch hinter dem Namen der Staffel.
+  Folgen, die eine haben. Auf der Serienseite steht sie hinter dem Namen der
+  Staffel. Alle Staffeln einer Serie kommen aus einer Folgenliste
+  (`fetchEpisodesInShort`), nicht eine nach der anderen.
 - **Formel** (`lib/utils/cover_score.dart`): IMDb 40 % (unverändert),
   Popcornmeter 25 % (3 + 0,55 × Wert), TMDB 20 % (Wert − 0,5), Kritiker 15 %
   (3,5 + 0,5 × Wert). Fehlt eine Quelle, teilen sich die anderen ihren Anteil.
@@ -68,6 +70,15 @@ Bewertungen, oben auf der Startseite statt der einzelnen Bewertung.
   ein bis zwei Bewertungen. Die sichtbaren Titel werden deshalb gebündelt (40
   je Anfrage) im Hintergrund nachgefragt, nie während ein Video startet. Die
   Noten liegen in `cover_scores.json` und gelten 7 Tage.
+- **Gemeinsam für alle Geräte** (`custom/server/noten.py`, Port 8098,
+  `/noten`): Beim Öffnen liest die App die eigenen Noten und die vom Heimserver,
+  beides vor dem ersten Cover. Was ein Gerät abfragt, legt es dort ab. Einmal am
+  Tag geht eines im Hintergrund alle Bibliotheken durch (`goRound`), damit auch
+  Neues seine Note hat, bevor es jemand sieht; der Fernseher nur, wenn es 3 Tage
+  kein anderes getan hat, unterwegs keines. Gespeichert werden nur Nummern und
+  Noten. Ohne Heimserver fragt jedes Gerät wie bisher selbst; darauf wartet es
+  höchstens 1,2 s. Hat Plex nicht geantwortet, versucht es die App nach 1 min
+  wieder.
 - **Aussehen** (`lib/widgets/cover_pill.dart`): dunkle Pille mit grauem Rand,
   auch für den Gesehen-Haken und die Zahl der ungesehenen Folgen oben rechts.
 

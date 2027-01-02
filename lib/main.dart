@@ -35,6 +35,7 @@ import 'screens/auth_screen.dart';
 import 'screens/profile/pin_entry_dialog.dart';
 import 'screens/profile/profile_switch_screen.dart';
 import 'services/custom_updater.dart';
+import 'services/cover_scores.dart';
 import 'services/found_backgrounds.dart';
 import 'services/storage_service.dart';
 import 'services/assistive_technology_service.dart';
@@ -188,7 +189,10 @@ void _bootstrapApp() {
   // Off the critical path: the version label only decorates a diagnostic.
   unawaited(_primeDiagnosticsVersion());
   // Custom fork: there for the first picture.
-  if (customBuildNumber > 0) unawaited(FoundBackgrounds.instance.load());
+  if (customBuildNumber > 0) {
+    unawaited(FoundBackgrounds.instance.load());
+    unawaited(CoverScores.instance.load());
+  }
 
   AndroidExitDiagnostics.markStartupPhase(AndroidStartupPhase.runApp);
   runApp(

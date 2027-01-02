@@ -3801,6 +3801,28 @@ class PlexClient
     };
   }
 
+  /// Custom fork: all episodes of a show with little more than their numbers, in
+  /// one request instead of one for each season.
+  Future<List<MediaItem>> fetchEpisodesInShort(String showId) async {
+    const size = 1000;
+    final episodes = <MediaItem>[];
+    while (true) {
+      final response = await _http.get(
+        '/library/metadata/$showId/grandchildren',
+        queryParameters: {
+          'X-Plex-Container-Start': episodes.length,
+          'X-Plex-Container-Size': size,
+          'excludeElements':
+              'Media,Image,Role,Director,Writer,Producer,Genre,Country,Guid,Collection,Label,Field,Chapter,Marker,UltraBlurColors',
+          'excludeFields': 'summary,tagline',
+        },
+      );
+      final page = _extractMetadataList(response);
+      episodes.addAll(page.map(PlexMappers.mediaItem));
+      if (page.length < size) return episodes;
+    }
+  }
+
   @override
   Future<List<MediaItem>> fetchAlbumTracks(String albumId) => fetchChildren(albumId);
 
