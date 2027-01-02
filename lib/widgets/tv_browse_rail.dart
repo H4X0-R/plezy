@@ -170,6 +170,7 @@ class TvBrowseRailLayout {
     double tallPosterScale = 1.0,
     double widePosterScale = 1.0,
     bool hasLeading = false,
+    int? gridColumns,
   }) {
     final focusExtra = FocusTheme.focusBorderWidth * 2 * scale;
     final railEdgePadding = focusExtra + (12 * scale);
@@ -199,7 +200,9 @@ class TvBrowseRailLayout {
       horizontalPadding: railEdgePadding * 2,
       itemGap: itemGap,
     );
-    final cardWidth = baseCardWidth * (useWideLayout ? widePosterScale : tallPosterScale);
+    final cardWidth = gridColumns != null
+        ? (_gridWidth(availableWidth, scale) + itemGap) / gridColumns - itemGap
+        : baseCardWidth * (useWideLayout ? widePosterScale : tallPosterScale);
     final posterWidth = fullCardLayout ? cardWidth : cardWidth - (6 * scale);
     final posterHeight = (isPersonHub || isSquareHub)
         ? posterWidth
@@ -222,6 +225,43 @@ class TvBrowseRailLayout {
       containerHeight: containerHeight,
       height: height,
     );
+  }
+
+  /// Custom fork: where the first card of a row stands on screen.
+  static double firstCardLeftForScale(double scale) =>
+      horizontalInsetForScale(scale) -
+      railInteractionExpansionForScale(scale) +
+      FocusTheme.focusBorderWidth * 2 * scale +
+      (12 * scale);
+
+  /// Custom fork: what the cards of a grid share, with the same margin on both
+  /// sides of the screen.
+  static double _gridWidth(double availableWidth, double scale) =>
+      availableWidth + horizontalInsetForScale(scale) - (2 * firstCardLeftForScale(scale));
+
+  /// Custom fork: how many episodes stand side by side in a grid, as close as
+  /// possible to the size they have in a rail.
+  static int episodeGridColumns({
+    required Size size,
+    required int density,
+    required bool fullCardLayout,
+    required GridSpacing gridSpacing,
+    double widePosterScale = 1.0,
+  }) {
+    final scale = scaleForSize(size);
+    final availableWidth = size.width - horizontalInsetForScale(scale);
+    final itemGap = fullCardLayout ? fullCardItemGapForScale(scale) : gridSpacing.gridGap * scale;
+    final cardWidth =
+        cardWidthFor(
+          availableWidth: availableWidth,
+          density: density,
+          useWideLayout: true,
+          scale: scale,
+          horizontalPadding: (FocusTheme.focusBorderWidth * 2 * scale + (12 * scale)) * 2,
+          itemGap: itemGap,
+        ) *
+        widePosterScale;
+    return math.max(2, ((_gridWidth(availableWidth, scale) + itemGap) / (cardWidth + itemGap)).round());
   }
 
   static double maxActiveRailHeight({
@@ -377,6 +417,20 @@ class TvBrowseRail extends StatefulWidget {
   /// gains or loses its leading slot.
   final MediaItem? Function(MediaHub hub)? leadingItemForHub;
 
+  /// Custom fork: makes a hub one row of a grid with that many cards side by
+  /// side. UP and DOWN keep the column between such rows.
+  final int? Function(MediaHub hub)? gridColumnsForHub;
+
+  /// Custom fork: hubs without the line with their title.
+  final bool Function(MediaHub hub)? hidesTitle;
+
+  /// Custom fork: the height of the whole rail. It is laid out like that from
+  /// the start; the screen shows only [restingHeight] of it until the user goes
+  /// below the first row, which [onLifted] tells.
+  final double? height;
+  final double? restingHeight;
+  final ValueChanged<bool>? onLifted;
+
   /// Invoked when the user activates a hub's trailing retry tile.
   final void Function(MediaHub hub)? onRetryHub;
   final void Function(MediaHub hub, int index)? onActiveHubChanged;
@@ -417,6 +471,11 @@ class TvBrowseRail extends StatefulWidget {
     this.loadMoreItems,
     this.trailingForHub,
     this.leadingItemForHub,
+    this.gridColumnsForHub,
+    this.hidesTitle,
+    this.height,
+    this.restingHeight,
+    this.onLifted,
     this.onRetryHub,
     this.onActiveHubChanged,
     this.onNavigateUp,
@@ -477,6 +536,12 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
   List<double> _sectionOffsets = const [];
   List<double> _sectionHeights = const [];
   double _sectionMaxScrollExtent = 0;
+
+  /// Custom fork: how far the lifted rail scrolls, which has more than one row
+  /// on screen and leaves no gap below the last one.
+  double _liftedMaxScrollExtent = 0;
+
+  double get _maxSectionScroll => _lifted ? _liftedMaxScrollExtent : _sectionMaxScrollExtent;
   final _selectLongPress = DpadSelectLongPressController();
   bool _hasUserInteracted = false;
   bool _hasUserChangedHub = false;
@@ -492,6 +557,21 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
   /// replacement yet; the next refresh still follows it (see [followFocus]).
   /// Cleared once the user moves or acts on the selection.
   MediaItem? _displacedFocusItem;
+
+  /// Custom fork: see [TvBrowseRail.restingHeight].
+  bool _lifted = false;
+
+  bool get _canLift => widget.restingHeight != null;
+
+  void _setLifted(bool value) {
+    if (!_canLift || _lifted == value) return;
+    _lifted = value;
+    widget.onLifted?.call(value);
+  }
+
+  bool _isGridHub(MediaHub? hub) => hub != null && widget.gridColumnsForHub?.call(hub) != null;
+
+  bool _isGridHubAt(int index) => index >= 0 && index < widget.hubs.length && _isGridHub(widget.hubs[index]);
 
   MediaHub? get _activeHub => widget.hubs.isEmpty ? null : widget.hubs[_hubIndex.clamp(0, widget.hubs.length - 1)];
 
@@ -571,7 +651,23 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
     }
 
     final selectedInitialHub = _selectInitialHubIfPossible();
-    if (!selectedInitialHub && oldActiveHubKey != null) {
+    // Custom fork: another grid took the place of the one that was there, such
+    // as the episodes of another season.
+    final otherGrid =
+        !selectedInitialHub &&
+        oldWidget.hubs.isNotEmpty &&
+        _isGridHub(widget.hubs.first) &&
+        _hubKey(oldWidget.hubs.first) != _hubKey(widget.hubs.first);
+    if (otherGrid) {
+      _hubIndex = math.max(
+        0,
+        widget.hubs.indexWhere((hub) => hub.items.any((item) => item.id == widget.initialItemId)),
+      );
+      _itemIndex = math.max(0, widget.hubs[_hubIndex].items.indexWhere((item) => item.id == widget.initialItemId));
+      _lifted = false;
+      // Not a single frame with the rows further down.
+      if (_hubIndex == 0 && _verticalController.hasClients) _verticalController.position.correctPixels(0);
+    } else if (!selectedInitialHub && oldActiveHubKey != null) {
       final preservedIndex = widget.hubs.indexWhere((hub) => _hubKey(hub) == oldActiveHubKey);
       if (preservedIndex != -1) {
         _hubIndex = preservedIndex;
@@ -628,7 +724,7 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
     final activeHubStateChanged =
         _hubStateChanged(oldWidget.hubs, widget.hubs, _hubIndex) ||
         (_activeHub != null && _trailingStateChanged(_activeHub!));
-    final shouldJumpAlignActiveHub = selectedInitialHub || activeHubChanged || !_hasUserChangedHub;
+    final shouldJumpAlignActiveHub = selectedInitialHub || otherGrid || activeHubChanged || !_hasUserChangedHub;
     final shouldAnimateAlignActiveHub = !shouldJumpAlignActiveHub && activeHubStateChanged;
     _rememberTrailingStates();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -712,7 +808,10 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
 
   void _handleFocusChange() {
     if (!_focusNode.hasFocus) _resetLongPressState();
-    if (_focusNode.hasFocus) _notifyFocusedItem();
+    if (_focusNode.hasFocus) {
+      _notifyFocusedItem();
+      if (_canLift) widget.onLifted?.call(_lifted);
+    }
     // No setState: rail focus is observed through _focusModel selectors
     // (per-card focus wrappers, headers and artwork dim), so a focus flip
     // repaints only those subtrees instead of rebuilding every visible row.
@@ -803,7 +902,14 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
 
   _HubArtworkDim _artworkDimForHub(BuildContext context, int hubIndex) => _artworkDims.putIfAbsent(
     hubIndex,
-    () => _HubArtworkDim(_focusModel, hubIndex, vsync: this, duration: FocusTheme.getAnimationDuration(context)),
+    () => _HubArtworkDim(
+      _focusModel,
+      hubIndex,
+      vsync: this,
+      duration: FocusTheme.getAnimationDuration(context),
+      // The rows of a grid belong together.
+      belongsToActive: () => _isGridHubAt(hubIndex) && _isGridHubAt(_focusModel.hubIndex),
+    ),
   );
 
   KeyEventResult _handleKeyEvent(FocusNode _, KeyEvent event) {
@@ -852,7 +958,9 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
     }
 
     if (key.isUpKey) {
-      if (_hubIndex > 0) {
+      // Custom fork: at rest only the active row is seen, so what is above it
+      // on screen is above the rail.
+      if (_hubIndex > 0 && (!_canLift || _lifted)) {
         _moveHub(-1);
       } else {
         widget.onNavigateUp?.call();
@@ -900,11 +1008,13 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
     final currentHub = _activeHub;
     if (currentHub != null) _rememberFocus(currentHub);
     final nextHub = widget.hubs[next];
-    final remembered = widget.focusMemory.getForHubOnly(
-      _hubKey(nextHub),
-      _totalItemCount(nextHub),
-      fallback: _defaultSlotFor(nextHub),
-    );
+    final remembered = _isGridHub(currentHub) && _isGridHub(nextHub)
+        ? _itemIndex
+        : widget.focusMemory.getForHubOnly(
+            _hubKey(nextHub),
+            _totalItemCount(nextHub),
+            fallback: _defaultSlotFor(nextHub),
+          );
     // No setState: the active-hub change is observed through _focusModel
     // selectors (cards, headers, artwork dim), so a hub move repaints only the
     // two affected rows instead of rebuilding every visible card. Section
@@ -918,6 +1028,7 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
         ? _hubKey(nextHub)
         : null;
     _hasUserChangedHub = true;
+    _setLifted(_hubIndex > 0);
     _focusModel.set(_hubIndex, _itemIndex);
     _notifyFocusedItem();
     _notifyActiveHubChanged();
@@ -933,7 +1044,7 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
   /// section key path in [_scrollActiveHubToTop].
   bool _alignActiveHubToTop({required bool animate}) {
     if (!_verticalController.hasClients || _hubIndex < 0 || _hubIndex >= _sectionOffsets.length) return false;
-    final target = _sectionOffsets[_hubIndex].clamp(0.0, _sectionMaxScrollExtent).toDouble();
+    final target = _sectionOffsets[_hubIndex].clamp(0.0, _maxSectionScroll).toDouble();
     if (animate) {
       _startVerticalScrollAnimation(
         () => _verticalController.animateTo(target, duration: _navigationScrollDuration, curve: Curves.easeOutCubic),
@@ -956,13 +1067,13 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
     if (!_verticalController.hasClients) return true;
     final position = _verticalController.position;
     if (!position.hasPixels || !position.hasViewportDimension) return true;
-    final viewport = position.viewportDimension;
+    final viewport = _lifted ? position.viewportDimension : widget.restingHeight ?? position.viewportDimension;
     final top = _sectionOffsets[hubIndex];
     final bottom = top + _sectionHeights[hubIndex];
     bool overlaps(double start) => top < start + viewport && bottom > start;
     if (overlaps(position.pixels)) return true;
     if (_hubIndex < 0 || _hubIndex >= _sectionOffsets.length) return true;
-    return overlaps(_sectionOffsets[_hubIndex].clamp(0.0, _sectionMaxScrollExtent).toDouble());
+    return overlaps(_sectionOffsets[_hubIndex].clamp(0.0, _maxSectionScroll).toDouble());
   }
 
   void _scrollActiveHubToTop({bool animate = true}) {
@@ -1045,6 +1156,7 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
     _hasUserChangedItem = true;
     _pendingLeadingAutoAdvanceHubKey = null;
     _displacedFocusItem = null;
+    if (hubChanged) _setLifted(_hubIndex > 0);
     _focusModel.set(_hubIndex, _itemIndex);
     _rememberFocus(hub);
     _notifyFocusedItem();
@@ -1273,11 +1385,14 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
                 tallPosterScale: widget.tallPosterScale,
                 widePosterScale: wideScales[i],
                 hasLeading: _hasLeadingFor(widget.hubs[i]),
+                gridColumns: widget.gridColumnsForHub?.call(widget.hubs[i]),
               ),
           ];
           final sectionHeights = [
-            for (final metrics in metricsByHub)
-              TvBrowseRailLayout.hubSectionHeightFor(scale: scale, activeRailHeight: metrics.height),
+            for (final (index, metrics) in metricsByHub.indexed)
+              widget.hidesTitle?.call(widget.hubs[index]) ?? false
+                  ? metrics.height
+                  : TvBrowseRailLayout.hubSectionHeightFor(scale: scale, activeRailHeight: metrics.height),
           ];
           final offsets = <double>[];
           var nextOffset = 0.0;
@@ -1292,19 +1407,24 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
           for (final height in sectionHeights) {
             if (height > viewportSectionHeight) viewportSectionHeight = height;
           }
-          final viewportHeight = TvBrowseRailLayout.viewportHeightFor(
-            hubCount: widget.hubs.length,
-            scale: scale,
-            sectionHeight: viewportSectionHeight,
-          );
+          final viewportHeight = switch (widget.height) {
+            final height? => height - TvBrowseRailLayout.railTopPaddingForScale(scale),
+            null => TvBrowseRailLayout.viewportHeightFor(
+              hubCount: widget.hubs.length,
+              scale: scale,
+              sectionHeight: viewportSectionHeight,
+            ),
+          };
           final bottomPadding = (viewportHeight - sectionHeights.last).clamp(0.0, double.infinity).toDouble();
           _sectionMaxScrollExtent = (nextOffset + bottomPadding - viewportHeight)
               .clamp(0.0, double.infinity)
               .toDouble();
+          _liftedMaxScrollExtent = math.max(0, nextOffset - viewportHeight);
           final totalHeight =
+              widget.height ??
               TvBrowseRailLayout.railTopPaddingForScale(scale) +
-              viewportHeight +
-              TvBrowseRailLayout.railBottomPaddingForScale(scale);
+                  viewportHeight +
+                  TvBrowseRailLayout.railBottomPaddingForScale(scale);
           return Focus(
             focusNode: _focusNode,
             onKeyEvent: _handleKeyEvent,
@@ -1327,6 +1447,11 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
                             theme.scaffoldBackgroundColor.withValues(alpha: 0),
                             theme.scaffoldBackgroundColor.withValues(alpha: 0.7),
                           ],
+                          // As dark as elsewhere where the screen ends at rest.
+                          stops: switch ((widget.restingHeight, widget.height)) {
+                            (final resting?, final height?) => [0, (resting / height).clamp(0.0, 1.0)],
+                            _ => null,
+                          },
                         ),
                       ),
                     ),
@@ -1335,7 +1460,7 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
                         horizontalInset,
                         TvBrowseRailLayout.railTopPaddingForScale(scale),
                         0,
-                        TvBrowseRailLayout.railBottomPaddingForScale(scale),
+                        widget.height != null ? 0 : TvBrowseRailLayout.railBottomPaddingForScale(scale),
                       ),
                       child: ClipRect(
                         clipper: _RailClipper(leftOverflow: horizontalInset, rightOverflow: 0),
@@ -1375,22 +1500,23 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
                     // saveLayer alive every frame (see AnimatedDimScrim).
                     // Bled under the side nav like the background gradient,
                     // so its edge doesn't seam against the nav.
-                    _RailBleedPositioned(
-                      width: width,
-                      targetBleedLeft: widget.backgroundBleedLeft,
-                      child: ListenableSelector<bool>(
-                        listenable: _focusModel,
-                        selector: () => _focusModel.railHasFocus,
-                        builder: (context, railHasFocus, _) => AnimatedDimScrim(
-                          dimmed: !railHasFocus,
-                          color: theme.scaffoldBackgroundColor,
-                          alpha: _unfocusedRailDimAlpha,
-                          // The band's top edge cuts across the spotlight
-                          // artwork; ramp the dim in instead.
-                          fadeTop: 36 * scale,
+                    if (!_canLift)
+                      _RailBleedPositioned(
+                        width: width,
+                        targetBleedLeft: widget.backgroundBleedLeft,
+                        child: ListenableSelector<bool>(
+                          listenable: _focusModel,
+                          selector: () => _focusModel.railHasFocus,
+                          builder: (context, railHasFocus, _) => AnimatedDimScrim(
+                            dimmed: !railHasFocus,
+                            color: theme.scaffoldBackgroundColor,
+                            alpha: _unfocusedRailDimAlpha,
+                            // The band's top edge cuts across the spotlight
+                            // artwork; ramp the dim in instead.
+                            fadeTop: 36 * scale,
+                          ),
                         ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -1443,12 +1569,13 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
             child: Column(
               crossAxisAlignment: .stretch,
               children: [
-                ListenableSelector<bool>(
-                  listenable: _focusModel,
-                  selector: isActiveHub,
-                  builder: (context, isActive, _) =>
-                      _buildHubHeader(context, hub: hub, hubIndex: hubIndex, isActive: isActive, scale: scale),
-                ),
+                if (!(widget.hidesTitle?.call(hub) ?? false))
+                  ListenableSelector<bool>(
+                    listenable: _focusModel,
+                    selector: isActiveHub,
+                    builder: (context, isActive, _) =>
+                        _buildHubHeader(context, hub: hub, hubIndex: hubIndex, isActive: isActive, scale: scale),
+                  ),
                 _buildHubRail(
                   hub: hub,
                   hubIndex: hubIndex,
@@ -2329,8 +2456,13 @@ class _RailFocusModel extends ChangeNotifier {
 /// A single controller avoids one ticker per card while each image repaints
 /// through its own render object, without a row-sized overlay or save layer.
 class _HubArtworkDim extends Animation<double> {
-  _HubArtworkDim(this._focusModel, this._hubIndex, {required TickerProvider vsync, required Duration duration})
-    : _duration = duration {
+  _HubArtworkDim(
+    this._focusModel,
+    this._hubIndex, {
+    required TickerProvider vsync,
+    required Duration duration,
+    required this.belongsToActive,
+  }) : _duration = duration {
     _target = _resolveTarget();
     _controller = AnimationController(vsync: vsync, duration: duration, value: _target);
     _focusModel.addListener(_handleFocusChange);
@@ -2338,11 +2470,13 @@ class _HubArtworkDim extends Animation<double> {
 
   final _RailFocusModel _focusModel;
   final int _hubIndex;
+  final bool Function() belongsToActive;
   final Duration _duration;
   late final AnimationController _controller;
   late double _target;
 
-  double _resolveTarget() => _focusModel.railHasFocus && _focusModel.hubIndex != _hubIndex ? 1 : 0;
+  double _resolveTarget() =>
+      _focusModel.railHasFocus && _focusModel.hubIndex != _hubIndex && !belongsToActive() ? 1 : 0;
 
   void _handleFocusChange() {
     final next = _resolveTarget();

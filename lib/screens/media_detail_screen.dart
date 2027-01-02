@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import '../media/ids.dart';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../navigation/profile_navigation_scope.dart';
@@ -18,6 +19,7 @@ import '../widgets/rating_bottom_sheet.dart';
 
 import '../focus/dpad_navigator.dart';
 import '../focus/dpad_select_long_press_controller.dart';
+import '../focus/focus_theme.dart';
 import '../focus/focusable_action_bar.dart';
 import '../focus/focusable_wrapper.dart';
 import '../focus/hub_vertical_navigation.dart';
@@ -145,6 +147,12 @@ const double _tvDetailTallPosterScale = 0.72;
 const double _tvDetailEpisodeThumbnailScale = 0.72;
 const double _tvDetailActionSize = 46;
 const double _tvDetailActionRailGap = 4;
+
+/// Custom fork: the seasons above the episodes, the lines about the focused
+/// episode once the grid has the screen, and the genres.
+const double _tvDetailSeasonTabsHeight = 50;
+const double _tvDetailCompactHeight = 134;
+const double _tvDetailGenresHeight = 26;
 const String _tvDetailSeasonsErrorHubId = 'detail_seasons_error';
 const String _tvDetailSeasonHubIdPrefix = 'detail_season_';
 const String _tvDetailExtrasHubId = 'detail_extras';
@@ -290,6 +298,42 @@ abstract final class _HeroChips {
   );
 }
 
+/// Custom fork: moves [child] up by [distance] when the TV page gives its room
+/// to the episodes, or fades it out if it [hides] then.
+class _TvDetailLift extends StatelessWidget {
+  const _TvDetailLift({required this.lifted, this.hides = false, this.distance = 0, required this.child});
+
+  final ValueListenable<bool> lifted;
+  final bool hides;
+  final double distance;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: lifted,
+    child: child,
+    builder: (context, lifted, child) {
+      final duration = DevicePerformance.isReduced ? Duration.zero : FocusTheme.navigationScrollDuration();
+      if (hides) {
+        return IgnorePointer(
+          ignoring: lifted,
+          child: ExcludeSemantics(
+            excluding: lifted,
+            child: AnimatedOpacity(opacity: lifted ? 0 : 1, duration: duration, child: child),
+          ),
+        );
+      }
+      return TweenAnimationBuilder<double>(
+        tween: Tween(end: lifted ? -distance : 0),
+        duration: duration,
+        curve: Curves.easeOutCubic,
+        child: child,
+        builder: (context, offset, child) => Transform.translate(offset: Offset(0, offset), child: child),
+      );
+    },
+  );
+}
+
 class MediaDetailScreen extends StatefulWidget {
   final MediaItem metadata;
   final bool isOffline;
@@ -409,6 +453,17 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
   final ValueNotifier<MediaItem?> _tvDetailFocusedEpisode = ValueNotifier(null);
   bool _tvDetailActionRowHasFocus = false;
 
+  /// Custom fork: whether the page is moved up so that the grid of episodes, or
+  /// what follows it, has most of the screen.
+  final ValueNotifier<bool> _tvDetailLifted = ValueNotifier(false);
+
+  /// Custom fork: whether the focus is below the episodes, where the seasons
+  /// mean nothing.
+  final ValueNotifier<bool> _tvDetailPastEpisodes = ValueNotifier(false);
+  String? _tvDetailLastEpisodeRowId;
+  Timer? _seasonTabTimer;
+  DateTime? _seasonTabMovedAt;
+
   // Full item snapshots are reusable across preference changes; resolved
   // sources are not. A generation retires probes after refresh or selection.
   final Map<String, MediaItem> _probedPlaybackItems = {};
@@ -460,7 +515,6 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
 
   bool get _isLoadingEpisodes => _allEpisodes.isInitialLoading;
   bool get _isLoadingAllEpisodes => _allEpisodes.isLoadingMore;
-  int get _allEpisodesTotal => _allEpisodes.totalCount;
   bool get _allEpisodesPageError => _allEpisodes.initialLoadFailed || _allEpisodes.pageLoadFailed;
   bool get _isLoadingSeasonEpisodes => _selectedSeasonEpisodeState.isInitialLoading;
   bool get _isLoadingMoreSeasonEpisodes => _selectedSeasonEpisodeState.isLoadingMore;
@@ -485,6 +539,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
   bool _initialEpisodePagingInFlight = false;
   bool _initialEpisodePagingDone = false;
   static const int _episodesPageSize = 200;
+  static const _seasonTabRest = Duration(milliseconds: 200);
   // Sentinel at the end of the inline episode list; its viewport position drives
   // lazy paging (the list is shrink-wrapped, so it can't self-detect near-end).
   final GlobalKey _episodeTailKey = GlobalKey();
@@ -1176,6 +1231,9 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     _scrollController.dispose();
     _scrollOffset.dispose();
     _tvDetailFocusedEpisode.dispose();
+    _tvDetailLifted.dispose();
+    _tvDetailPastEpisodes.dispose();
+    _seasonTabTimer?.cancel();
     _focusedEpisodeRatingsRevision.dispose();
     _playbackProbeTimer?.cancel();
     PlaybackPrewarmer.instance.cancel(this);
@@ -2288,6 +2346,8 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
       _syncSelectedSeasonEpisodes(seasonIndex, _seasons[seasonIndex].id);
     });
     unawaited(_fetchSeasonEpisodes(seasonIndex));
+    unawaited(_prefetchAdjacentSeasonEpisodePages(seasonIndex));
+    _pruneDistantSeasonPages(seasonIndex);
   }
 
   /// Mirror the pager's items for [seasonId] into the visible episode list when
@@ -2555,7 +2615,11 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     final metadata = _metadata;
 
     if (PlatformDetector.isTV()) {
-      _tvDetailRailKey.currentState?.requestFocus();
+      if (_hasSeasonTabs) {
+        _focusSelectedSeasonTab();
+      } else {
+        _tvDetailRailKey.currentState?.requestFocus();
+      }
       return;
     }
 
@@ -2619,8 +2683,41 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
 
   void _focusSelectedSeasonTab() {
     if (_seasonTabFocusNodes.length > _selectedSeasonIndex) {
+      _clearTvDetailFocusedEpisode();
       _seasonTabFocusNodes[_selectedSeasonIndex].requestFocus();
     }
+  }
+
+  bool get _hasSeasonTabs =>
+      _metadata.isShow && !_showEpisodesDirectly && _seasons.isNotEmpty && _seasonTabFocusNodes.isNotEmpty;
+
+  /// Custom fork: moves the focus to another season, which shows its episodes.
+  /// With the key held down only the season it stops at loads them.
+  void _moveToSeasonTab(int index) {
+    final now = DateTime.now();
+    final lastMove = _seasonTabMovedAt;
+    _seasonTabMovedAt = now;
+    _seasonTabTimer?.cancel();
+    _seasonTabFocusNodes[index].requestFocus();
+    _clearTvDetailFocusedEpisode();
+    if (PlatformDetector.isTV() && lastMove != null && now.difference(lastMove) < _seasonTabRest) {
+      _seasonTabTimer = Timer(_seasonTabRest, () => _selectFocusedSeasonTab());
+    } else {
+      _selectSeason(index);
+    }
+    _scrollSeasonTabIntoView(index);
+  }
+
+  void _selectFocusedSeasonTab() {
+    _seasonTabTimer?.cancel();
+    if (!_canUseDetail) return;
+    final index = _seasonTabFocusNodes.indexWhere((node) => node.hasFocus);
+    if (index != -1 && index != _selectedSeasonIndex) _selectSeason(index);
+  }
+
+  void _enterTvDetailEpisodes() {
+    _selectFocusedSeasonTab();
+    _tvDetailRailKey.currentState?.requestFocus();
   }
 
   void _scrollSeasonTabIntoView(int index) {
@@ -2637,16 +2734,19 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
   }
 
   Widget _buildSeasonTabsContent(BuildContext context, bool showPosters) {
-    final showSeasonPosters = showPosters && !PlatformDetector.isTV();
+    final isTv = PlatformDetector.isTV();
+    final tvScale = TvLayoutConstants.scaleOf(context);
+    final showSeasonPosters = showPosters && !isTv;
 
     return HorizontalScrollWithArrows(
       controller: _seasonTabsScrollController,
       // Custom fork: show that there are more seasons than fit on screen.
-      alwaysShowArrows: true,
+      alwaysShowArrows: !isTv,
       scrollAmount: 0.7,
       builder: (scrollController) => SingleChildScrollView(
         controller: scrollController,
         scrollDirection: Axis.horizontal,
+        padding: isTv ? EdgeInsets.symmetric(horizontal: TvBrowseRailLayout.firstCardLeftForScale(tvScale)) : null,
         child: Row(
           children: List.generate(_seasons.length, (index) {
             final season = _seasons[index];
@@ -2731,54 +2831,20 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
                   child: FocusableTabChip(
                     label: season.title!,
                     isSelected: index == _selectedSeasonIndex,
-                    topImage: topImage == null
-                        ? null
-                        : Stack(
-                            children: [
-                              topImage,
-                              CoverScoreBadge(item: season, isOffline: widget.isOffline, besides: 5),
-                            ],
-                          ),
-                    trailing: topImage != null
-                        ? null
-                        : CoverScoreBuilder(
-                            item: season,
-                            isOffline: widget.isOffline,
-                            builder: (context, score) => score == null
-                                ? const SizedBox.shrink()
-                                : Padding(
-                                    padding: const EdgeInsets.only(left: 8),
-                                    child: CoverScorePill(score: score, height: 20),
-                                  ),
-                          ),
+                    topImage: topImage,
+                    trailing: _seasonScore(season),
                     focusNode: _seasonTabFocusNodes.length > index ? _seasonTabFocusNodes[index] : null,
                     onSelect: () {
+                      if (isTv) return _enterTvDetailEpisodes();
                       if (index == _selectedSeasonIndex) return;
                       _selectSeason(index);
                     },
-                    onNavigateLeft: index > 0
-                        ? () {
-                            final newIndex = index - 1;
-                            _selectSeason(newIndex);
-                            _seasonTabFocusNodes[newIndex].requestFocus();
-                            _scrollSeasonTabIntoView(newIndex);
-                          }
-                        : null,
+                    onNavigateLeft: index > 0 ? () => _moveToSeasonTab(index - 1) : (isTv ? () {} : null),
                     onNavigateRight: index < _seasons.length - 1
-                        ? () {
-                            final newIndex = index + 1;
-                            _selectSeason(newIndex);
-                            _seasonTabFocusNodes[newIndex].requestFocus();
-                            _scrollSeasonTabIntoView(newIndex);
-                          }
-                        : null,
-                    onNavigateDown: () {
-                      if (PlatformDetector.isTV()) {
-                        _tvDetailRailKey.currentState?.requestFocus();
-                        return;
-                      }
-                      _firstEpisodeFocusNode.requestFocus();
-                    },
+                        ? () => _moveToSeasonTab(index + 1)
+                        : (isTv ? () {} : null),
+                    onNavigateUp: isTv ? _focusTvDetailActionRow : null,
+                    onNavigateDown: isTv ? _enterTvDetailEpisodes : _firstEpisodeFocusNode.requestFocus,
                     onLongPress: () => _showSeasonTabContextMenu(index),
                     onBack: () {
                       Navigator.of(context).maybePop();
@@ -3832,18 +3898,60 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     final hideSpoilers = SettingsService.instance.read(SettingsService.hideSpoilers);
     final detailScale = TvLayoutConstants.scaleForSize(size);
     final spotlightTop = (size.height * 0.08).clamp(56.0 * detailScale, 110.0 * detailScale).toDouble();
-    final rawRailHeight = _estimateTvDetailRailHeight(size, detailHubs);
+    // Custom fork: the episodes are a grid. At rest the page looks as it does
+    // with a rail; below the first row it moves up and the grid gets most of
+    // the screen. Everything is laid out once and only moved.
+    final episodeColumns = detailHubs.any(_isTvDetailEpisodeHub) ? _tvDetailEpisodeColumns(size) : null;
+    final tabsHeight = _hasSeasonTabs ? _tvDetailSeasonTabsHeight * detailScale : 0.0;
+    final gridRestingHeight = episodeColumns == null
+        ? 0.0
+        : _tvDetailGridRestingHeight(size, detailHubs.first, episodeColumns);
+    final rawRailHeight = episodeColumns == null
+        ? _estimateTvDetailRailHeight(size, detailHubs)
+        : tabsHeight + gridRestingHeight;
     if (!_tvDetailRevealed && _isTvDetailReadyToReveal(metadata)) {
       _scheduleTvDetailReveal(rawRailHeight, focusPrimaryAction: metadata.isMovie);
     }
     final stableRailHeight = _tvDetailStableRailHeight;
-    final railHeight = stableRailHeight == null || rawRailHeight > stableRailHeight ? rawRailHeight : stableRailHeight;
-    final railTopPadding = 12 * detailScale;
+    final railHeight = stableRailHeight == null || episodeColumns != null || rawRailHeight > stableRailHeight
+        ? rawRailHeight
+        : stableRailHeight;
+    final compactHeight = _tvDetailCompactHeight * detailScale;
+    final liftedHeight = math.max(railHeight, size.height - compactHeight);
+    final railTopPadding = episodeColumns != null ? 0.0 : 12 * detailScale;
     final foregroundBottom = (railHeight - railTopPadding) + (_tvDetailActionRailGap * detailScale);
     final spotlightLeft = (24 * detailScale).clamp(18.0, 40.0).toDouble();
     // See _tvDetailRouteSettled. The children stay in place (only their
     // content is withheld) so the Stack keeps its elements across the swap.
     final buildHiddenContent = _tvDetailRevealed || _tvDetailRouteSettled;
+
+    Widget hero(Widget child) => _TvDetailLift(lifted: _tvDetailLifted, hides: true, child: child);
+
+    Widget buildRail({double? height, double? restingHeight}) => TvBrowseRail(
+      key: _tvDetailRailKey,
+      hubs: detailHubs,
+      focusMemory: _hubFocusMemory,
+      iconForHub: _getTvDetailHubIcon,
+      onFocusedHubItemChanged: _handleTvDetailFocusedRailItemChanged,
+      onRefresh: (source) => unawaited(_refreshItemInPlace(source)),
+      onActiveHubChanged: _handleTvDetailHubChanged,
+      onActivateItem: _handleTvDetailRailItemActivated,
+      trailingForHub: _tvDetailTrailingState,
+      gridColumnsForHub: (hub) => _isTvDetailEpisodeHub(hub) ? episodeColumns : null,
+      hidesTitle: (hub) => _isTvDetailEpisodeHub(hub) && (_hasSeasonTabs || hub.id != 'detail_episodes'),
+      height: height,
+      restingHeight: restingHeight,
+      onLifted: (lifted) => _tvDetailLifted.value = lifted,
+      onRetryHub: _retryTvDetailHub,
+      onNavigateUp: _hasSeasonTabs ? _focusSelectedSeasonTab : _focusTvDetailActionRow,
+      onBack: _popMediaDetailIfBackNotSuppressed,
+      tallPosterScale: _tvDetailTallPosterScale,
+      widePosterScaleForHub: _tvDetailWidePosterScaleForHub,
+      initialHubId: _tvDetailInitialHubId(metadata, detailHubs),
+      initialItemId: _tvDetailInitialItemId(metadata),
+      episodePosterModeForHub: _tvDetailEpisodePosterModeForHub,
+      showTitleImpliedForHub: _isTvDetailEpisodeHub,
+    );
 
     final revealContent = Stack(
       fit: StackFit.expand,
@@ -3854,10 +3962,12 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
           top: spotlightTop,
           bottom: foregroundBottom,
           child: buildHiddenContent
-              ? ListenableBuilder(
-                  listenable: _tvDetailForegroundListenable,
-                  builder: (context, _) =>
-                      _buildTvDetailForeground(context, metadata, hideSpoilers: hideSpoilers, scale: detailScale),
+              ? hero(
+                  ListenableBuilder(
+                    listenable: _tvDetailForegroundListenable,
+                    builder: (context, _) =>
+                        _buildTvDetailForeground(context, metadata, hideSpoilers: hideSpoilers, scale: detailScale),
+                  ),
                 )
               : const SizedBox.shrink(),
         ),
@@ -3870,16 +3980,18 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
           right: spotlightLeft,
           bottom: foregroundBottom,
           height: _tvDetailActionSize * detailScale,
-          child: ValueListenableBuilder<MediaItem?>(
-            valueListenable: _tvDetailFocusedEpisode,
-            builder: (context, _, _) => Align(
-              alignment: .bottomRight,
-              child: _buildPlaybackTracksStatus(
-                context,
-                metadata,
-                isTv: true,
-                tvScale: detailScale,
-                maxWidth: size.width * 0.40 - spotlightLeft * 2,
+          child: hero(
+            ValueListenableBuilder<MediaItem?>(
+              valueListenable: _tvDetailFocusedEpisode,
+              builder: (context, _, _) => Align(
+                alignment: .bottomRight,
+                child: _buildPlaybackTracksStatus(
+                  context,
+                  metadata,
+                  isTv: true,
+                  tvScale: detailScale,
+                  maxWidth: size.width * 0.40 - spotlightLeft * 2,
+                ),
               ),
             ),
           ),
@@ -3887,42 +3999,57 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
         Positioned(
           top: 0,
           left: 0,
-          child: DesktopAppBarHelper.buildAdjustedLeading(
-            AppBarBackButton(
-              style: BackButtonStyle.circular,
-              onPressed: _popMediaDetail,
-              focusNode: _backButtonFocusNode,
-            ),
-            context: context,
-          )!,
+          child: hero(
+            DesktopAppBarHelper.buildAdjustedLeading(
+              AppBarBackButton(
+                style: BackButtonStyle.circular,
+                onPressed: _popMediaDetail,
+                focusNode: _backButtonFocusNode,
+              ),
+              context: context,
+            )!,
+          ),
         ),
-        if (buildHiddenContent && detailHubs.isNotEmpty)
+        if (buildHiddenContent && episodeColumns != null) ...[
+          Positioned(
+            left: spotlightLeft,
+            right: size.width * 0.25,
+            top: 0,
+            height: compactHeight,
+            child: ListenableBuilder(
+              listenable: Listenable.merge([_tvDetailLifted, _tvDetailForegroundListenable]),
+              builder: (context, _) => _tvDetailLifted.value
+                  ? _buildTvDetailCompactInfo(context, metadata, hideSpoilers: hideSpoilers, scale: detailScale)
+                  : const SizedBox.shrink(),
+            ),
+          ),
           Positioned(
             left: 0,
             right: 0,
-            bottom: 0,
-            child: TvBrowseRail(
-              key: _tvDetailRailKey,
-              hubs: detailHubs,
-              focusMemory: _hubFocusMemory,
-              iconForHub: _getTvDetailHubIcon,
-              onFocusedHubItemChanged: _handleTvDetailFocusedRailItemChanged,
-              onRefresh: (source) => unawaited(_refreshItemInPlace(source)),
-              onActiveHubChanged: _handleTvDetailHubChanged,
-              onActivateItem: _handleTvDetailRailItemActivated,
-              trailingForHub: _tvDetailTrailingState,
-              leadingItemForHub: _tvDetailLeadingItemForHub,
-              onRetryHub: _retryTvDetailHub,
-              onNavigateUp: _focusTvDetailActionRow,
-              onBack: _popMediaDetailIfBackNotSuppressed,
-              tallPosterScale: _tvDetailTallPosterScale,
-              widePosterScaleForHub: _tvDetailWidePosterScaleForHub,
-              initialHubId: _tvDetailInitialHubId(metadata),
-              initialItemId: _tvDetailInitialItemId(metadata),
-              episodePosterModeForHub: _tvDetailEpisodePosterModeForHub,
-              showTitleImpliedForHub: _isTvDetailEpisodeHub,
+            top: size.height - railHeight,
+            height: liftedHeight,
+            child: _TvDetailLift(
+              lifted: _tvDetailLifted,
+              distance: liftedHeight - railHeight,
+              child: Column(
+                crossAxisAlignment: .stretch,
+                children: [
+                  if (_hasSeasonTabs)
+                    SizedBox(
+                      height: tabsHeight,
+                      child: _TvDetailLift(
+                        lifted: _tvDetailPastEpisodes,
+                        hides: true,
+                        child: Align(alignment: .centerLeft, child: _buildSeasonTabs()),
+                      ),
+                    ),
+                  buildRail(height: liftedHeight - tabsHeight, restingHeight: railHeight - tabsHeight),
+                ],
+              ),
             ),
           ),
+        ] else if (buildHiddenContent && detailHubs.isNotEmpty)
+          Positioned(left: 0, right: 0, bottom: 0, child: buildRail()),
       ],
     );
 
@@ -3991,9 +4118,20 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
         final hasDescription = description != null && description.isNotEmpty;
         final hasEpisodeTitle = episodeTitle != null && episodeTitle.isNotEmpty;
         final episodeTitleBlockHeight = hasEpisodeTitle ? episodeTitleLineHeight + episodeTitleGap : 0.0;
-        // Genres belong to the show, not the focused episode, and do not change
-        // while browsing; they live in the details sheet (#2217).
         final genres = metadata.genres ?? const <String>[];
+        // Custom fork: they have a line of their own, unless the title and two
+        // lines of the description need the room.
+        final genresGap = 8 * scale;
+        final fullGenresHeight = genres.isEmpty ? 0.0 : genresGap + _tvDetailGenresHeight * scale;
+        final heightWithoutGenres =
+            minLogoHeight +
+            logoMetadataGap +
+            episodeTitleBlockHeight +
+            metadataLineHeight +
+            (hasDescription ? summaryGap + summaryLineHeight * 2 : 0) +
+            actionGap +
+            actionHeight;
+        final genresHeight = availableHeight - heightWithoutGenres >= fullGenresHeight ? fullGenresHeight : 0.0;
         var summaryMaxLines = 0;
         var logoHeight = 0.0;
 
@@ -4003,6 +4141,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
               logoMetadataGap +
               episodeTitleBlockHeight +
               metadataLineHeight +
+              genresHeight +
               descriptionHeight +
               actionGap +
               actionHeight;
@@ -4020,6 +4159,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
             (showLogo ? logoHeight + logoMetadataGap : 0) +
             episodeTitleBlockHeight +
             metadataLineHeight +
+            genresHeight +
             descriptionHeight +
             actionGap +
             actionHeight;
@@ -4122,6 +4262,10 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
                                         child: _buildTvDetailMetadataLine(context, metadata, scale),
                                       ),
                                     ),
+                                    if (genresHeight > 0) ...[
+                                      SizedBox(height: genresGap),
+                                      _buildTvDetailGenres(genres, scale),
+                                    ],
                                     if (hasDescription && summaryMaxLines > 0) ...[
                                       SizedBox(height: summaryGap),
                                       SizedBox(
@@ -4157,6 +4301,69 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
       },
     );
   }
+
+  /// Custom fork: what the hero says about the focused episode, in the few
+  /// lines above the grid while that has the screen.
+  Widget _buildTvDetailCompactInfo(
+    BuildContext context,
+    MediaItem metadata, {
+    required bool hideSpoilers,
+    required double scale,
+  }) {
+    final foregroundColor = _tvDetailForegroundColor(context);
+    final description = _tvDetailDescription(metadata, hideSpoilers: hideSpoilers);
+    final title = _tvDetailFocusedEpisode.value?.title;
+    final fontSize = 16.2 * scale;
+    return Padding(
+      key: const ValueKey('tv_detail_compact_info'),
+      padding: EdgeInsets.only(top: 22 * scale),
+      child: Column(
+        crossAxisAlignment: .start,
+        mainAxisSize: .min,
+        children: [
+          Text(
+            title == null || title.isEmpty ? metadata.displayTitle : title,
+            maxLines: 1,
+            overflow: .ellipsis,
+            style: TextStyle(color: foregroundColor, fontSize: 24 * scale, fontWeight: .w700, height: 1.2),
+          ),
+          SizedBox(height: 4 * scale),
+          SizedBox(
+            height: 22 * scale,
+            child: Align(alignment: .centerLeft, child: _buildTvDetailMetadataLine(context, metadata, scale)),
+          ),
+          if (description != null) ...[
+            SizedBox(height: 6 * scale),
+            Text(
+              description,
+              maxLines: 2,
+              overflow: .ellipsis,
+              style: TextStyle(color: foregroundColor.withValues(alpha: 0.78), fontSize: fontSize, height: 1.35),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Custom fork: the genres below the year and the age rating, as on the phone.
+  Widget _buildTvDetailGenres(List<String> genres, double scale) => ClipRect(
+    child: SizedBox(
+      height: _tvDetailGenresHeight * scale,
+      // A row that is full shows no half chip.
+      child: Wrap(
+        spacing: 6 * scale,
+        runSpacing: 6 * scale,
+        children: [
+          for (final genre in genres)
+            SizedBox(
+              height: _tvDetailGenresHeight * scale,
+              child: FittedBox(child: _buildMetadataChip(genre)),
+            ),
+        ],
+      ),
+    ),
+  );
 
   /// Opens the full-information sheet for the TV hero: the complete metadata
   /// fields, the quality labels and every rating badge the fitted line may
@@ -4426,7 +4633,60 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
   }
 
   bool _isTvDetailEpisodeHub(MediaHub hub) {
-    return hub.id.startsWith(_tvDetailSeasonHubIdPrefix) || hub.id == 'detail_episodes';
+    return hub.id.startsWith(_tvDetailSeasonHubIdPrefix) || hub.id.startsWith('detail_episodes');
+  }
+
+  int _tvDetailEpisodeColumns(Size size) {
+    final svc = SettingsService.instance;
+    return TvBrowseRailLayout.episodeGridColumns(
+      size: size,
+      density: svc.read(SettingsService.libraryDensity),
+      fullCardLayout: svc.read(SettingsService.tvFullCardLayout),
+      gridSpacing: svc.read(SettingsService.gridSpacing),
+      widePosterScale: _tvDetailEpisodeThumbnailScale,
+    );
+  }
+
+  /// How much of the grid is seen below the hero: its first row, and that there
+  /// is more.
+  double _tvDetailGridRestingHeight(Size size, MediaHub firstRow, int columns) {
+    final svc = SettingsService.instance;
+    final scale = TvBrowseRailLayout.scaleForSize(size);
+    final metrics = TvBrowseRailLayout.metricsForHub(
+      hub: firstRow,
+      availableWidth: size.width - TvBrowseRailLayout.horizontalInsetForScale(scale),
+      density: svc.read(SettingsService.libraryDensity),
+      episodePosterMode: EpisodePosterMode.episodeThumbnail,
+      fullCardLayout: svc.read(SettingsService.tvFullCardLayout),
+      gridSpacing: svc.read(SettingsService.gridSpacing),
+      scale: scale,
+      gridColumns: columns,
+    );
+    return TvBrowseRailLayout.railTopPaddingForScale(scale) +
+        (_hasSeasonTabs ? 0 : TvBrowseRailLayout.hubStripHeightForScale(scale)) +
+        metrics.height +
+        TvBrowseRailLayout.nextHubPeekHeightForScale(scale);
+  }
+
+  /// The [items] as the rows of a grid. The first row has the [id] itself.
+  List<MediaHub> _tvDetailEpisodeRows({required String id, required String title, required List<MediaItem> items}) {
+    final columns = _tvDetailEpisodeColumns(MediaQuery.sizeOf(context));
+    // Loading and an error stand behind the last episode, or below it when its
+    // row is full.
+    final slots = items.length + (_tvDetailEpisodesTrailing() == TvRailTrailing.none ? 0 : 1);
+    final rows = math.max(1, (slots / columns).ceil());
+    String rowId(int row) => row == 0 ? id : '${id}_row_$row';
+    _tvDetailLastEpisodeRowId = rowId(rows - 1);
+    return [
+      for (var row = 0; row < rows; row++)
+        MediaHub(
+          id: rowId(row),
+          title: title,
+          type: 'episode',
+          items: items.skip(row * columns).take(columns).toList(),
+          size: items.length,
+        ),
+    ];
   }
 
   EpisodePosterMode _tvDetailEpisodePosterModeForHub(MediaHub hub) {
@@ -4451,47 +4711,23 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
         ),
       );
     } else if (metadata.isShow && !_showEpisodesDirectly && _seasons.isNotEmpty) {
-      // Emit a hub for every season so TV users can choose a season before its
-      // episodes are fetched. Extra pages load in-place when focus reaches the
-      // last loaded episode; the trailing slot is reserved for loading/retry.
-      for (var i = 0; i < _seasons.length; i++) {
-        final season = _seasons[i];
-        final state = _seasonEpisodePager.stateFor(season.id);
-        final episodes = i == _selectedSeasonIndex ? _episodes : state.items;
-        final total = state.totalCount > episodes.length ? state.totalCount : (season.leafCount ?? episodes.length);
-        hubs.add(
-          MediaHub(
-            id: '$_tvDetailSeasonHubIdPrefix$i',
-            title: season.title?.isNotEmpty == true ? season.title! : (season.displaySubtitle ?? season.displayTitle),
-            type: 'episode',
-            items: episodes,
-            size: total,
-          ),
-        );
-      }
-    } else if (_episodes.isNotEmpty) {
-      final total = _allEpisodesTotal > _episodes.length ? _allEpisodesTotal : _episodes.length;
-      hubs.add(
-        MediaHub(
-          id: 'detail_episodes',
-          title: t.libraries.groupings.episodes,
-          type: 'episode',
+      // Custom fork: the seasons stand above as tabs, as on the phone; here are
+      // the episodes of the selected one.
+      final index = _selectedSeasonIndex.clamp(0, _seasons.length - 1);
+      final season = _seasons[index];
+      hubs.addAll(
+        _tvDetailEpisodeRows(
+          id: '$_tvDetailSeasonHubIdPrefix$index',
+          title: season.title?.isNotEmpty == true ? season.title! : (season.displaySubtitle ?? season.displayTitle),
           items: _episodes,
-          size: total,
         ),
       );
-    } else if ((metadata.isShow && _showEpisodesDirectly) || metadata.isSeason) {
-      if (_allEpisodesPageError || _isLoadingEpisodes) {
-        hubs.add(
-          MediaHub(
-            id: 'detail_episodes',
-            title: t.libraries.groupings.episodes,
-            type: 'episode',
-            items: const [],
-            size: 0,
-          ),
-        );
-      }
+    } else if (_episodes.isNotEmpty ||
+        (((metadata.isShow && _showEpisodesDirectly) || metadata.isSeason) &&
+            (_allEpisodesPageError || _isLoadingEpisodes))) {
+      hubs.addAll(
+        _tvDetailEpisodeRows(id: 'detail_episodes', title: t.libraries.groupings.episodes, items: _episodes),
+      );
     }
     final actors = _tvDetailActorItems(metadata);
     if (actors.isNotEmpty) {
@@ -4514,14 +4750,10 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     return hubs;
   }
 
-  String? _tvDetailInitialHubId(MediaItem metadata) {
-    if (metadata.isShow && !_showEpisodesDirectly && _seasons.isNotEmpty) {
-      return '$_tvDetailSeasonHubIdPrefix$_selectedSeasonIndex';
-    }
-    if ((metadata.isShow && _showEpisodesDirectly) || metadata.isSeason) {
-      return 'detail_episodes';
-    }
-    return null;
+  String? _tvDetailInitialHubId(MediaItem metadata, List<MediaHub> hubs) {
+    final rows = hubs.where(_isTvDetailEpisodeHub);
+    final itemId = _tvDetailInitialItemId(metadata);
+    return (rows.where((row) => row.items.any((item) => item.id == itemId)).firstOrNull ?? rows.firstOrNull)?.id;
   }
 
   String? _tvDetailInitialItemId(MediaItem metadata) {
@@ -4591,17 +4823,23 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
 
   void _setTvDetailActionRowFocus(bool hasFocus) {
     _tvDetailActionRowHasFocus = hasFocus;
-    if (hasFocus) _clearTvDetailFocusedEpisode();
+    if (hasFocus) _leaveTvDetailRail();
+  }
+
+  /// The hero is about the title again, and there in full.
+  void _leaveTvDetailRail() {
+    _clearTvDetailFocusedEpisode();
+    _tvDetailLifted.value = false;
   }
 
   void _focusTvDetailActionRow() {
     _tvDetailActionRowHasFocus = true;
-    _clearTvDetailFocusedEpisode();
+    _leaveTvDetailRail();
     _playButtonFocusNode.requestFocus();
   }
 
   void _handleTvDetailFocusedRailItemChanged(MediaHub hub, MediaItem item) {
-    if (_tvDetailActionRowHasFocus) {
+    if (_tvDetailActionRowHasFocus || _seasonTabFocusNodes.any((node) => node.hasFocus)) {
       _clearTvDetailFocusedEpisode();
       return;
     }
@@ -4611,57 +4849,18 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     }
     if (_tvDetailFocusedEpisode.value?.id == item.id) return;
     _tvDetailFocusedEpisode.value = item;
-    if (hub.id == 'detail_episodes') {
-      if (!_allEpisodesPageError && _episodes.isNotEmpty && item.id == _episodes.last.id) {
-        unawaited(_loadMoreAllEpisodes());
-      }
-      return;
-    }
-    if (hub.id == '$_tvDetailSeasonHubIdPrefix$_selectedSeasonIndex' &&
-        !_seasonEpisodesPageError &&
-        _episodes.isNotEmpty &&
-        item.id == _episodes.last.id) {
+    // The last row asks for more, whichever of its episodes is focused.
+    if (hub.id != _tvDetailLastEpisodeRowId) return;
+    if (hub.id.startsWith('detail_episodes')) {
+      if (!_allEpisodesPageError) unawaited(_loadMoreAllEpisodes());
+    } else if (!_seasonEpisodesPageError) {
       unawaited(_loadMoreSeasonEpisodes());
     }
   }
 
   void _handleTvDetailHubChanged(MediaHub hub, int index) {
-    if (!_isTvDetailEpisodeHub(hub)) {
-      _clearTvDetailFocusedEpisode();
-      return;
-    }
-    if (hub.items.isEmpty) _clearTvDetailFocusedEpisode();
-    if (!hub.id.startsWith(_tvDetailSeasonHubIdPrefix)) return;
-    final seasonIndex = int.tryParse(hub.id.substring(_tvDetailSeasonHubIdPrefix.length));
-    if (seasonIndex == null || seasonIndex < 0 || seasonIndex >= _seasons.length) return;
-    final season = _seasons[seasonIndex];
-    final state = _seasonEpisodePager.stateFor(season.id);
-    final hasLoadedState =
-        _seasonEpisodePager.hasState(season.id) && !state.isInitialLoading && !state.initialLoadFailed;
-    if (_selectedSeasonIndex == seasonIndex &&
-        (hasLoadedState || _episodes.isNotEmpty || _isLoadingSeasonEpisodes || _seasonEpisodesFirstPageError)) {
-      return;
-    }
-
-    if (hasLoadedState) {
-      _seasonEpisodePager.completeFirstPage(season.id, state.items, state.totalCount);
-      setStateIfMounted(() {
-        _selectedSeasonIndex = seasonIndex;
-        _episodes = List.of(_seasonEpisodePager.stateFor(season.id).items);
-      });
-      unawaited(_prefetchAdjacentSeasonEpisodePages(seasonIndex));
-      _pruneDistantSeasonPages(seasonIndex);
-      return;
-    }
-
-    setStateIfMounted(() {
-      _selectedSeasonIndex = seasonIndex;
-      _episodes = const <MediaItem>[];
-      _seasonEpisodePager.markFirstPageLoading(season.id);
-    });
-    unawaited(_fetchSeasonEpisodes(seasonIndex));
-    unawaited(_prefetchAdjacentSeasonEpisodePages(seasonIndex));
-    _pruneDistantSeasonPages(seasonIndex);
+    _tvDetailPastEpisodes.value = !_isTvDetailEpisodeHub(hub);
+    if (!_isTvDetailEpisodeHub(hub) || hub.items.isEmpty) _clearTvDetailFocusedEpisode();
   }
 
   /// Low-end TV only: keep episode pages for the selected season ±1 (the
@@ -4682,19 +4881,18 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
   /// not use the legacy "View All" slot; they page in-place on focus.
   TvRailTrailing _tvDetailTrailingState(MediaHub hub) {
     if (hub.id == _tvDetailSeasonsErrorHubId) return TvRailTrailing.error;
-    final isFlatten = hub.id == 'detail_episodes';
-    final isSeason = hub.id.startsWith(_tvDetailSeasonHubIdPrefix);
-    if (!isFlatten && !isSeason) return hub.more ? TvRailTrailing.viewAll : TvRailTrailing.none;
-    if (isFlatten) {
-      if (_allEpisodesPageError) return TvRailTrailing.error;
-      if (_isLoadingEpisodes || _isLoadingAllEpisodes) return TvRailTrailing.loading;
-      return TvRailTrailing.none;
-    }
-    final isSelectedSeason = hub.id == '$_tvDetailSeasonHubIdPrefix$_selectedSeasonIndex';
-    if (isSelectedSeason) {
+    if (!_isTvDetailEpisodeHub(hub)) return hub.more ? TvRailTrailing.viewAll : TvRailTrailing.none;
+    return hub.id == _tvDetailLastEpisodeRowId ? _tvDetailEpisodesTrailing() : TvRailTrailing.none;
+  }
+
+  TvRailTrailing _tvDetailEpisodesTrailing() {
+    if (_hasSeasonTabs) {
       if (_seasonEpisodesFirstPageError || _seasonEpisodesPageError) return TvRailTrailing.error;
       if (_isLoadingSeasonEpisodes || _isLoadingMoreSeasonEpisodes) return TvRailTrailing.loading;
+      return TvRailTrailing.none;
     }
+    if (_allEpisodesPageError) return TvRailTrailing.error;
+    if (_isLoadingEpisodes || _isLoadingAllEpisodes) return TvRailTrailing.loading;
     return TvRailTrailing.none;
   }
 
@@ -4703,35 +4901,30 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
       unawaited(_loadSeasons());
       return;
     }
-    if (hub.id == 'detail_episodes') {
+    if (!_isTvDetailEpisodeHub(hub)) return;
+    if (_hasSeasonTabs) {
+      unawaited(_episodes.isEmpty ? _fetchSeasonEpisodes(_selectedSeasonIndex) : _loadMoreSeasonEpisodes());
+    } else {
       unawaited(_episodes.isEmpty ? _fetchAllEpisodes() : _loadMoreAllEpisodes());
-      return;
-    }
-    if (hub.id.startsWith(_tvDetailSeasonHubIdPrefix)) {
-      final seasonIndex = int.tryParse(hub.id.substring(_tvDetailSeasonHubIdPrefix.length));
-      if (seasonIndex != null && seasonIndex >= 0 && seasonIndex < _seasons.length) {
-        final state = _seasonEpisodePager.stateFor(_seasons[seasonIndex].id);
-        unawaited(state.items.isNotEmpty ? _loadMoreSeasonEpisodes() : _fetchSeasonEpisodes(seasonIndex));
-      }
     }
   }
 
-  /// The season behind a TV detail episode hub, surfaced as the rail's leading
-  /// options slot so D-pad users can reach season actions (mark season
-  /// watched/unwatched, download, delete) that mobile exposes on the season
-  /// tabs (#2156). Non-season hubs (flatten episodes, actors, extras, related)
-  /// have no leading slot.
-  MediaItem? _tvDetailLeadingItemForHub(MediaHub hub) {
-    if (!hub.id.startsWith(_tvDetailSeasonHubIdPrefix)) return null;
-    final seasonIndex = int.tryParse(hub.id.substring(_tvDetailSeasonHubIdPrefix.length));
-    if (seasonIndex == null || seasonIndex < 0 || seasonIndex >= _seasons.length) return null;
-    return _seasons[seasonIndex];
-  }
+  /// Custom fork: the score of a season behind its name.
+  Widget _seasonScore(MediaItem season) => CoverScoreBuilder(
+    item: season,
+    isOffline: widget.isOffline,
+    builder: (context, score) => score == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.only(left: 8),
+            child: CoverScorePill(score: score, height: 20),
+          ),
+  );
 
   IconData _getTvDetailHubIcon(MediaHub hub, int index) {
     if (hub.id == _tvDetailSeasonsErrorHubId) return Symbols.error_outline_rounded;
     if (hub.id.startsWith(_tvDetailSeasonHubIdPrefix)) return Symbols.tv_rounded;
-    if (hub.id == 'detail_episodes') return Symbols.tv_rounded;
+    if (hub.id.startsWith('detail_episodes')) return Symbols.tv_rounded;
     if (hub.id == _tvDetailExtrasHubId) return Symbols.theaters_rounded;
     if (hub.id == _tvDetailActorsHubId) return Symbols.group_rounded;
     return _getRelatedHubIcon(hub);

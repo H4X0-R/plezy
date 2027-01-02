@@ -10,6 +10,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:plezy/database/app_database.dart';
 import 'package:plezy/focus/focusable_action_bar.dart';
+import 'package:plezy/focus/input_mode_tracker.dart';
 import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/media/library_query.dart';
 import 'package:plezy/media/library_change_event.dart';
@@ -49,6 +50,7 @@ import 'package:plezy/utils/deletion_notifier.dart';
 import 'package:plezy/utils/library_content_notifier.dart';
 import 'package:plezy/utils/video_player_navigation.dart';
 import 'package:plezy/widgets/collapsible_text.dart';
+import 'package:plezy/widgets/cover_score_badge.dart';
 import 'package:plezy/widgets/cycling_media_backdrop.dart';
 import 'package:plezy/widgets/episode_card.dart';
 import 'package:plezy/widgets/fitted_metadata_line.dart';
@@ -56,6 +58,7 @@ import 'package:plezy/widgets/fitting_title_text.dart';
 import 'package:plezy/widgets/focusable_tab_chip.dart';
 import 'package:plezy/widgets/tv_browse_rail.dart';
 import 'package:plezy/widgets/media_card.dart';
+import 'package:plezy/widgets/media_context_menu.dart';
 import 'package:plezy/widgets/media_details_sheet.dart';
 import 'package:provider/provider.dart';
 
@@ -524,12 +527,13 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.text('Season 1'), findsOneWidget);
-    expect(find.text('Specials'), findsNothing);
+    // Custom fork: every season is a tab.
+    final selected = tester.widgetList<FocusableTabChip>(find.byType(FocusableTabChip)).where((tab) => tab.isSelected);
+    expect(selected.single.label, 'Season 1');
     expect(find.text('S1E1'), findsOneWidget);
   });
 
-  testWidgets('TV detail exposes each season as its episode hub leading options item', (tester) async {
+  testWidgets('TV detail has the menu and the score of each season at its tab', (tester) async {
     await SettingsService.getInstance();
 
     final show = testMediaItem(
@@ -614,18 +618,19 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
-    // Every season hub surfaces its own season as the leading options item —
-    // the D-pad path to mark a whole season watched/unwatched (#2156).
-    final rail = tester.widget<TvBrowseRail>(find.byType(TvBrowseRail));
-    expect(rail.leadingItemForHub, isNotNull);
-    final seasonHubs = rail.hubs.where((hub) => hub.id.startsWith('detail_season_')).toList();
-    expect(seasonHubs, hasLength(2));
-    expect(rail.leadingItemForHub!(seasonHubs[0])?.id, season1.id);
-    expect(rail.leadingItemForHub!(seasonHubs[1])?.id, season2.id);
+    // Custom fork: the D-pad path to mark a whole season watched/unwatched
+    // (#2156) is the menu of its tab.
+    final tabs = find.byType(FocusableTabChip);
+    expect(tabs, findsNWidgets(2));
+    expect(tester.widget<FocusableTabChip>(tabs.at(1)).label, 'Season 2');
+    final menu = find.ancestor(of: tabs.at(1), matching: find.byType(MediaContextMenu));
+    expect((tester.widget<MediaContextMenu>(menu).item as MediaItem).id, season2.id);
+    expect(tester.widget<FocusableTabChip>(tabs.at(1)).onLongPress, isNotNull);
+    final score = find.descendant(of: tabs.at(1), matching: find.byType(CoverScoreBuilder));
+    expect(tester.widget<CoverScoreBuilder>(score).item.id, season2.id);
 
-    // Non-season hubs (flatten episodes, actors, extras, related) get none.
-    const flattenHub = MediaHub(id: 'detail_episodes', title: 'Episodes', type: 'episode', items: <MediaItem>[]);
-    expect(rail.leadingItemForHub!(flattenHub), isNull);
+    final rail = tester.widget<TvBrowseRail>(find.byType(TvBrowseRail));
+    expect(rail.hubs.where((hub) => hub.id.startsWith('detail_season_')).single.items.single.id, episode1.id);
   });
   testWidgets('TV detail reveal still waits for the supplemental sections', (tester) async {
     // Counterpart to the test above: the early paint does NOT move the TV
@@ -1024,9 +1029,8 @@ void main() {
     tester.state<TvBrowseRailState>(find.byType(TvBrowseRail)).requestFocus();
     await tester.pump();
 
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
-    await tester.pump();
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pump();
     expect(find.descendant(of: find.byType(MediaCard), matching: find.text('Episode 2')), findsNothing);
 
@@ -1641,6 +1645,165 @@ void main() {
       expect(client.itemReads, 0);
       expect(client.sourceReads, 0);
       expect(client.earlyPaints, isEmpty);
+    });
+  });
+
+  group('TV detail grid of episodes', () {
+    Future<void> open(WidgetTester tester, {int seasons = 3, int episodes = 12, int? onDeck}) async {
+      await SettingsService.getInstance();
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      MediaItem item(String id, MediaKind kind, String title, {int? index, String? parentId, int? parentIndex}) =>
+          testMediaItem(
+            id: id,
+            backend: MediaBackend.jellyfin,
+            kind: kind,
+            title: title,
+            index: index,
+            parentId: parentId,
+            parentIndex: parentIndex,
+            grandparentId: kind == MediaKind.episode ? 'show' : null,
+            genres: kind == MediaKind.show ? const ['Drama', 'Mystery'] : null,
+            summary: 'About $title.',
+            serverId: 'server_1',
+            serverName: 'Server',
+          );
+      final show = item('show', MediaKind.show, 'The Show');
+      final all = [
+        for (var s = 1; s <= seasons; s++) item('s$s', MediaKind.season, 'Season $s', index: s, parentId: 'show'),
+      ];
+      final client = _FakeMediaServerClient(
+        show: show,
+        childrenByParent: {
+          'show': all,
+          for (final season in all)
+            season.id: [
+              for (var e = 1; e <= episodes; e++)
+                item(
+                  '${season.id}e$e',
+                  MediaKind.episode,
+                  'Title ${season.index}-$e',
+                  index: e,
+                  parentId: season.id,
+                  parentIndex: season.index,
+                ),
+            ],
+        },
+      );
+      if (onDeck != null) client.onDeckEpisode = client.childrenByParent['s1']![onDeck - 1];
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: ChangeNotifierProvider<MultiServerProvider>.value(
+            value: testMultiServer(clients: [client]).provider,
+            child: InputModeTracker(
+              child: MaterialApp(
+                theme: monoTheme(MonoPalette.dark),
+                home: withProfileNavigationScope(child: MediaDetailScreen(metadata: show)),
+              ),
+            ),
+          ),
+        ),
+      );
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+    }
+
+    Future<void> press(WidgetTester tester, LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      // An Apple TV, which the tests are, scrolls for half a second.
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+    }
+
+    String? focused() => FocusManager.instance.primaryFocus?.debugLabel;
+    TvBrowseRail rail(WidgetTester tester) => tester.widget<TvBrowseRail>(find.byType(TvBrowseRail));
+    Finder card(String title) => find.ancestor(
+      of: find.descendant(of: find.byType(MediaCard), matching: find.text(title)),
+      matching: find.byType(MediaCard),
+    );
+
+    testWidgets('has five side by side and the rest below', (tester) async {
+      await open(tester);
+      final rows = rail(tester).hubs.where((hub) => hub.id.startsWith('detail_season_')).toList();
+      expect([for (final row in rows) row.items.length], [5, 5, 2]);
+      final first = tester.getRect(card('Title 1-1'));
+      final fifth = tester.getRect(card('Title 1-5'));
+      expect(tester.getRect(card('Title 1-2')).top, fifth.top);
+      expect(first.left, closeTo(960 - fifth.right, 8), reason: 'the same margin on both sides');
+      expect(tester.getRect(card('Title 1-6')).left, closeTo(first.left, 4));
+      expect(find.text('Drama'), findsOneWidget);
+    });
+
+    testWidgets('gets the screen below its first row', (tester) async {
+      await open(tester);
+      final info = find.byKey(const ValueKey('tv_detail_compact_info'));
+      final tab = find.byType(FocusableTabChip).first;
+      final top = tester.getTopLeft(tab).dy;
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(info, findsNothing);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      expect(tester.getTopLeft(tab).dy, lessThan(top - 100));
+      expect(find.descendant(of: info, matching: find.text('About Title 1-7.')), findsOneWidget);
+      expect(tester.getRect(info).bottom, lessThanOrEqualTo(tester.getTopLeft(tab).dy));
+      expect(tester.getRect(card('Title 1-12')).bottom, lessThanOrEqualTo(540));
+
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      expect(tester.getTopLeft(tab).dy, top);
+      expect(info, findsNothing);
+    });
+
+    testWidgets('the last row leaves no gap below it', (tester) async {
+      await open(tester, seasons: 2, episodes: 16);
+      for (var i = 0; i < 3; i++) {
+        await press(tester, LogicalKeyboardKey.arrowDown);
+      }
+      expect(find.text('S1E16'), findsOneWidget);
+      expect(tester.getRect(card('Title 1-16')).bottom, inInclusiveRange(480, 540));
+      expect(tester.getRect(card('Title 1-11')).top, greaterThan(150));
+    });
+
+    testWidgets('the seasons above show their episodes as the focus passes', (tester) async {
+      await open(tester, onDeck: 7);
+      expect(find.text('S1E7'), findsOneWidget);
+      // At rest the row in question stands right below the seasons.
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      expect(focused(), 'season_tab_0');
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(focused(), 'season_tab_1');
+      expect(card('Title 2-1'), findsOneWidget);
+      expect(card('Title 1-7'), findsNothing);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      expect(focused(), 'tv_browse_rail');
+      expect(find.text('S2E1'), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      expect(find.text('S2E6'), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      expect(find.text('S1E7'), findsOneWidget, reason: 'the next one to watch');
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      expect(focused(), anyOf('season_tab_0', 'play_button'));
+    });
+
+    testWidgets('a held key only loads the season it stops at', (tester) async {
+      await open(tester, seasons: 8);
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      for (var i = 0; i < 6; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      expect(focused(), 'season_tab_6');
+      expect(card('Title 7-1'), findsNothing);
+      // DOWN does not wait for it.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('S7E1'), findsOneWidget);
     });
   });
 
