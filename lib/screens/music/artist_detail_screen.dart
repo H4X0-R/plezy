@@ -157,6 +157,8 @@ class _ArtistDetailScreenState extends BaseMediaListDetailScreen<ArtistDetailScr
               maxLines: 3,
               style: textTheme.bodyMedium?.copyWith(color: tk.textMuted),
               focusNode: _bioFocusNode,
+              onNavigateLeft: () {},
+              onNavigateRight: () {},
               skipTraversal: false,
             ),
           ),

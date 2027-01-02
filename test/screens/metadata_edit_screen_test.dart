@@ -255,6 +255,8 @@ void main() {
     expect(find.byType(MetadataEditScreen), findsOneWidget);
     expect(_tileText('Title', 'Second show'), findsOneWidget);
     expect(find.text('Metadata updated'), findsNothing);
+    // The other screens are told of the change a moment later.
+    await tester.pump(const Duration(milliseconds: 300));
 
     await harness.dispose();
   });

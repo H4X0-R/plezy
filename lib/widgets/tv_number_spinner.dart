@@ -146,9 +146,8 @@ class _TvNumberSpinnerState extends State<TvNumberSpinner> with KeyRepeatHelper<
       }
     } else if (event is KeyRepeatEvent) {
       // The repeat timer from KeyDown already handles value repetition, so
-      // swallow the OS repeats that would otherwise traverse focus. Only
-      // needed when UP/DOWN traverse — otherwise no direction escapes.
-      if (!vertical && (key.isRightKey || key.isLeftKey)) {
+      // swallow the OS repeats that would otherwise traverse focus.
+      if (key.isRightKey || key.isLeftKey || (vertical && (key.isUpKey || key.isDownKey))) {
         return KeyEventResult.handled;
       }
     } else if (event is KeyUpEvent) {

@@ -371,71 +371,52 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     }
   }
 
+  /// The sections below the items, in the order they are shown.
+  List<_ExtraSection> _extraSections(List<MediaItem> subs) {
+    if (widget.isOffline) return const [];
+    List<_ExtraSection> related({required bool shows}) => [
+      for (final section in _relatedSections)
+        if (section.isShow == shows && section.items.isNotEmpty)
+          (title: section.title, collectionId: section.collectionId, items: section.items),
+    ];
+    final own = [if (subs.isNotEmpty) (title: t.collections.title, collectionId: null, items: subs)];
+    // Movie library: Filme → Untersammlungen → Serien.
+    // Show library: Serien → Filme → Untersammlungen.
+    return _inShowLibrary
+        ? [...related(shows: true), ...related(shows: false), ...own]
+        : [...related(shows: false), ...own, ...related(shows: true)];
+  }
+
   List<Widget> _buildExtraSections(
     BuildContext context, {
-    required List<MediaItem> subs,
+    required List<_ExtraSection> sections,
     required EdgeInsets gridPadding,
     required double inset,
     required bool isTv,
   }) {
-    if (widget.isOffline) return const [];
-    final titleInset = isTv ? inset : 16.0;
     final slivers = <Widget>[];
     var offset = totalSize;
     // Start of the section above the one being built, for up-navigation.
     int? previousStart = totalSize > 0 ? 0 : null;
-    void addRelated({required bool shows}) {
-      for (final section in _relatedSections) {
-        if (section.isShow != shows) continue;
-        slivers.add(_buildSectionTitle(context, section.title, inset: titleInset, isTv: isTv));
-        slivers.add(
-          SliverPadding(
-            padding: gridPadding,
-            sliver: buildFocusableGrid(
-              items: section.items,
-              onRefresh: (_) {},
-              collectionId: section.collectionId,
-              indexOffset: offset,
-              previousSectionStart: previousStart,
-              widthForColumnCount: _widthForColumnCount(context),
-            ),
-          ),
-        );
-        if (section.items.isNotEmpty) previousStart = offset;
-        offset += section.items.length;
-      }
-    }
-
-    void addSubs() {
-      if (subs.isEmpty) return;
-      slivers.add(_buildSectionTitle(context, t.collections.title, inset: titleInset, isTv: isTv));
+    for (final (index, section) in sections.indexed) {
+      slivers.add(_buildSectionTitle(context, section.title, inset: isTv ? inset : 16, isTv: isTv));
       slivers.add(
         SliverPadding(
           padding: gridPadding,
           sliver: buildFocusableGrid(
-            items: subs,
+            items: section.items,
             onRefresh: (_) {},
-            onListRefresh: ContentChanges.instance.changed,
+            collectionId: section.collectionId,
+            onListRefresh: section.collectionId == null ? ContentChanges.instance.changed : null,
             indexOffset: offset,
             previousSectionStart: previousStart,
+            nextSectionCount: index + 1 < sections.length ? sections[index + 1].items.length : 0,
             widthForColumnCount: _widthForColumnCount(context),
           ),
         ),
       );
       previousStart = offset;
-      offset += subs.length;
-    }
-
-    // Movie library: Filme → Untersammlungen → Serien.
-    // Show library: Serien → Filme → Untersammlungen.
-    if (_inShowLibrary) {
-      addRelated(shows: true);
-      addRelated(shows: false);
-      addSubs();
-    } else {
-      addRelated(shows: false);
-      addSubs();
-      addRelated(shows: true);
+      offset += section.items.length;
     }
     return slivers;
   }
@@ -480,8 +461,8 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
 
     return [
       if (hasItems) ...[
-        FocusableAction(icon: Symbols.play_arrow_rounded, tooltip: t.common.play, onPressed: playItems),
-        FocusableAction(icon: Symbols.shuffle_rounded, tooltip: t.common.shuffle, onPressed: shufflePlayItems),
+        FocusableAction(debugLabel: 'collection_play', icon: Symbols.play_arrow_rounded, tooltip: t.common.play, onPressed: playItems),
+        FocusableAction(debugLabel: 'collection_shuffle', icon: Symbols.shuffle_rounded, tooltip: t.common.shuffle, onPressed: shufflePlayItems),
       ],
       // Emptiness is handled inside [_downloadCollection], so the download
       // entry stays visible for empty collections.
@@ -495,6 +476,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       ),
       // Custom fork: reload button (pull-to-refresh needs touch).
       FocusableAction(
+        debugLabel: 'collection_refresh',
         refreshSpin: _refreshSpin,
         tooltip: t.common.refresh,
         onPressed: () {
@@ -504,7 +486,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       ),
       // Custom fork: edit name, sort title and labels right here.
       if (supportsMetadataEdit(mediaClient, MediaKind.collection))
-        FocusableAction(icon: Symbols.edit_rounded, tooltip: t.metadataEdit.editMetadata, onPressed: _editCollection),
+        FocusableAction(debugLabel: 'collection_edit', icon: Symbols.edit_rounded, tooltip: t.metadataEdit.editMetadata, onPressed: _editCollection),
     ];
   }
 
@@ -637,6 +619,8 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
               focusNode: _summaryFocusNode,
               onNavigateUp: _backFocusNode.requestFocus,
               onNavigateDown: _focusActions,
+              onNavigateLeft: () {},
+              onNavigateRight: () {},
               skipTraversal: false,
             ),
           ),
@@ -841,6 +825,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         if (!_subCollections.any((own) => own.id == sub.id)) sub,
     ];
     final gridPadding = EdgeInsets.symmetric(horizontal: isTv ? inset - 8 : 8);
+    final sections = _extraSections(subs);
 
     return buildDetailScaffold(
       onRefresh: widget.isOffline
@@ -876,18 +861,22 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
               onListRefresh: widget.isOffline ? loadItems : ContentChanges.instance.changed,
               isOffline: widget.isOffline,
               shape: _isMusic ? CardShape.square : null,
+              nextSectionCount: sections.isEmpty ? 0 : sections.first.items.length,
               widthForColumnCount: _widthForColumnCount(context),
             ),
           ),
         // Extra sections below the items: same-named collections of other
         // libraries and the sub-collections. They share the screen-global
         // focus index space (indexOffset), so the D-pad moves between them.
-        ..._buildExtraSections(context, subs: subs, gridPadding: gridPadding, inset: inset, isTv: isTv),
+        ..._buildExtraSections(context, sections: sections, gridPadding: gridPadding, inset: inset, isTv: isTv),
       ],
       above: _buildChrome(context),
     );
   }
 }
+
+/// A titled grid below the items, without [collectionId] the sub-collections.
+typedef _ExtraSection = ({String title, String? collectionId, List<MediaItem> items});
 
 /// Contents of a same-named collection in another library.
 typedef _RelatedSection = ({String title, String collectionId, bool isShow, List<MediaItem> items});

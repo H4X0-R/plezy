@@ -124,6 +124,9 @@ class _LibrariesScreenState extends State<LibrariesScreen>
     }
   }
 
+  /// Custom fork: without tabs the chips are next, not the covers below them.
+  void _focusBelowActions() => _hasTabStrip ? _focusCurrentTab() : _focusCurrentTabFromTabBar();
+
   @override
   List<FocusNode> get tabChipFocusNodes => _tabFocusNodes;
 
@@ -1032,7 +1035,7 @@ class _LibrariesScreenState extends State<LibrariesScreen>
         FocusableActionBar(
           key: _actionBarKey,
           onNavigateLeft: _navigateLeftFromActions,
-          onNavigateDown: _focusCurrentTab,
+          onNavigateDown: _focusBelowActions,
           actions: appBarActions(),
         ),
       ],
@@ -1063,7 +1066,7 @@ class _LibrariesScreenState extends State<LibrariesScreen>
             FocusableActionBar(
               key: _actionBarKey,
               onNavigateLeft: _navigateLeftFromActions,
-              onNavigateDown: _focusCurrentTab,
+              onNavigateDown: _focusBelowActions,
               actions: appBarActions(),
             ),
           ],

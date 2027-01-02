@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import '../focus/focusable_action_bar.dart';
 import '../focus/input_mode_tracker.dart';
@@ -55,13 +57,18 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
     scrollController.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
   }
 
+  // Custom fork: asks the bar, as building the actions may watch providers, which
+  // only a build may do.
+  bool get _hasNoActions => (actionBarKey.currentWidget as FocusableActionBar?)?.actions.isEmpty ?? true;
+
   /// Handle BACK key from content - navigate to app bar and set flag to prevent PopScope exit
   void handleBackFromContent() {
-    if (getAppBarActions().isEmpty) {
+    if (_hasNoActions) {
       if (mounted) Navigator.pop(context);
       return;
     }
-    backHandledByKeyEvent = true;
+    // Custom fork: no flag for the system back here. BackKeyCoordinator knows
+    // this press, and a flag left behind swallowed the next one.
     navigateToAppBar();
   }
 
@@ -133,7 +140,7 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
       return false;
     }
 
-    if (isAppBarFocused || getAppBarActions().isEmpty) {
+    if (isAppBarFocused || _hasNoActions) {
       return true;
     } else {
       // Focus app bar first
@@ -165,6 +172,8 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
     if (mounted && hasItems) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
+        // Custom fork: the refresh button keeps the focus.
+        if (actionBarKey.currentState?.hasFocus ?? false) return;
         if (InputModeTracker.isKeyboardMode(context, listen: false)) {
           setState(() {
             isAppBarFocused = false;
@@ -191,6 +200,7 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
     CardShape? shape,
     int indexOffset = 0,
     int? previousSectionStart,
+    int? nextSectionCount,
     double? widthForColumnCount,
   }) {
     return buildSparseFocusableGrid(
@@ -203,6 +213,7 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
       shape: shape,
       indexOffset: indexOffset,
       previousSectionStart: previousSectionStart,
+      nextSectionCount: nextSectionCount,
       widthForColumnCount: widthForColumnCount,
     );
   }
@@ -226,6 +237,9 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
   /// app-bar handoff for a screen with focusable content between the two.
   /// [isOffline] renders downloaded items from local artwork and opens them
   /// offline.
+  /// Custom fork: [nextSectionCount] is the number of items in the grid below,
+  /// 0 for none. Down from the last row leads there in the same column, where the
+  /// framework might skip a short one.
   /// Custom fork: with [widthForColumnCount] as many items stand side by side as
   /// fit into that width, whatever margins this grid has.
   Widget buildSparseFocusableGrid({
@@ -241,6 +255,7 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
     bool isOffline = false,
     VoidCallback? onFirstRowNavigateUp,
     int? previousSectionStart,
+    int? nextSectionCount,
     double? widthForColumnCount,
   }) {
     return SettingsBuilder(
@@ -292,7 +307,15 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
                     columnCount: position.columnCount,
                   )
                 : null,
-            onNavigateDown: below == null ? null : () => focusIndex(below),
+            onNavigateDown: below != null
+                ? () => focusIndex(below)
+                : nextSectionCount == null
+                ? null
+                : () {
+                    if (nextSectionCount == 0) return;
+                    final column = position.index % position.columnCount;
+                    focusIndex(totalItems + math.min(column, nextSectionCount - 1));
+                  },
             onNavigateLeft: position.left(focusIndex),
             onNavigateRight: position.right(focusIndex),
             onBack: handleBackFromContent,

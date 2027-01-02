@@ -473,8 +473,10 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
             : null,
       ),
       trailing: const AppIcon(Symbols.chevron_right_rounded),
-      enabled: !_isCommitting,
-      onTap: _isCommitting ? null : onTap,
+      // Custom fork: disabled while saving, the row would lose the focus.
+      onTap: () {
+        if (!_isCommitting) onTap();
+      },
       dense: false,
       visualDensity: VisualDensity.standard,
     );
@@ -506,8 +508,9 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
       ),
       title: Text(field.label),
       trailing: const AppIcon(Symbols.chevron_right_rounded),
-      enabled: !_isCommitting,
-      onTap: _isCommitting ? null : () => _openArtworkPicker(field),
+      onTap: () {
+        if (!_isCommitting) _openArtworkPicker(field);
+      },
       dense: false,
       visualDensity: VisualDensity.standard,
     );

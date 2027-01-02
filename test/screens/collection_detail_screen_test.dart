@@ -286,6 +286,11 @@ void main() {
     expect(await press(LogicalKeyboardKey.arrowRight), 'sub2');
     expect(await press(LogicalKeyboardKey.arrowUp), last);
 
+    // A column the next section does not have leads to its last one.
+    tester.widget<FocusableMediaCard>(find.byKey(const Key('sub3'))).focusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    expect(await press(LogicalKeyboardKey.arrowDown), 'sub3', reason: 'nothing below');
+
     // Right past the end of a row goes on with the next one.
     tester.widget<FocusableMediaCard>(find.byKey(Key('m${wide * 2 - 1}'))).focusNode!.requestFocus();
     await tester.pumpAndSettle();
@@ -347,6 +352,57 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(on('Play'), isTrue);
+
+    // Refreshing leaves the focus where it is.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(on('Refresh'), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(on('Refresh'), isTrue);
+
+    expect(await open(columns + wide), wide);
+    final below = 'm${wide + columns}';
+    tester.widget<FocusableMediaCard>(find.byKey(Key(below))).focusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    expect(await press(LogicalKeyboardKey.arrowDown), 'sub3');
+  });
+
+  testWidgets('back leaves from the summary after it came up from the films', (tester) async {
+    TvDetectionService.debugSetAppleTVOverride(true);
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    InputModeTracker.debugIsAndroid = true;
+    addTearDown(() => InputModeTracker.debugIsAndroid = null);
+    final harness = await _createHarness([_movie('movie_1', 'First movie', year: 2007)]);
+    await tester.pumpWidget(
+      harness.wrap(
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute<void>(builder: (_) => CollectionDetailScreen(collection: _movieCollection))),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    tester.widget<FocusableMediaCard>(find.byType(FocusableMediaCard)).focusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(CollectionDetailScreen), findsOneWidget, reason: 'first to the actions');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus!.debugLabel, 'collection_summary');
+    // What Android does with a key nobody took.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(CollectionDetailScreen), findsNothing);
   });
 
   group('backdrop poster stand-in blur', () {

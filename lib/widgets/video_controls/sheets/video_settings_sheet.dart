@@ -251,7 +251,10 @@ class _SettingsToggleItemState extends State<_SettingsToggleItem> {
         return FocusableListTile(
           title: Text(widget.title),
           trailing: LeanSwitch(value: displayedValue, onChanged: isPending ? null : _write),
-          onTap: isPending ? null : () => _write(!displayedValue),
+          // Custom fork: without onTap the row would lose the focus meanwhile.
+          onTap: () {
+            if (!isPending) _write(!displayedValue);
+          },
         );
       },
     );

@@ -114,6 +114,9 @@ class FocusableActionBarState extends State<FocusableActionBar> {
     return index == null ? null : _focusNodes[index];
   }
 
+  /// Custom fork: whether one of the actions has the focus.
+  bool get hasFocus => _hasAnyFocus;
+
   void requestFocusOnFirst() => firstEnabledFocusNode?.requestFocus();
 
   int? _previousEnabledIndex(int index) {

@@ -4216,6 +4216,8 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
                               onSelect: openDetails,
                               onNavigateUp: _backButtonFocusNode.requestFocus,
                               onNavigateDown: _focusTvDetailActionRow,
+                              onNavigateLeft: () {},
+                              onNavigateRight: () {},
                               onBack: _popMediaDetailIfBackNotSuppressed,
                               useBackgroundFocus: true,
                               disableScale: true,

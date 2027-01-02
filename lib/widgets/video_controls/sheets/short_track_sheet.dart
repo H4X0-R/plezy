@@ -256,10 +256,15 @@ class _ShortTrackSheetState extends State<ShortTrackSheet> {
     final none = _none.contains(languageCode);
     return FocusableListTile(
       key: key,
-      enabled: !none,
-      title: Text(LanguageCodes.getLanguageName(languageCode) ?? languageCode, maxLines: 1, overflow: .ellipsis),
+      // Not disabled, as that would take the focus from the row.
+      title: Text(
+        LanguageCodes.getLanguageName(languageCode) ?? languageCode,
+        style: none ? TextStyle(color: Theme.of(context).disabledColor) : null,
+        maxLines: 1,
+        overflow: .ellipsis,
+      ),
       subtitle: none ? const Text('Keine gefunden', style: TextStyle(fontSize: 12)) : null,
-      onTap: () => _pick(download),
+      onTap: none ? () {} : () => _pick(download),
     );
   }
 

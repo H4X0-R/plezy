@@ -17,6 +17,9 @@ class _OverlaySheetEntry {
   final Completer<dynamic> completer;
   final FocusNode? initialFocusNode;
 
+  /// Custom fork: the row a further page was opened from.
+  FocusNode? openedFrom;
+
   _OverlaySheetEntry({required this.builder, required this.completer, this.initialFocusNode});
 }
 
@@ -419,6 +422,7 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
     final completer = Completer<T?>();
     final entry = _OverlaySheetEntry(builder: builder, completer: completer, initialFocusNode: initialFocusNode);
 
+    _pageStack.last.openedFrom = _sheetFocusScopeNode.focusedChild;
     setState(() {
       _pageStack.add(entry);
     });
@@ -497,7 +501,12 @@ class _OverlaySheetHostState extends State<OverlaySheetHost> with SingleTickerPr
         // focus that instead of the first descendant.
         final topEntry = _pageStack.isNotEmpty ? _pageStack.last : null;
         final initialNode = topEntry?.initialFocusNode;
-        if (initialNode != null && initialNode.context != null) {
+        final openedFrom = topEntry?.openedFrom;
+        topEntry?.openedFrom = null;
+        // A node that is gone has no parent any more, but keeps its context.
+        if (openedFrom != null && openedFrom.parent != null && openedFrom.canRequestFocus) {
+          openedFrom.requestFocus();
+        } else if (initialNode != null && initialNode.context != null) {
           initialNode.requestFocus();
         } else {
           _focusFirstDescendant();

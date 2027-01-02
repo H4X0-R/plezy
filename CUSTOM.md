@@ -142,6 +142,11 @@ Staffel, auf der man stehen bleibt. OK oder runter geht zu den Folgen, langes OK
 - **Tasten bei stillem Bild:** `InputModeTracker` fordert nach jeder Taste ein
   neues Bild an. Viele Sprünge laufen in `addPostFrameCallback`, und das allein
   löst keins aus; die Taste wirkte dann erst bei der nächsten.
+- **Zeilen nie sperren, während etwas speichert:** Eine gesperrte Zeile verliert den
+  Rahmen, und die nächste Taste springt irgendwohin. Stattdessen das OK ins Leere
+  laufen lassen.
+- **Runter aus der Kopfzeile** der Mediathek führt zu den Knöpfen für Filter und
+  Sortierung, dann erst zu den Covern.
 - **Zurück-Taste:** `maybePop()` wird am Fernseher abgelehnt (`canPop: false`).
   Eigene `onBack` müssen `_popMediaDetailIfBackNotSuppressed` nehmen.
 - **Raster:** Jede Zeile ist ein eigener Hub von `TvBrowseRail`
