@@ -1,0 +1,24 @@
+diff --git a/patches/mpv/series.windows b/patches/mpv/series.windows
+index 27d01f1..9c46c50 100644
+--- a/patches/mpv/series.windows
++++ b/patches/mpv/series.windows
+@@ -4,3 +4,4 @@
+ # Every group but android: a MediaCodec that starts failing mid-stream rarely
+ # recovers, and waiting out its error burst only delays the software fallback.
+ 0025-vd-lavc-recover-hwdec-after-decode-error-burst.patch
++9001-sub-refresh-in-background.patch
+diff --git a/platforms/windows/build.sh b/platforms/windows/build.sh
+index 6d0d012..1ed32d1 100755
+--- a/platforms/windows/build.sh
++++ b/platforms/windows/build.sh
+@@ -106,6 +106,10 @@ git -C "$SRC" reset --hard -q "$WINBUILD_COMMIT"
+ 
+ echo "==> pinning packages to versions.json"
+ python3 "$HERE/pin_packages.py" --winbuild "$SRC"
++# Plezy: nur was dieser Rechner braucht, und sparsam mit dem Speicher.
++sed -i "s/'AArch64,X86,NVPTX'/'X86,NVPTX'\\n        -DLLVM_PARALLEL_LINK_JOBS=1/" "$SRC/toolchain/llvm/llvm.cmake"
++sed -i 's/-Dpdf-build=enabled/-Dpdf-build=disabled/' "$SRC/packages/mpv.cmake"
++sed -i "/<BINARY_DIR>\/mpv.pdf/d" "$SRC/packages/mpv.cmake"
+ 
+ echo "==> configuring for $ARCH-w64-mingw32 (clang toolchain)"
+ # SINGLE_SOURCE_LOCATION and RUSTUP_LOCATION sit outside the per-arch build

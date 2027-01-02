@@ -46,6 +46,8 @@ Gemessen mit 20-Mbit/s-Film über 40 Mbit/s: 7,2 s Standbild vorher, jetzt keins
 Ist der Puffer fast leer und die Leitung kaum schneller als der Film, puffert es
 weiterhin, aber kürzer.
 
+Der PC hat dieselbe Änderung, siehe `../mpv-windows/LIESMICH.md`.
+
 ## Neu bauen (bei neuem mpv-build-Stand)
 
 Unter Linux mit NDK r29:

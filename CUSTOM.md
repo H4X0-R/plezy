@@ -548,7 +548,7 @@ Fernseher.
 
 Derselbe Kern wechselt den Untertitel, ohne dass der Film steht: Er liest die neuen
 im Hintergrund nach, bis dahin fehlt kurz der Untertitel. Das Handy hat denselben
-Kern. Der PC hat noch den Original-Kern und lädt beim Wechsel kurz.
+Kern, der PC einen eigenen mit derselben Änderung (`custom/mpv-windows`).
 
 ## Besetzung unter der Zeitleiste
 

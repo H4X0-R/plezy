@@ -20,6 +20,14 @@ endif()
 string(JSON MPV_ASSET_BASE GET "${MPV_LOCK}" artifacts windows assetBase)
 string(JSON MPV_ASSET GET "${MPV_LOCK}" artifacts windows assets "${MPV_ARCH}" asset)
 string(JSON MPV_SHA256 GET "${MPV_LOCK}" artifacts windows assets "${MPV_ARCH}" checksum)
+set(MPV_URL "${MPV_ASSET_BASE}/${MPV_ASSET}")
+
+# Custom fork: the same libmpv plus custom/mpv-tv/untertitel-wechsel.patch
+# (switching subtitles does not stop the film), see custom/mpv-windows.
+if(MPV_ARCH STREQUAL "x86_64")
+  set(MPV_URL "${CMAKE_CURRENT_SOURCE_DIR}/../custom/mpv-windows/libmpv-windows-x86_64.zip")
+  set(MPV_SHA256 "f6f88b857eb1964bc0835a864e7c8e917f75cc02d97bbff408d07ba023e71540")
+endif()
 
 # Plain zips extract with CMake's built-in libarchive on every host arch, so
 # both arches share the FetchContent path (the old mpv-dev 7z needed a
@@ -27,7 +35,7 @@ string(JSON MPV_SHA256 GET "${MPV_LOCK}" artifacts windows assets "${MPV_ARCH}" 
 include(FetchContent)
 FetchContent_Declare(
   mpv_dev
-  URL "${MPV_ASSET_BASE}/${MPV_ASSET}"
+  URL "${MPV_URL}"
   URL_HASH SHA256=${MPV_SHA256}
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
