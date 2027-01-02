@@ -1126,6 +1126,9 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
             .writeProperty('picture-watch', 'yes')
             .catchError((Object e) => appLogger.d('No early word of the picture', error: e)),
       );
+      for (final (name, value) in startPresets) {
+        if (!player.holdsPreset(name, value)) player.preset(name, value);
+      }
     }
 
     // Custom fork: the picture does not wait for the sound. Only the TV build's

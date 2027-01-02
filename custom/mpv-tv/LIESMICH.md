@@ -3,10 +3,10 @@
 `android/app/src/main/jniLibs/*/libmpv.so` ist die libmpv aus
 [edde746/mpv-build](https://github.com/edde746/mpv-build) (Commit
 `a788e5899c3ca14189d3dadbc3377becc0d0b590`, AAR siehe `aar.txt`) plus
-`bild-vor-ton.patch`, `untertitel-wechsel.patch`, `ton-wechsel.patch` und
-`folge-voraus.patch`. Alles andere (FFmpeg, libplayer, libc++) kommt weiter aus
+`bild-vor-ton.patch`, `untertitel-wechsel.patch`, `ton-wechsel.patch`,
+`folge-voraus.patch` und `start-schneller.patch`. Alles andere (FFmpeg, libplayer, libc++) kommt weiter aus
 dem AAR. Android mit x86_64 behält das Original. Das Handy
-nutzt alles außer dem ersten: `audio-open-async` bleibt dort auf `no`.
+nutzt alles außer dem ersten und dem letzten: Deren Optionen bleiben dort auf `no`.
 
 ## Was `bild-vor-ton.patch` macht
 
@@ -80,7 +80,22 @@ file“, „Using prefetched/prefetching URL“.
 Geprüft unter Linux mit ASAN und TSAN, auch falsche, tote und hängende Adressen,
 schnelles Hin und Her, Zurücknehmen und Beenden währenddessen.
 
-Der PC hat alle drei Änderungen, siehe `../mpv-windows/LIESMICH.md`.
+## Was `start-schneller.patch` macht
+
+Zwei neue Optionen, beide aus, solange die App sie nicht einschaltet
+(`startPresets` in `lib/services/player_presets.dart`, nur Fernseher):
+
+- `sub-open-async=yes`: Beim Start einer Datei richtet ein eigener Thread die
+  Untertitel ein, erst wenn Bild und Ton laufen (spätestens 0,5 s nach dem Bild).
+  Im Original wartet das Bild darauf, am Fire TV 20 bis 130 ms. Der Untertitel
+  fehlt so lange. Im mpv-Protokoll: „subtitles set up beside the video“.
+- `start-seek-early=yes`: Der Demuxer springt zur Fortsetzen-Stelle und liest dort
+  schon, während die Decoder noch öffnen, statt danach. Nur mit `hr-seek=no`.
+
+Geprüft unter Linux mit ASAN: gut 40 Starts mit zufälligem Spurwechsel, Spulen, Pause
+und Dateiwechsel mittendrin. Nicht mit TSAN geprüft, das lief auf dem Rechner nicht.
+
+Der PC hat `untertitel-wechsel`, `ton-wechsel` und `folge-voraus`, siehe `../mpv-windows/LIESMICH.md`.
 
 ## Neu bauen (bei neuem mpv-build-Stand)
 
@@ -89,7 +104,8 @@ Unter Linux mit NDK r29:
 1. mpv-build auf dem Commit aus `mpv-build.lock.json` holen,
    `platforms/android/download.sh` ausführen.
 2. In `platforms/android/deps/mpv`: `patch -p1 < bild-vor-ton.patch`,
-   dann `untertitel-wechsel.patch`, `ton-wechsel.patch` und `folge-voraus.patch` genauso.
+   dann `untertitel-wechsel.patch`, `ton-wechsel.patch`, `folge-voraus.patch` und
+   `start-schneller.patch` genauso.
 3. `platforms/android/build.sh --arch armv7l mpv` und `--arch arm64 mpv`
    (ohne `-n` mit allen Abhängigkeiten).
 4. `llvm-strip --strip-unneeded` auf `prefix/<abi>/lib/libmpv.so`, Ergebnis nach

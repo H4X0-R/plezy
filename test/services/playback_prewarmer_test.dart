@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +13,7 @@ import 'package:plezy/database/app_database.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:plezy/media/media_item.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
+import 'package:plezy/providers/offline_mode_provider.dart';
 import 'package:plezy/services/playback_prewarmer.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/plex_client.dart';
@@ -226,6 +228,93 @@ void main() {
     prewarmer.videoStarts(started);
     await until(tester, () => prewarmer.describe(reading).startsWith('abgebrochen'));
     server.holdData[reading.id]!.complete();
+  });
+
+  group('a server outside the home network', () {
+    const linkChanges = EventChannel('dev.fluttercommunity.plus/connectivity_status');
+    MockStreamHandlerEventSink? linkSink;
+    setUpAll(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockStreamHandler(
+        linkChanges,
+        MockStreamHandler.inline(
+          onListen: (_, sink) {
+            linkSink = sink;
+          },
+        ),
+      ),
+    );
+
+    Future<(BuildContext, PlexClient)> away(WidgetTester tester, List<ConnectivityResult> links) async {
+      server = (await tester.runAsync(_Server.start))!;
+      addTearDown(() => server.files.close(force: true));
+      final client = testPlexClient(
+        serverId: ServerId('server-1'),
+        // Reached here, but no address of a home network.
+        baseUrl: 'http://localhost.:${server.files.port}',
+        handler: server.answer,
+      );
+      final servers = testMultiServer(clients: [client]);
+      final offlineMode = OfflineModeProvider(servers.manager)..applyConnectivityResults(links);
+      addTearDown(offlineMode.dispose);
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<MultiServerProvider>.value(value: servers.provider),
+            ChangeNotifierProvider<OfflineModeProvider>.value(value: offlineMode),
+          ],
+          child: const SizedBox(),
+        ),
+      );
+      return (tester.element(find.byType(SizedBox)), client);
+    }
+
+    // The first here: the reader listens from then on, on the clock of this test.
+    testWidgets('is not read on from once the Wi-Fi is gone', (tester) async {
+      final (context, _) = await away(tester, [ConnectivityResult.wifi]);
+      final item = film();
+      server.holdData[item.id] = Completer();
+      prewarmer.start(context, owner: 'detail', items: [item]);
+      await until(tester, () => server.read.contains(item.id));
+      linkSink!.success(['wifi', 'vpn']);
+      await tester.pump();
+      expect(prewarmer.describe(item), isNot(startsWith('abgebrochen')));
+      linkSink!.success(['mobile']);
+      await until(tester, () => prewarmer.describe(item).startsWith('abgebrochen'));
+      server.holdData[item.id]!.complete();
+    });
+
+    for (final link in [ConnectivityResult.wifi, ConnectivityResult.ethernet]) {
+      testWidgets('is read ahead from over ${link.name}', (tester) async {
+        final (context, _) = await away(tester, [link]);
+        final item = film();
+        prewarmer.start(context, owner: 'detail', items: [item]);
+        await until(tester, () => isDone(item));
+        expect(server.read, contains(item.id));
+      });
+    }
+
+    testWidgets('is left alone on mobile data and on an unknown link', (tester) async {
+      for (final links in [
+        [ConnectivityResult.mobile],
+        [ConnectivityResult.mobile, ConnectivityResult.vpn],
+        [ConnectivityResult.other],
+      ]) {
+        final (context, _) = await away(tester, links);
+        final item = film();
+        prewarmer.start(context, owner: 'detail', items: [item]);
+        await until(tester, () => !isDone(item) && RegExp('Mobilfunk|ohne WLAN').hasMatch(prewarmer.describe(item)));
+        expect(server.read, isEmpty);
+      }
+    });
+
+    testWidgets('is left alone through the relay', (tester) async {
+      final (context, client) = await away(tester, [ConnectivityResult.wifi]);
+      client.goesThroughRelay = () => true;
+      final item = film();
+      prewarmer.start(context, owner: 'detail', items: [item]);
+      await until(tester, () => prewarmer.describe(item).contains('Relay'));
+      expect(server.read, isEmpty);
+    });
   });
 
   testWidgets('another film on the new page ends the reading', (tester) async {

@@ -534,6 +534,9 @@ Fernseher.
   bis 150 ms auf. Was nicht vorgeladen ist, holt die App während des Öffnens.
   Nur, wenn die Tonspur schon feststeht, sonst wie bisher beim Öffnen. Im
   Starttext: „1 von 1, 1 nach dem ersten Bild“, „Untertitel nachgeladen“.
+- **Untertitel aus der Datei nach dem ersten Bild, früher springen (Fernseher)**:
+  `startPresets` (`lib/services/player_presets.dart`) schaltet `sub-open-async` und
+  `start-seek-early` des eigenen Kerns ein, siehe `custom/mpv-tv/LIESMICH.md`.
 - **mpv-Skripte aus (Windows, Linux)**: Konsole, Statistik und Menüs von mpv
   werden nicht mehr geladen (`shared/mpv/mpv_player_common.h`), wie auf Android.
 - **Vorwärmen (alle Geräte)**: `lib/services/playback_prewarmer.dart` liest die
@@ -583,8 +586,9 @@ Fernseher.
   - Bricht Plex eine Antwort mittendrin ab (kam vor, während ein Video lief), liest
     es nach kurzer Pause dort weiter, höchstens dreimal. Im Starttext:
     „…-mal abgerissen“.
-  - Nur Plex im Heimnetz und Originalqualität, nicht über Mobilfunk, nicht bei
-    Downloads. Dieselbe Datei frühestens nach 30 Minuten wieder, außer Datei
+  - Nur Plex und Originalqualität, im Heimnetz und von außen über WLAN oder Kabel,
+    nicht über Mobilfunk oder das Plex-Relay, nicht bei Downloads. Fällt von außen
+    das WLAN weg, hört es sofort auf. Ein Handy-Hotspot zählt als WLAN. Dieselbe Datei frühestens nach 30 Minuten wieder, außer Datei
     oder Fortsetzen-Stelle haben sich geändert.
   - Trailer: Sobald die Detailseite die Extras kennt, liest sie nach allem anderen
     den Anfang des Trailers hinter dem Knopf (`addTrailer`). Er kommt vom Anbieter

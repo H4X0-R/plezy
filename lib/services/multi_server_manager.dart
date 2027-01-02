@@ -555,7 +555,8 @@ class MultiServerManager {
     final account = _plexAccountByServer[serverId];
     client
       ..plexAccountId = account?.id
-      ..plexAccountToken = account?.token;
+      ..plexAccountToken = account?.token
+      ..goesThroughRelay = (() => _isOnRelay(ServerId(serverId)));
 
     // Save the initial endpoint (relay is refused — see _savePreferredEndpoint)
     await _savePreferredEndpoint(ServerId(serverId), storage, baseUrl, capturedServer: server);

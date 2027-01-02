@@ -9,6 +9,12 @@ const directPlayReconnect =
     'reconnect_streamed=1,reconnect_delay_max=600';
 const directPlayTimeout = '60';
 
+/// Custom fork: options of the TV build's own libmpv (`custom/mpv-tv`) for the
+/// start of a file. Setting up the subtitles held the first picture back by
+/// 20 to 130 ms on a Fire TV; they now join the running one. And the place to
+/// go on from is looked up while the decoders are still being opened.
+const startPresets = [('sub-open-async', 'yes'), ('start-seek-early', 'yes')];
+
 /// Custom fork: the mpv options a spare player on a TV is given while it
 /// waits, so the page finds them done; see [SparePlayer].
 ///
@@ -66,5 +72,6 @@ List<(String, String)> playerPresets(SettingsService settings) {
     ('sub-use-margins', settings.read(SettingsService.subtitleUseMargins) ? 'yes' : 'no'),
     ('volume-max', maxVolume.toString()),
     ('volume', volume.toString()),
+    ...startPresets,
   ];
 }

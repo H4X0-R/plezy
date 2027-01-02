@@ -17,12 +17,14 @@ import '../providers/offline_mode_provider.dart';
 import '../providers/shader_provider.dart';
 import '../providers/watch_state_store.dart';
 import '../utils/app_logger.dart';
+import '../utils/connectivity_link_type.dart';
 import '../utils/device_channel.dart';
 import '../utils/formatters.dart' show formatDurationTimestamp;
 import '../utils/platform_detector.dart';
 import '../utils/platform_http_client_stub.dart' if (dart.library.io) '../utils/platform_http_client_io.dart';
 import '../utils/provider_extensions.dart';
 import '../utils/video_player_navigation.dart';
+import 'connectivity_probe.dart';
 import 'cover_scores.dart';
 import 'found_backgrounds.dart';
 import 'home_trailer.dart';
@@ -462,6 +464,18 @@ class PlaybackPrewarmer {
     cancelAll();
   }
 
+  bool _watchesLinks = false;
+
+  /// From outside, the reading would go on over mobile data once the Wi-Fi is
+  /// out of reach. In the home network the server is out of reach then.
+  void _stopOnMobileData() {
+    if (_watchesLinks) return;
+    _watchesLinks = true;
+    ConnectivityProbe.changes.listen((links) {
+      if (!links.hasWifiOrEthernet) cancelAll();
+    });
+  }
+
   /// Stops all reading at once.
   void cancelAll() {
     _stops++;
@@ -483,6 +497,7 @@ class PlaybackPrewarmer {
       }
       return const [];
     }
+    final onWifi = context.read<OfflineModeProvider?>()?.hasWifiOrEthernet ?? false;
     final downloads = context.read<DownloadProvider?>();
     final targets = <_PrewarmTarget>[];
     for (final item in items) {
@@ -514,6 +529,7 @@ class PlaybackPrewarmer {
           Duration(milliseconds: resumeMs),
           preset: _presetFor(context, item),
           isTrailer: trailers,
+          fromOutside: onWifi,
         ),
       );
     }
@@ -690,8 +706,11 @@ class PlaybackPrewarmer {
       if (target.keepServerAnswer) client.acceptOlderPlaybackData(item.id, _followsWithin);
       var uri = Uri.parse(data.videoUrl!);
       if (!isHomeNetworkHost(uri.host)) {
-        finish('nein, Server nicht im Heimnetz');
-        return true;
+        if (!target.fromOutside || client.goesThroughRelay()) {
+          finish(target.fromOutside ? 'nein, nur über das Plex-Relay erreichbar' : 'nein, von außen ohne WLAN');
+          return true;
+        }
+        _stopOnMobileData();
       }
       // The address carries the token; the provider of the trailers, where Plex
       // sends the reader on to, is not to get it with the headers.
@@ -796,6 +815,7 @@ class _PrewarmTarget {
     this.version,
     this.keepServerAnswer = false,
     this.isTrailer = false,
+    this.fromOutside = false,
   });
 
   final PlexClient client;
@@ -809,6 +829,10 @@ class _PrewarmTarget {
 
   /// Read after all others.
   final bool isTrailer;
+
+  /// Also when the server is not in the home network: on Wi-Fi or a cable,
+  /// never on mobile data.
+  final bool fromOutside;
 
   /// The player has started with it, and it is read on for that.
   bool isHandedOver = false;
@@ -835,13 +859,28 @@ class _PrewarmTarget {
     version: version,
     keepServerAnswer: keepServerAnswer,
     isTrailer: isTrailer,
+    fromOutside: fromOutside,
   );
 
-  _PrewarmTarget fromTheBeginning() =>
-      _PrewarmTarget(client, item, Duration.zero, preset: preset, version: version, keepServerAnswer: keepServerAnswer);
+  _PrewarmTarget fromTheBeginning() => _PrewarmTarget(
+    client,
+    item,
+    Duration.zero,
+    preset: preset,
+    version: version,
+    keepServerAnswer: keepServerAnswer,
+    fromOutside: fromOutside,
+  );
 
-  _PrewarmTarget following(ResolvedMediaVersionPreference version, {required bool keepServerAnswer}) =>
-      _PrewarmTarget(client, item, position, preset: preset, version: version, keepServerAnswer: keepServerAnswer);
+  _PrewarmTarget following(ResolvedMediaVersionPreference version, {required bool keepServerAnswer}) => _PrewarmTarget(
+    client,
+    item,
+    position,
+    preset: preset,
+    version: version,
+    keepServerAnswer: keepServerAnswer,
+    fromOutside: fromOutside,
+  );
 }
 
 /// What became of reading one item ahead.

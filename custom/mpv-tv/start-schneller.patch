@@ -1,0 +1,307 @@
+--- a/options/options.c
++++ b/options/options.c
+@@ -768,6 +768,11 @@
+     // leaves the device alone until the first video frame is shown.
+     {"audio-open-async", OPT_CHOICE(audio_open_async,
+         {"no", 0}, {"yes", 1}, {"after-video", 2})},
++    // While a file starts, set the subtitles up on a thread of their own, once
++    // the video is shown.
++    {"sub-open-async", OPT_BOOL(sub_open_async)},
++    // Have the demuxer go to --start while the decoders are being set up.
++    {"start-seek-early", OPT_BOOL(start_seek_early)},
+     {"force-window", OPT_CHOICE(force_vo,
+         {"no", 0}, {"yes", 1}, {"immediate", 2})},
+ 
+--- a/options/options.h
++++ b/options/options.h
+@@ -205,6 +205,8 @@
+     bool audio_stream_silence;
+     float audio_wait_open;
+     int audio_open_async;
++    bool sub_open_async;
++    bool start_seek_early;
+     int force_vo;
+     float softvol_volume;
+     int rgain_mode;
+--- a/player/core.h
++++ b/player/core.h
+@@ -329,6 +329,15 @@
+     struct mp_aframe *ao_filter_fmt; // for weak gapless audio check
+     // --audio-open-async: opens the AO, or starts its device (audio.c).
+     struct ao_worker *ao_worker;
++
++    // --sub-open-async: the subtitles selected are yet to be set up. Each has
++    // a job from the moment that begins.
++    bool subs_deferred;
++    double subs_due;            // when they no longer wait for the audio, or 0
++    struct sub_worker *sub_worker[2];
++
++    // --start-seek-early: the demuxer was sent there already.
++    double early_seek_pts;
+     bool audio_started;         // the current file has played audio
+     // Audio joined video that was playing already. For a while, the video
+     // moves towards the audio clock instead of jumping to it (video.c).
+@@ -690,6 +699,8 @@
+ void reset_subtitle_state(struct MPContext *mpctx);
+ void reinit_sub(struct MPContext *mpctx, struct track *track);
+ void reinit_sub_all(struct MPContext *mpctx);
++void start_subs(struct MPContext *mpctx);
++void handle_deferred_subs(struct MPContext *mpctx);
+ void uninit_sub(struct MPContext *mpctx, struct track *track);
+ void uninit_sub_all(struct MPContext *mpctx);
+ void update_osd_msg(struct MPContext *mpctx);
+--- a/player/loadfile.c
++++ b/player/loadfile.c
+@@ -1849,6 +1849,23 @@
+     talloc_free(ctx);
+ }
+ 
++// --start-seek-early: the seek to --start that follows once everything is set
++// up then finds the demuxer there, see mp_seek().
++static void seek_start_early(struct MPContext *mpctx)
++{
++    struct MPOpts *opts = mpctx->opts;
++    mpctx->early_seek_pts = MP_NOPTS_VALUE;
++    if (!opts->start_seek_early || opts->play_dir < 0 || opts->hr_seek >= 0 ||
++        opts->demuxer_cache_wait || !mpctx->demuxer->seekable ||
++        mpctx->encode_lavc_ctx)
++        return;
++    double pts = rel_time_to_abs(mpctx, opts->play_start);
++    if (pts == MP_NOPTS_VALUE || !demux_seek(mpctx->demuxer, pts, 0))
++        return;
++    demux_start_prefetch(mpctx->demuxer);
++    mpctx->early_seek_pts = pts;
++}
++
+ // Start playing the current playlist entry.
+ // Handle initialization and deinitialization.
+ static void play_current_file(struct MPContext *mpctx)
+@@ -2060,9 +2077,11 @@
+ 
+     update_playback_speed(mpctx);
+ 
++    seek_start_early(mpctx);
++
+     reinit_video_chain(mpctx);
+     reinit_audio_chain(mpctx);
+-    reinit_sub_all(mpctx);
++    start_subs(mpctx);
+ 
+     if (mpctx->encode_lavc_ctx) {
+         if (mpctx->vo_chain)
+--- a/player/playloop.c
++++ b/player/playloop.c
+@@ -390,7 +390,13 @@
+ 
+     demux_flags |= SEEK_BLOCK;
+ 
+-    if (!demux_seek(mpctx->demuxer, demux_pts, demux_flags)) {
++    // --start-seek-early went there already, and nothing was read since.
++    bool is_there = mpctx->early_seek_pts != MP_NOPTS_VALUE &&
++                    mpctx->early_seek_pts == demux_pts &&
++                    !(demux_flags & ~(SEEK_BLOCK | SEEK_CACHED));
++    mpctx->early_seek_pts = MP_NOPTS_VALUE;
++
++    if (!is_there && !demux_seek(mpctx->demuxer, demux_pts, demux_flags)) {
+         if (!mpctx->demuxer->seekable) {
+             MP_ERR(mpctx, "Cannot seek in this stream.\n");
+             MP_ERR(mpctx, "You can force it with '--force-seekable=yes'.\n");
+@@ -1302,6 +1308,7 @@
+ 
+     update_osd_msg(mpctx);
+ 
++    handle_deferred_subs(mpctx);
+     handle_update_subtitles(mpctx);
+ 
+     handle_each_frame_screenshot(mpctx);
+--- a/player/sub.c
++++ b/player/sub.c
+@@ -27,6 +27,8 @@
+ #include "options/options.h"
+ #include "common/common.h"
+ 
++#include "osdep/threads.h"
++#include "osdep/timer.h"
+ #include "stream/stream.h"
+ #include "sub/dec_sub.h"
+ #include "demux/demux.h"
+@@ -71,8 +73,45 @@
+     term_osd_clear_subs(mpctx);
+ }
+ 
++// --sub-open-async: sets up the subtitles of one track.
++struct sub_worker {
++    struct MPContext *mpctx;
++    mp_thread thread;
++    atomic_bool done;
++    struct track *track;
++    struct attachment_list *attachments;
++    int order;
++    struct dec_sub *sub;        // once done, or NULL if it failed
++};
++
++static MP_THREAD_VOID sub_worker_thread(void *arg)
++{
++    struct sub_worker *w = arg;
++    mp_thread_set_name("sub/open");
++    w->sub = sub_create(w->mpctx->global, w->track, w->attachments, w->order);
++    atomic_store(&w->done, true);
++    mp_wakeup_core(w->mpctx);
++    MP_THREAD_RETURN();
++}
++
++// Wait for the job to end and return what it made, which may be NULL.
++static struct dec_sub *sub_worker_end(struct MPContext *mpctx, int order)
++{
++    struct sub_worker *w = mpctx->sub_worker[order];
++    mp_thread_join(w->thread);
++    mpctx->sub_worker[order] = NULL;
++    struct dec_sub *sub = w->sub;
++    talloc_free(w);
++    return sub;
++}
++
+ void uninit_sub(struct MPContext *mpctx, struct track *track)
+ {
++    for (int n = 0; n < num_ptracks[STREAM_SUB]; n++) {
++        if (mpctx->sub_worker[n] && mpctx->sub_worker[n]->track == track)
++            sub_destroy(sub_worker_end(mpctx, n));
++    }
++
+     if (track && track->d_sub) {
+         int order = get_order(mpctx, track);
+         reset_subtitles(mpctx, track);
+@@ -193,16 +232,17 @@
+     return list;
+ }
+ 
+-static bool init_subdec(struct MPContext *mpctx, struct track *track)
++static bool init_subdec(struct MPContext *mpctx, struct track *track,
++                        struct dec_sub *made)
+ {
+     mp_assert(!track->d_sub);
+ 
+     if (!track->demuxer || !track->stream)
+         return false;
+ 
+-    track->d_sub = sub_create(mpctx->global, track,
+-                              get_all_attachments(mpctx),
+-                              get_order(mpctx, track));
++    track->d_sub = made ? made : sub_create(mpctx->global, track,
++                                            get_all_attachments(mpctx),
++                                            get_order(mpctx, track));
+     if (!track->d_sub)
+         return false;
+ 
+@@ -215,14 +255,15 @@
+     return true;
+ }
+ 
+-void reinit_sub(struct MPContext *mpctx, struct track *track)
++static void adopt_sub(struct MPContext *mpctx, struct track *track,
++                      struct dec_sub *made)
+ {
+     if (!track || !track->stream || track->stream->type != STREAM_SUB)
+         return;
+ 
+     mp_assert(!track->d_sub);
+ 
+-    if (!init_subdec(mpctx, track)) {
++    if (!init_subdec(mpctx, track, made)) {
+         error_on_track(mpctx, track);
+         return;
+     }
+@@ -251,3 +292,93 @@
+     for (int n = 0; n < num_ptracks[STREAM_SUB]; n++)
+         reinit_sub(mpctx, mpctx->current_track[n][STREAM_SUB]);
+ }
++
++void reinit_sub(struct MPContext *mpctx, struct track *track)
++{
++    // Otherwise handle_deferred_subs() does it in time.
++    if (!mpctx->subs_deferred)
++        adopt_sub(mpctx, track, NULL);
++}
++
++// While a file starts.
++void start_subs(struct MPContext *mpctx)
++{
++    mpctx->subs_due = 0;
++    mpctx->subs_deferred = mpctx->opts->sub_open_async && mpctx->vo_chain &&
++                           !mpctx->vo_chain->is_sparse &&
++                           !mpctx->encode_lavc_ctx &&
++                           mpctx->current_track[0][STREAM_VIDEO];
++    if (!mpctx->subs_deferred)
++        reinit_sub_all(mpctx);
++}
++
++// The video comes first, then the audio, unless it takes long.
++static bool subs_are_due(struct MPContext *mpctx)
++{
++    if (!mpctx->vo_chain)
++        return true;
++    if (mpctx->video_status < STATUS_PLAYING)
++        return false;
++    if (!mpctx->ao_chain || mpctx->audio_status >= STATUS_PLAYING)
++        return true;
++    double now = mp_time_sec();
++    if (!mpctx->subs_due)
++        mpctx->subs_due = now + 0.5;
++    if (now >= mpctx->subs_due)
++        return true;
++    mp_set_timeout(mpctx, mpctx->subs_due - now);
++    return false;
++}
++
++void handle_deferred_subs(struct MPContext *mpctx)
++{
++    if (!mpctx->subs_deferred)
++        return;
++
++    bool pending = false;
++    for (int n = 0; n < num_ptracks[STREAM_SUB]; n++) {
++        struct track *track = mpctx->current_track[n][STREAM_SUB];
++        struct sub_worker *w = mpctx->sub_worker[n];
++        if (w) {
++            if (!atomic_load(&w->done)) {
++                pending = true;
++                continue;
++            }
++            // Switching tracks ends the job, see uninit_sub().
++            mp_assert(w->track == track && !track->d_sub);
++            struct dec_sub *sub = sub_worker_end(mpctx, n);
++            if (sub) {
++                MP_VERBOSE(mpctx, "subtitles set up beside the video\n");
++                adopt_sub(mpctx, track, sub);
++                // What changed since the thread read the options.
++                uint64_t flags = 0;
++                sub_control(track->d_sub, SD_CTRL_UPDATE_OPTS, &flags);
++                track->redraw_subs = true;
++            } else {
++                error_on_track(mpctx, track);
++            }
++            continue;
++        }
++        if (!track || track->d_sub || !track->stream || !track->demuxer)
++            continue;
++        if (!subs_are_due(mpctx)) {
++            pending = true;
++            continue;
++        }
++        w = talloc_zero(NULL, struct sub_worker);
++        w->mpctx = mpctx;
++        w->track = track;
++        w->attachments = get_all_attachments(mpctx);
++        w->order = n;
++        atomic_store(&w->done, false);
++        if (mp_thread_create(&w->thread, sub_worker_thread, w)) {
++            talloc_free(w->attachments);
++            talloc_free(w);
++            adopt_sub(mpctx, track, NULL);
++            continue;
++        }
++        mpctx->sub_worker[n] = w;
++        pending = true;
++    }
++    mpctx->subs_deferred = pending;
++}

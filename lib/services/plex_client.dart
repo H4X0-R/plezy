@@ -440,6 +440,10 @@ class PlexClient
   @override
   String? plexAccountToken;
 
+  /// Custom fork: whether Plex's own relay carries the connection, which is
+  /// too slow to read anything ahead. Set by the [MultiServerManager].
+  bool Function() goesThroughRelay = () => false;
+
   Object _authenticationSessionId = Object();
 
   @override
