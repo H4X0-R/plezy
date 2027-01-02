@@ -1181,14 +1181,17 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
     final viewportWidth = position.viewportDimension;
     final maxScrollExtent = position.maxScrollExtent;
     if (!viewportWidth.isFinite || !maxScrollExtent.isFinite) return;
-    final target = TvBrowseRailLayout.scrollOffsetForIndex(
-      hub: hub,
-      index: _itemIndex,
-      metrics: metrics,
-      viewportWidth: viewportWidth,
-      maxScrollExtent: maxScrollExtent,
-      hasTrailing: _hasTrailingFor(hub),
-    );
+    // Custom fork: a row of a grid fits on screen, so it stays where it is.
+    final target = _isGridHub(hub)
+        ? 0.0
+        : TvBrowseRailLayout.scrollOffsetForIndex(
+            hub: hub,
+            index: _itemIndex,
+            metrics: metrics,
+            viewportWidth: viewportWidth,
+            maxScrollExtent: maxScrollExtent,
+            hasTrailing: _hasTrailingFor(hub),
+          );
 
     final distance = (position.pixels - target).abs();
     if (distance < 0.5) return;
@@ -1215,6 +1218,7 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
     required bool isActiveHub,
   }) {
     return _scrollControllers.putIfAbsent(_hubKey(hub), () {
+      if (_isGridHub(hub)) return ScrollController();
       final maxScrollExtent = TvBrowseRailLayout.estimatedMaxScrollExtent(
         hub: hub,
         metrics: metrics,
@@ -1789,6 +1793,7 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
     required int totalCount,
   }) {
     final leadingCount = _leadingCountFor(hub);
+    final isGrid = _isGridHub(hub);
     final cardMemo = _cardMemos.putIfAbsent(_hubKey(hub), SliverChildMemo<MediaItem>.new);
     // Everything a cached media card bakes in besides its item. Callers may
     // rebuild hub objects on every build (Detail does), so the hub enters by
@@ -1801,6 +1806,7 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
       episodePosterMode,
       scale,
       fullCardLayout,
+      isGrid,
       _isContinueWatchingHub(hub),
       _usesContinueWatchingAction(hub),
       widget.showTitleImpliedForHub?.call(hub) ?? false,
@@ -1813,6 +1819,7 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
       builder: (scrollController) => CustomScrollView(
         controller: scrollController,
         scrollDirection: Axis.horizontal,
+        physics: isGrid ? const NeverScrollableScrollPhysics() : null,
         clipBehavior: Clip.none,
         // The row anchors at its first media item. The leading options card
         // occupies the negative-offset region before the anchor, so at rest it
@@ -1939,7 +1946,10 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
         context: context,
         isFocused: focus.$1,
         borderRadius: tokens(context).radiusSm,
-        focusScale: fullCardLayout ? TvBrowseRailLayout.fullCardFocusScale : FocusTheme.focusScale,
+        // Custom fork: in a grid only the frame moves, the cards stand still.
+        focusScale: _isGridHub(hub)
+            ? 1.0
+            : (fullCardLayout ? TvBrowseRailLayout.fullCardFocusScale : FocusTheme.focusScale),
         useFocusGlow: fullCardLayout,
         showGlow: focus.$2,
         // The card draws the border itself (poster rect for

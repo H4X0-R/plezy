@@ -1737,6 +1737,27 @@ void main() {
       expect(find.text('Drama'), findsOneWidget);
     });
 
+    testWidgets('stands still while the frame moves through a row', (tester) async {
+      await open(tester);
+      final titles = [for (var e = 1; e <= 10; e++) 'Title 1-$e'];
+      List<Rect> rects() => [for (final title in titles) tester.getRect(card(title))];
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      for (final row in [0, 1]) {
+        if (row == 1) await press(tester, LogicalKeyboardKey.arrowDown);
+        final before = rects();
+        for (final key in [LogicalKeyboardKey.arrowRight, LogicalKeyboardKey.arrowLeft]) {
+          for (var i = 0; i < 4; i++) {
+            await tester.sendKeyEvent(key);
+            for (var frame = 0; frame < 6; frame++) {
+              await tester.pump(const Duration(milliseconds: 60));
+              expect(rects(), before);
+            }
+          }
+        }
+      }
+    });
+
     testWidgets('gets the screen below its first row', (tester) async {
       await open(tester);
       final info = find.byKey(const ValueKey('tv_detail_compact_info'));

@@ -2827,6 +2827,8 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
                     isSelected: index == _selectedSeasonIndex,
                     topImage: topImage,
                     trailing: _seasonScore(season),
+                    // Custom fork: the chips stand on the backdrop there.
+                    idleBackground: isTv ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.18) : null,
                     focusNode: _seasonTabFocusNodes.length > index ? _seasonTabFocusNodes[index] : null,
                     onSelect: () {
                       if (isTv) return _enterTvDetailEpisodes();

@@ -68,6 +68,10 @@ class FocusableTabChip extends StatefulWidget {
   /// Custom fork: stands behind the label, such as the score of a season.
   final Widget? trailing;
 
+  /// Custom fork: replaces the background of a chip that is neither selected
+  /// nor focused.
+  final Color? idleBackground;
+
   const FocusableTabChip({
     super.key,
     required this.label,
@@ -82,6 +86,7 @@ class FocusableTabChip extends StatefulWidget {
     this.onLongPress,
     this.topImage,
     this.trailing,
+    this.idleBackground,
   });
 
   /// Custom fork: colors of a chip that is neither selected nor focused, so
@@ -149,7 +154,7 @@ class _FocusableTabChipState extends State<FocusableTabChip> with FocusableChipS
     } else {
       // Neither selected nor focused
       final idle = FocusableTabChip.idleColors(context);
-      backgroundColor = idle.background;
+      backgroundColor = widget.idleBackground ?? idle.background;
       foregroundColor = idle.foreground;
     }
 
