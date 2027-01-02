@@ -367,7 +367,14 @@ Fernseher.
   Lesen und Ausliefern laufen in einem eigenen Isolate
   (`lib/services/start_cache_worker.dart`), damit sie die Oberfläche nicht
   aufhalten; unter Windows im Haupt-Isolate, weil WinHTTP dorthin zurückruft.
-  Test: `test/services/start_cache_test.dart`.
+  Wer wieder gebraucht wird (Seite geöffnet, abgespielt), rückt ans Ende der
+  Reihe und wird nicht von einem Trailer verdrängt. Fehlt etwas, steht im
+  Bericht, ob die Datei verdrängt oder nie gelesen wurde.
+  Läuft an der Einstiegsstelle gerade ein Untertitel aus der Datei, springt mpv
+  bis zu 10 s weiter zurück; `MkvHead.locate` rechnet das genauso nach
+  (`readFrom`). Öffnet man das Menü einer angefangenen Folge, wird auch ihr
+  Anfang gelesen (`PlaybackPrewarmer.menuOpened`).
+  Tests: `test/services/start_cache_test.dart`, `test/utils/mkv_cues_test.dart`.
 - **Player auf Vorrat (Windows)**: `lib/services/spare_player.dart` hält einen
   Player bereit, dessen Bildausgabe (Direct3D, Fenster) schon steht
   (`force-window=yes` im unsichtbaren Videofenster). Nach dem Vorwärmen spielt

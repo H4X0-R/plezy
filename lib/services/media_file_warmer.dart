@@ -64,6 +64,9 @@ class MediaFileWarmer {
 
   int get _maxPlayBytes => small ? 10 * _mb : 20 * _mb;
 
+  /// More than this before the place to play from is not worth having.
+  int get _maxSubtitleBytes => small ? 6 * _mb : 16 * _mb;
+
   /// Bytes for [_ahead] at the mean bit rate of the file.
   int _playBytes = 8 * _mb;
 
@@ -158,9 +161,13 @@ class MediaFileWarmer {
     final found = cues == null ? null : mkv.locate(cues, position, ahead: _ahead);
     if (found == null || found.start >= size) return;
     final end = math.min(math.min(found.end ?? size, size), found.start + _playBytes);
-    entry.forgetResumeOutside(found.start, end);
-    resumeRange = (start: found.start, end: end);
-    await _ensure(found.start, end, resume: true);
+    // With a subtitle on screen there the player starts further back. Once it
+    // went to the server for that, it does not come back.
+    final start = math.max(found.readFrom, found.start - _maxSubtitleBytes);
+    final from = start == found.readFrom ? start : found.start;
+    entry.forgetResumeOutside(from, end);
+    resumeRange = (start: from, end: end);
+    await _ensure(from, end, resume: true);
   }
 
   /// Reads what the player looks up behind the video and returns the Cues.

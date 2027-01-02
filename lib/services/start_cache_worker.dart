@@ -72,10 +72,13 @@ abstract interface class StartCacheWorker {
   /// Drops what is held of [source].
   void forget(Uri source);
 
+  /// The file with that [keyOf] is still wanted, others go first.
+  void keep(String key);
+
   Future<void> close();
 
-  /// Tells files apart whatever parameters their address carries.
-  static String keyOf(Uri source) => '${source.host}:${source.port}${source.path}';
+  /// See [StartCache.keyOf].
+  static String keyOf(Uri source) => StartCache.keyOf(source);
 }
 
 class _LocalWorker implements StartCacheWorker {
@@ -143,6 +146,9 @@ class _LocalWorker implements StartCacheWorker {
   void forget(Uri source) => _cache.forget(source);
 
   @override
+  void keep(String key) => _cache.keep(key);
+
+  @override
   Future<void> close() async {
     for (final warmer in _running.values.toList()) {
       warmer.cancel();
@@ -160,7 +166,7 @@ class _Call {
   final Object? argument;
 }
 
-enum _What { warm, cancel, addressFor, useOf, forget, close }
+enum _What { warm, cancel, addressFor, useOf, forget, keep, close }
 
 class _Reply {
   const _Reply(this.id, this.value);
@@ -290,6 +296,9 @@ class _IsolatedWorker implements StartCacheWorker {
   void forget(Uri source) => _tell(_What.forget, source);
 
   @override
+  void keep(String key) => _tell(_What.keep, key);
+
+  @override
   Future<void> close() async {
     if (_port == null) return;
     await _ask(_What.close, null);
@@ -318,6 +327,8 @@ class _IsolatedWorker implements StartCacheWorker {
           worker.cancel(argument! as int);
         case _What.forget:
           worker.forget(argument! as Uri);
+        case _What.keep:
+          worker.keep(argument! as String);
         case _What.close:
           await worker.close();
       }

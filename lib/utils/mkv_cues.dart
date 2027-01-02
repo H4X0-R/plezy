@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart';
+
 /// Custom fork: just enough Matroska parsing to find where in the file a
 /// playback position lies, using the file's own seek index (Cues).
 ///
@@ -36,6 +38,14 @@ class MkvHead {
   static const int _cueTrackPositions = 0xB7;
   static const int _cueTrack = 0xF7;
   static const int _cueClusterPosition = 0xF1;
+  static const int _cueDuration = 0xB2;
+
+  /// How far before the keyframe mpv looks for a subtitle that is still shown
+  /// there (demuxer-mkv-subtitle-preroll-secs-index).
+  static const Duration _subtitleReach = Duration(seconds: 10);
+
+  /// What mpv adds to the place it is sent to.
+  static const Duration _seekSlack = Duration(milliseconds: 5);
 
   /// File offset all positions in the index count from.
   final int segmentStart;
@@ -130,35 +140,62 @@ class MkvHead {
 
   /// File offset of the keyframe playback at [position] starts from, and of
   /// the first one past [position] + [ahead] (null near the end of the file).
-  ({int start, int? end})? locate(Uint8List cues, Duration position, {Duration ahead = Duration.zero}) {
+  ///
+  /// [readFrom] is where the player starts reading with a subtitle track on:
+  /// one shown across the keyframe began earlier, and in a file whose index
+  /// tells how long subtitles last it goes back for that.
+  ({int start, int readFrom, int? end})? locate(Uint8List cues, Duration position, {Duration ahead = Duration.zero}) {
     final element = _Reader(cues, 0, cues.length).next();
     if (element == null || element.id != _cues) return null;
-    final target = position.inMicroseconds * 1000 ~/ timestampScale;
-    final limit = (position + ahead).inMicroseconds * 1000 ~/ timestampScale;
+    int units(Duration time) => time.inMicroseconds * 1000 ~/ timestampScale;
+    final target = units(position + _seekSlack);
+    final limit = units(position + ahead);
+    final reach = units(_subtitleReach);
+    // Keyframes up to the target, and the subtitles with their lengths.
+    final keyframes = <({int time, int offset})>[];
+    final lasting = <({int time, int until, int offset})>[];
     int? first;
-    int? start;
     int? end;
     for (final point in _childrenOf(cues, element, _cuePoint)) {
       final time = _uintChild(cues, point, _cueTime);
       if (time == null) continue;
       int? cluster;
       for (final positions in _childrenOf(cues, point, _cueTrackPositions)) {
+        final at = _uintChild(cues, positions, _cueClusterPosition);
+        if (at == null) continue;
+        if (time <= target && time >= target - 2 * reach) {
+          final duration = _uintChild(cues, positions, _cueDuration);
+          if (duration != null) lasting.add((time: time, until: time + duration, offset: segmentStart + at));
+        }
         if (videoTrack != null && _uintChild(cues, positions, _cueTrack) != videoTrack) continue;
-        cluster = _uintChild(cues, positions, _cueClusterPosition);
-        break;
+        cluster ??= at;
       }
       if (cluster == null) continue;
       final offset = segmentStart + cluster;
       first ??= offset;
       if (time <= target) {
-        start = offset;
-      } else if (time > limit && offset > (start ?? first)) {
+        keyframes.add((time: time, offset: offset));
+      } else if (time > limit && offset > (keyframes.lastOrNull?.offset ?? first)) {
         end = offset;
         break;
       }
     }
-    start ??= first;
-    return start == null ? null : (start: start, end: end);
+    final key = keyframes.lastOrNull;
+    final start = key?.offset ?? first;
+    if (start == null) return null;
+    var readFrom = start;
+    if (key != null) {
+      final earliest = keyframes.lastWhereOrNull((frame) => frame.time <= key.time - reach)?.offset ?? 0;
+      for (final subtitle in lasting) {
+        if (subtitle.time <= key.time &&
+            subtitle.until > key.time &&
+            subtitle.offset >= earliest &&
+            subtitle.offset < readFrom) {
+          readFrom = subtitle.offset;
+        }
+      }
+    }
+    return (start: start, readFrom: readFrom, end: end);
   }
 
   static Iterable<_Element> _childrenOf(Uint8List data, _Element parent, int id) sync* {

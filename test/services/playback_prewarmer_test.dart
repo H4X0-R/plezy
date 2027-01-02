@@ -291,6 +291,28 @@ void main() {
     expect(server.asked, [first.id, episode.id, trailer.id]);
   });
 
+  testWidgets('a menu that offers to play from the beginning has that read', (tester) async {
+    final context = await page(tester);
+    final begun = film().copyWith(viewOffsetMs: 600000);
+    final fresh = film();
+    prewarmer.start(context, owner: 'home', items: [begun]);
+    await until(tester, () => isDone(begun));
+    expect(prewarmer.describe(begun), contains('Stelle 10:00'));
+    prewarmer.menuOpened(context, fresh);
+    prewarmer.menuOpened(context, begun);
+    await until(tester, () => isDone(begun) && !prewarmer.describe(begun).contains('Stelle'));
+    expect(prewarmer.describe(fresh), contains('nicht angefragt'));
+  });
+
+  testWidgets('a place seconds away is read anew', (tester) async {
+    final context = await page(tester);
+    final item = film().copyWith(viewOffsetMs: 600000);
+    prewarmer.start(context, owner: 'home', items: [item]);
+    await until(tester, () => isDone(item));
+    prewarmer.start(context, owner: 'detail', items: [item.copyWith(viewOffsetMs: 596000)]);
+    await until(tester, () => isDone(item) && prewarmer.describe(item).contains('Stelle 9:56'));
+  });
+
   testWidgets('a trailer is read on its own when nothing else is left', (tester) async {
     final context = await page(tester);
     final trailer = film();

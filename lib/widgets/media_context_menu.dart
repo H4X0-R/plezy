@@ -15,6 +15,7 @@ import '../media/media_playlist.dart';
 import '../media/media_server_client.dart';
 import '../metadata_edit/metadata_edit_adapters.dart';
 import '../metadata_edit/metadata_edit_models.dart';
+import '../services/playback_prewarmer.dart';
 import '../services/plex_client.dart';
 import '../services/media_list_playback_launcher.dart';
 import '../services/music/music_playback_service.dart';
@@ -440,6 +441,10 @@ class MediaContextMenuState extends State<MediaContextMenu> {
     for (var i = 0; i < widget.extraEntries.length; i++) {
       final entry = widget.extraEntries[i];
       menuActions.add(_MenuAction(value: 'extra_$i', icon: entry.icon, label: entry.label));
+    }
+
+    if (menu.mediaItem case final item? when menuActions.any((action) => action.value == 'play_from_beginning')) {
+      PlaybackPrewarmer.instance.menuOpened(context, item);
     }
 
     final openedFromKeyboard = _openedFromKeyboard;

@@ -58,8 +58,10 @@ class PlaybackPrewarmer {
   /// How old what the server said may be when it does not answer at a start.
   static const _standsInFor = Duration(hours: 12);
 
-  /// Resume positions this close share the data that was read.
-  static const _samePosition = Duration(seconds: 5);
+  /// Resume positions this close share the data that was read. Further apart
+  /// another keyframe may lie between them, and with what the file's index said
+  /// still here reading the new place takes next to nothing.
+  static const _samePosition = Duration(milliseconds: 500);
 
   /// A server that fails this often in a row is left alone.
   static const _maxFailures = 2;
@@ -197,12 +199,23 @@ class PlaybackPrewarmer {
     if (target != null) unawaited(_prioritize(owner, target));
   }
 
+  /// The menu of [item] is open, and offers to play it from the beginning. So
+  /// far only the place to resume from was read.
+  void menuOpened(BuildContext context, MediaItem item) {
+    final target = _targets(context, [item]).firstOrNull;
+    if (target == null || target.position == Duration.zero) return;
+    unawaited(_prioritize(_job?.owner ?? _FocusedCard(), target.fromTheBeginning()));
+  }
+
   Future<void> _prioritize(Object owner, _PrewarmTarget target) async {
     final stops = _stops;
     final version = await resolveSavedMediaVersionFor(target.item);
     // The page was left or a video started in the meantime.
     if (stops != _stops) return;
-    if (_isWarm(target, version)) return _refreshAnswer(target, version);
+    if (_isWarm(target, version)) {
+      cache.keep(_warmed[_keyOf(target, version)]!.held);
+      return _refreshAnswer(target, version);
+    }
     final itemKey = target.item.globalKey;
     final running = _job;
     if (running == null) {
@@ -526,7 +539,7 @@ class PlaybackPrewarmer {
       final target = job.waiting.removeAt(0);
       // The cards behind must not push out the ones in front.
       final kept = job.files.fold(0, (sum, file) => sum + (_held[file] ?? 0));
-      if (kept > _maxCacheBytes * 3 ~/ 4 && target.item.globalKey != job.prioritized) {
+      if (kept > _maxCacheBytes * 2 ~/ 3 && target.item.globalKey != job.prioritized) {
         _skipped[target.item.globalKey] = 'Speicher voll';
         continue;
       }
@@ -625,7 +638,9 @@ class PlaybackPrewarmer {
       final version = target.version ?? await resolveSavedMediaVersionFor(item);
       if (stopped()) return true;
       if (_isWarm(target, version)) {
-        job.files.add(_warmed[_keyOf(target, version)]!.held);
+        final held = _warmed[_keyOf(target, version)]!.held;
+        job.files.add(held);
+        cache.keep(held);
         if (!target.keepServerAnswer) await _refreshAnswer(target, version);
         if (target.keepServerAnswer) client.acceptOlderPlaybackData(item.id, _followsWithin);
         return true;
@@ -786,6 +801,9 @@ class _PrewarmTarget {
     keepServerAnswer: keepServerAnswer,
     isTrailer: isTrailer,
   );
+
+  _PrewarmTarget fromTheBeginning() =>
+      _PrewarmTarget(client, item, Duration.zero, preset: preset, version: version, keepServerAnswer: keepServerAnswer);
 
   _PrewarmTarget following(ResolvedMediaVersionPreference version, {required bool keepServerAnswer}) =>
       _PrewarmTarget(client, item, position, preset: preset, version: version, keepServerAnswer: keepServerAnswer);

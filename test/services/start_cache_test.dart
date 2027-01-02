@@ -155,6 +155,22 @@ void main() {
     expect(await read(address!, 100, 5000), Uint8List.sublistView(origin.data, 100, 5000));
   });
 
+  test('a film asked for again goes last, also under another name of the server', () async {
+    await warm();
+    for (final film in ['a', 'b']) {
+      cache.open(Uri.parse('http://127.0.0.1:1/library/parts/$film/9/other.bin')).pieceAt(0)(
+        Uint8List(20 * 1024 * 1024),
+      );
+    }
+    cache.keep(StartCache.keyOf(origin.uri));
+    // A trailer comes, and the film was the first one read.
+    cache.open(Uri.parse('http://127.0.0.1:2/trailer.mp4')).pieceAt(0)(Uint8List(30 * 1024 * 1024));
+    cache.trim();
+    expect(cache.entries.map((entry) => entry.source.path), isNot(contains('/library/parts/a/9/other.bin')));
+    final address = await cache.addressFor(origin.uri.replace(host: 'localhost'));
+    expect(await read(address!, 100, 5000), Uint8List.sublistView(origin.data, 100, 5000));
+  });
+
   test('gives nothing to anyone who does not know the secret', () async {
     await warm();
     final address = await cache.addressFor(origin.uri);

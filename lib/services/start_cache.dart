@@ -150,8 +150,24 @@ class StartCache {
     return null;
   }
 
-  /// Plex puts the file's time of change into the path.
-  static bool _sameFile(Uri a, Uri b) => a.host == b.host && a.port == b.port && a.path == b.path;
+  /// Tells files apart whatever parameters their address carries. Plex puts
+  /// the number of the file and its time of change into the path, and may be
+  /// reached by more than one name: http here, https there.
+  static String keyOf(Uri source) =>
+      source.path.startsWith('/library/parts/') ? source.path : '${source.host}:${source.port}${source.path}';
+
+  static bool _sameFile(Uri a, Uri b) => keyOf(a) == keyOf(b);
+
+  /// The file with [keyOf] is still wanted: last in line to be dropped.
+  void keep(String key) {
+    for (final MapEntry(key: secret, value: entry) in _entries.entries) {
+      if (keyOf(entry.source) != key) continue;
+      _entries
+        ..remove(secret)
+        ..[secret] = entry;
+      return;
+    }
+  }
 
   /// The entry for [source] to read into. An existing one keeps its pieces.
   StartCacheEntry open(Uri source) {
@@ -214,9 +230,15 @@ class StartCache {
   /// The address that plays [source] from here, or null when nothing useful
   /// was read ahead or the server cannot be started.
   Future<Uri?> addressFor(Uri source) async {
+    final wanted = keyOf(source);
+    // Another file being read must not push this one out now.
+    keep(wanted);
     for (final MapEntry(:key, value: entry) in _entries.entries) {
-      if (!_sameFile(entry.source, source)) continue;
-      if (entry.size == null || entry.availableFrom(0) == 0) return null;
+      if (keyOf(entry.source) != wanted) continue;
+      if (entry.size == null || entry.availableFrom(0) == 0) {
+        onNote?.call('Speicher: von dieser Datei kam noch nichts');
+        return null;
+      }
       try {
         final server = await _running();
         entry
@@ -230,6 +252,8 @@ class StartCache {
         return null;
       }
     }
+    final wasHere = _dropped.values.any((entry) => keyOf(entry.source) == wanted);
+    onNote?.call(wasHere ? 'Speicher: Datei wurde verdrängt' : 'Speicher: Datei nie gelesen');
     return null;
   }
 

@@ -2026,8 +2026,8 @@ class PlexClient
   final Map<String, Duration> _standInPlaybackData = {};
 
   /// How long the server has before the stand-in is taken. At home it answers
-  /// in some 30 ms; with its disks asleep it took 9 s.
-  static const playbackDataPatience = Duration(seconds: 1);
+  /// in some 30 ms; while it was busy it took 0.9 s, with its disks asleep 9 s.
+  static const playbackDataPatience = Duration(milliseconds: 300);
 
   /// Lets the next [getVideoPlaybackData] of [ratingKey] take a cached answer
   /// up to [maxAge] old if the server does not answer within
