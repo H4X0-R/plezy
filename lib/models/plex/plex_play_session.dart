@@ -1,11 +1,14 @@
+import '../../i18n/strings.g.dart';
 import '../../services/start_times.dart';
 import '../../utils/json_utils.dart';
+import '../../utils/language_codes.dart';
 
 /// Custom fork: something being played right now (from /status/sessions).
 class PlexPlaySession {
   const PlexPlaySession({
     required this.key,
     required this.title,
+    this.episode,
     this.subtitle,
     this.thumb,
     this.user,
@@ -23,7 +26,11 @@ class PlexPlaySession {
   /// The show, film or song.
   final String title;
 
-  /// Season, number and name of an episode, the year of a film, the artist.
+  /// "S2E1"
+  final String? episode;
+
+  /// The language heard, then that of the subtitles if they are on ("Deutsch ·
+  /// Englisch"), or the artist.
   final String? subtitle;
   final String? thumb;
   final String? user;
@@ -53,20 +60,14 @@ class PlexPlaySession {
     if (title == null) return null;
     final season = flexibleInt(json['parentIndex']);
     final number = flexibleInt(json['index']);
-    final subtitle = switch (json['type']) {
-      'episode' => [
-        if (season != null && number != null) 'S$season E$number',
-        if (name != null && name != title) name,
-      ].join(' · '),
-      'track' => parent,
-      _ => text(json['year']),
-    };
+    final languages = _languages(json);
     final player = firstFlexibleMap(json['Player']);
     final transcode = firstFlexibleMap(json['TranscodeSession']);
     return PlexPlaySession(
       key: text(json['sessionKey']) ?? title,
       title: title,
-      subtitle: text(subtitle),
+      episode: json['type'] == 'episode' && season != null && number != null ? 'S${season}E$number' : null,
+      subtitle: json['type'] == 'track' ? parent : languages,
       thumb: firstNonBlank([
         if (json['type'] == 'episode') json['grandparentThumb']?.toString(),
         json['thumb']?.toString(),
@@ -88,6 +89,32 @@ class PlexPlaySession {
         _ => player?['local'] != null && !flexibleBool(player!['local']),
       },
     );
+  }
+
+  static String? _languages(Map<String, dynamic> json) {
+    // Without a mark there is nothing to choose from.
+    Map<String, dynamic>? chosen(Object? list) {
+      final all = flexibleMapList(list);
+      return all.where((e) => flexibleBool(e['selected'])).firstOrNull ?? all.firstOrNull;
+    }
+
+    final streams = flexibleMapList(chosen(chosen(json['Media'])?['Part'])?['Stream']);
+    Map<String, dynamic>? selected(int type) =>
+        streams.where((s) => flexibleInt(s['streamType']) == type && flexibleBool(s['selected'])).firstOrNull;
+    final sounds = streams.where((s) => flexibleInt(s['streamType']) == 2);
+    final audio = selected(2) ?? (sounds.length == 1 ? sounds.single : null);
+    final subtitles = selected(3);
+    if (audio == null && subtitles == null) return null;
+    return [_language(audio), if (subtitles != null) _language(subtitles)].join(' · ');
+  }
+
+  static String _language(Map<String, dynamic>? stream) {
+    final code = firstNonBlank([stream?['languageCode']?.toString(), stream?['languageTag']?.toString()]);
+    return firstNonBlank([
+          if (code != null) LanguageCodes.getLanguageName(code.split('-').first),
+          stream?['language']?.toString(),
+        ]) ??
+        t.common.unknown;
   }
 }
 

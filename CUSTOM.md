@@ -749,7 +749,8 @@ Strg+Umschalt+Rechts/Links geht in Pause ein Bild vor/zurück
 
 Der Knopf auf der Startseite (laufende Plex-Aufgaben, abbrechbar) ist auch auf
 dem Handy da, nicht nur auf PC und Fernseher. Oben steht, was gerade abgespielt
-wird (`/status/sessions`, `PlexPlaySession`): Cover, Titel, Person, Gerät, Art
+wird (`/status/sessions`, `PlexPlaySession`): Cover, Titel (Serie mit
+„S2E1“), Sprache und die der Untertitel, wenn sie an sind, Person, Gerät, Art
 der Wiedergabe („(Entfernt)“, wenn von außerhalb geschaut wird), wie lange der
 Start gedauert hat (falls gemessen, siehe „Startzeiten sammeln“) und Stand. Plex
 verrät das nur dem Besitzer des Servers. Am Handy geht das Fenster über die ganze

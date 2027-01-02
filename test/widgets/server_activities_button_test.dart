@@ -238,6 +238,20 @@ void main() {
           'User': {'title': 'Tom'},
           'Player': {'title': 'Wohnzimmer', 'state': 'playing', 'machineIdentifier': 'tv-1', 'local': true},
           'Session': {'location': 'lan'},
+          'Media': [
+            {
+              'Part': [
+                {
+                  'Stream': [
+                    {'streamType': 1, 'selected': true},
+                    {'streamType': 2, 'selected': '1', 'languageCode': 'deu', 'language': 'Deutsch'},
+                    {'streamType': 2, 'languageCode': 'fra'},
+                    {'streamType': 3, 'selected': true, 'languageTag': 'en-US'},
+                  ],
+                },
+              ],
+            },
+          ],
         },
         {
           'sessionKey': '8',
@@ -247,6 +261,20 @@ void main() {
           'viewOffset': '1000',
           'Player': {'product': 'Plex Web', 'state': 'paused', 'local': false},
           'Session': {'location': 'wan'},
+          'Media': [
+            {'id': 1},
+            {
+              'selected': true,
+              'Part': [
+                {
+                  'Stream': [
+                    {'streamType': 2, 'languageCode': 'jpn'},
+                    {'streamType': 3, 'languageCode': 'deu'},
+                  ],
+                },
+              ],
+            },
+          ],
           'TranscodeSession': {'videoDecision': 'transcode'},
         },
         {'sessionKey': '9'},
@@ -261,14 +289,15 @@ void main() {
     expect(find.text('3'), findsOneWidget);
     for (final text in [
       'Some Show',
-      'S2 E1 · Pilot',
+      'S2E1',
+      'German · English',
       'Tom · Wohnzimmer',
       t.fileInfo.directPlay,
       '0.5 s · 10:00 / 40:00',
     ]) {
       expect(find.text(text), findsOneWidget, reason: text);
     }
-    for (final text in ['Some Film', '2024', 'Plex Web', '${t.fileInfo.transcoding} (Remote)']) {
+    for (final text in ['Some Film', 'Japanese', 'Plex Web', '${t.fileInfo.transcoding} (Remote)']) {
       expect(find.text(text), findsOneWidget, reason: text);
     }
     expect(find.byIcon(Symbols.pause_rounded), findsOneWidget);

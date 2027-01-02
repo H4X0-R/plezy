@@ -408,6 +408,7 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final muted = theme.textTheme.bodySmall?.copyWith(color: tokens(context).textMuted);
+    final title = theme.textTheme.bodyMedium?.copyWith(color: colors.onSurface, fontWeight: .w500);
     final who = [?session.user, ?session.player].join(' · ');
     final method = switch (session.method) {
       PlexPlayMethod.directPlay => t.fileInfo.directPlay,
@@ -433,9 +434,15 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
                 Row(
                   children: [
                     Expanded(
-                      child: line(
-                        session.title,
-                        theme.textTheme.bodyMedium?.copyWith(color: colors.onSurface, fontWeight: .w500),
+                      child: Row(
+                        children: [
+                          // A long name must not hide the episode.
+                          Flexible(child: line(session.title, title)),
+                          if (session.episode != null) ...[
+                            const SizedBox(width: 5),
+                            Text(session.episode!, style: title, maxLines: 1),
+                          ],
+                        ],
                       ),
                     ),
                     const SizedBox(width: 8),

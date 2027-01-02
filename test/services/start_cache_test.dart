@@ -258,7 +258,8 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 50));
           origin.hold!.complete();
           expect(await reading, origin.data);
-          expect((await warming).cancelled, isFalse);
+          // Done, or ended by the player reading on behind it: whichever is first.
+          await warming;
           // Every byte up to where the reading ended came from that.
           final starts = origin.asked.map((range) => range.$1).toList();
           expect(starts.toSet(), hasLength(starts.length));

@@ -1,8 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:plezy/database/app_database.dart';
+import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/start_report_upload.dart';
 import 'package:plezy/services/start_times.dart';
 
@@ -19,6 +22,10 @@ void main() {
   });
 
   group('through Plex', () {
+    late AppDatabase database;
+    setUp(() => PlexApiCache.initialize(database = AppDatabase.forTesting(NativeDatabase.memory())));
+    tearDown(() => database.close());
+
     final report = StartReport(
       device: 'phone',
       text: [for (var i = 0; i < 400; i++) 'Zeile $i für später: ${i * 7919 % 1009}'].join('\n'),
