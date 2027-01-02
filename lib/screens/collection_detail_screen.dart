@@ -84,6 +84,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   static const double _titleFadeDistance = 80;
 
   final FocusNode _summaryFocusNode = FocusNode(debugLabel: 'collection_summary');
+  final FocusNode _backFocusNode = FocusNode(debugLabel: 'collection_back');
 
   /// Collections labelled `parent:<this collection's title>`, shown as their
   /// own section above the items. See [SubCollectionIndex].
@@ -205,6 +206,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     disposePagination();
     disposeFocusResources();
     _summaryFocusNode.dispose();
+    _backFocusNode.dispose();
     super.dispose();
   }
 
@@ -438,11 +440,22 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     return slivers;
   }
 
-  /// A TV shows as many side by side as in the library, where the margins are
-  /// narrower.
+  /// A TV shows as many side by side as in the library.
   double? _widthForColumnCount(BuildContext context) => PlatformDetector.isTV()
       ? MediaQuery.sizeOf(context).width - SideNavigationRailState.collapsedWidthForContext(context) - 16
       : null;
+
+  /// Custom fork: arrow back, summary and actions one below the other. They are
+  /// far from aligned, so the framework did not find the arrow.
+  void _focusActions() => actionBarKey.currentState?.requestFocusOnFirst();
+
+  void _focusSummaryOr(VoidCallback other) {
+    if (_collection.summary?.isNotEmpty ?? false) {
+      _summaryFocusNode.requestFocus();
+    } else {
+      other();
+    }
+  }
 
   /// Section heading above the extra sections.
   Widget _buildSectionTitle(BuildContext context, String text, {required double inset, required bool isTv}) {
@@ -622,6 +635,8 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
               maxLines: 3,
               style: theme.textTheme.bodyMedium?.copyWith(color: tk.textMuted, fontSize: isTv ? 18 : null),
               focusNode: _summaryFocusNode,
+              onNavigateUp: _backFocusNode.requestFocus,
+              onNavigateDown: _focusActions,
               skipTraversal: false,
             ),
           ),
@@ -637,6 +652,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       spacing: 4,
       actions: getAppBarActions(),
       onNavigateDown: navigateToGrid,
+      onNavigateUp: () => _focusSummaryOr(_backFocusNode.requestFocus),
       onBack: () => Navigator.pop(context),
     );
 
@@ -799,7 +815,12 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         top: 0,
         left: 0,
         child: DesktopAppBarHelper.buildAdjustedLeading(
-          AppBarBackButton(style: BackButtonStyle.circular, onPressed: () => Navigator.pop(context)),
+          AppBarBackButton(
+            style: BackButtonStyle.circular,
+            onPressed: () => Navigator.pop(context),
+            focusNode: _backFocusNode,
+            onNavigateDown: () => _focusSummaryOr(_focusActions),
+          ),
           context: context,
         )!,
       ),
@@ -811,7 +832,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     final size = MediaQuery.sizeOf(context);
     final isTv = PlatformDetector.isTV();
     final compact = size.width < ScreenBreakpoints.mobile;
-    final inset = isTv ? TvLayoutConstants.horizontalInset : 16.0;
+    final inset = isTv ? TvLayoutConstants.gridHorizontalInset : 16.0;
     final artHeight = compact ? size.height * 0.62 : (isTv ? size.height * 0.7 : 460.0);
     // Own sub-collections first, then those of same-named collections.
     final subs = [

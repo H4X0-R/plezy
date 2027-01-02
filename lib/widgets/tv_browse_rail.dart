@@ -944,6 +944,9 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
     if (key.isLeftKey) {
       if (_itemIndex > 0) {
         _moveItem(-1);
+      } else if (_isGridHub(hub) && _isGridHubAt(_hubIndex - 1)) {
+        // Custom fork: to the end of the row above, see right.
+        _moveHub(-1, slot: _totalItemCount(widget.hubs[_hubIndex - 1]) - 1);
       } else {
         widget.onNavigateToSidebar?.call();
       }

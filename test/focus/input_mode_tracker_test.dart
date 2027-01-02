@@ -113,6 +113,40 @@ void main() {
     await tester.pump();
     expect(taps, 1);
   });
+  testWidgets('a key that moves focus after the frame needs no other key for it', (tester) async {
+    final target = FocusNode();
+    addTearDown(target.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: InputModeTracker(
+          child: Column(
+            children: [
+              Focus(
+                autofocus: true,
+                onKeyEvent: (_, event) {
+                  if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) => target.requestFocus());
+                  }
+                  return KeyEventResult.handled;
+                },
+                child: const SizedBox(width: 10, height: 10),
+              ),
+              Focus(focusNode: target, child: const SizedBox(width: 10, height: 10)),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    await tester.pump();
+    expect(target.hasPrimaryFocus, isTrue);
+  });
+
   testWidgets('a physical-keyboard Enter does not switch the app into keyboard mode', (tester) async {
     expect(await _modeAfterKey(tester, LogicalKeyboardKey.enter), InputMode.pointer);
   });

@@ -29,6 +29,7 @@ import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/services/sub_collections.dart';
 import 'package:plezy/services/device_performance.dart';
 import 'package:plezy/theme/mono_theme.dart';
+import 'package:plezy/utils/layout_constants.dart';
 import 'package:plezy/utils/media_server_http_client.dart';
 import 'package:plezy/utils/platform_detector.dart';
 import 'package:plezy/widgets/focusable_media_card.dart';
@@ -292,6 +293,23 @@ void main() {
     expect(await press(LogicalKeyboardKey.arrowRight), last);
     expect(await press(LogicalKeyboardKey.arrowRight), last, reason: 'the end');
 
+    // Left is the same way back, whatever was pressed before.
+    for (var i = wide * 2; i > 0; i--) {
+      expect(await press(LogicalKeyboardKey.arrowLeft), 'm$i');
+    }
+    expect(await press(LogicalKeyboardKey.arrowLeft), 'm1', reason: 'the start');
+    expect(await press(LogicalKeyboardKey.arrowRight), 'm2');
+    expect(await press(LogicalKeyboardKey.arrowDown), 'm${wide + 2}');
+    expect(await press(LogicalKeyboardKey.arrowLeft), 'm${wide + 1}');
+    expect(await press(LogicalKeyboardKey.arrowLeft), 'm$wide');
+    await press(LogicalKeyboardKey.arrowDown);
+    await press(LogicalKeyboardKey.arrowDown);
+    expect(await press(LogicalKeyboardKey.arrowDown), startsWith('sub'));
+    while (await press(LogicalKeyboardKey.arrowLeft) != 'sub1') {}
+    expect(await press(LogicalKeyboardKey.arrowRight), 'sub2');
+    expect(await press(LogicalKeyboardKey.arrowLeft), 'sub1');
+    expect(await press(LogicalKeyboardKey.arrowLeft), 'sub1');
+
     // As many as in the library, which has the side bar but narrower margins.
     final library = MediaGridGeometry.resolve(
       context: tester.element(find.byType(CollectionDetailScreen)),
@@ -299,6 +317,36 @@ void main() {
       density: SettingsService.instance.read(SettingsService.libraryDensity),
     );
     expect(wide, library.columnCount);
+    // The covers reach as far out as on the home page.
+    await open(wide);
+    expect(tester.getTopLeft(find.byKey(const Key('m1'))).dx, TvLayoutConstants.gridHorizontalInset);
+    expect(tester.getTopRight(find.byKey(Key('m$wide'))).dx, 1920 - TvLayoutConstants.gridHorizontalInset);
+
+    // Up leads to Play and on to the arrow back in the corner.
+    tester.widget<FocusableMediaCard>(find.byKey(const Key('m1'))).focusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    bool on(String tooltip) => find
+        .descendant(
+          of: find.byWidget(FocusManager.instance.primaryFocus!.context!.widget),
+          matching: find.byTooltip(tooltip),
+        )
+        .evaluate()
+        .isNotEmpty;
+    expect(on('Play'), isTrue);
+    bool onBack() =>
+        FocusManager.instance.primaryFocus!.context!.findAncestorWidgetOfExactType<AppBarBackButton>() != null;
+    for (var i = 0; i < 3 && !onBack(); i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+    }
+    expect(onBack(), isTrue);
+    for (var i = 0; i < 3 && !on('Play'); i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+    }
+    expect(on('Play'), isTrue);
   });
 
   group('backdrop poster stand-in blur', () {

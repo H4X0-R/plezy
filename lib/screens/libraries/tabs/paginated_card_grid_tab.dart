@@ -189,11 +189,7 @@ abstract class PaginatedCardGridTabState<T extends Object, W extends BaseLibrary
     final navigateDown = below != null ? () => _focusGridItem(below) : null;
     final navigateLeft = position.isFirstColumn ? _navigateToSidebar : () => _focusGridItem(index - 1);
     // Custom fork: past the end of a row the next one begins.
-    final navigateRight = !position.isGrid
-        ? null
-        : position.isGridEnd
-        ? () {}
-        : () => _focusGridItem(index + 1);
+    final navigateRight = position.right(_focusGridItem);
 
     return FocusableMediaCard(
       key: Key(idOf(item)),

@@ -45,6 +45,7 @@ class AppBarBackButton extends StatefulWidget {
     this.color,
     this.semanticLabel,
     this.focusNode,
+    this.onNavigateDown,
   });
 
   final BackButtonStyle style;
@@ -58,6 +59,9 @@ class AppBarBackButton extends StatefulWidget {
 
   final String? semanticLabel;
   final FocusNode? focusNode;
+
+  /// Custom fork: where down leads, left to the framework when null.
+  final VoidCallback? onNavigateDown;
 
   @override
   State<AppBarBackButton> createState() => _AppBarBackButtonState();
@@ -106,6 +110,7 @@ class _AppBarBackButtonState extends State<AppBarBackButton> {
       focusNode: widget.focusNode,
       semanticLabel: semanticLabel,
       onSelect: _handlePressed,
+      onNavigateDown: widget.onNavigateDown,
       onKeyEvent: _handleKeyEvent,
       autoScroll: false,
       disableScale: true,

@@ -2827,7 +2827,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
                     isSelected: index == _selectedSeasonIndex,
                     topImage: topImage,
                     trailing: _seasonScore(season),
-                    phoneColors: true,
+                    lighterOnTv: true,
                     focusNode: _seasonTabFocusNodes.length > index ? _seasonTabFocusNodes[index] : null,
                     onSelect: () {
                       if (isTv) return _enterTvDetailEpisodes();
@@ -2841,9 +2841,9 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
                     onNavigateUp: isTv ? _focusTvDetailActionRow : null,
                     onNavigateDown: isTv ? _enterTvDetailEpisodes : _firstEpisodeFocusNode.requestFocus,
                     onLongPress: () => _showSeasonTabContextMenu(index),
-                    onBack: () {
-                      Navigator.of(context).maybePop();
-                    },
+                    // Custom fork: maybePop() is refused on a TV, and the
+                    // screen took the refusal for a press already handled.
+                    onBack: _popMediaDetailIfBackNotSuppressed,
                   ),
                 ),
               ),

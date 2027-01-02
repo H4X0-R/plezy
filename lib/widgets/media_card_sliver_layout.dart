@@ -36,13 +36,15 @@ class MediaCardSliverPosition {
   int? get indexAbove => isFirstRow ? null : index - columnCount;
   int? get indexBelow => gridIndexBelow(index, columnCount: columnCount, itemCount: itemCount);
 
-  /// Right from the end of a row: the first item of the next one. Null anywhere
-  /// else.
-  int? get indexOfNextRow => isGrid && isLastColumn && index + 1 < itemCount ? index + 1 : null;
+  /// What left and right do in a grid: the rows read on like lines of text, and
+  /// both ends stay where they are. Null in a list. The framework would take
+  /// back the last step it knows of, which may lead rows away.
+  VoidCallback? left(void Function(int index) focus) =>
+      isGrid ? (index > 0 ? () => focus(index - 1) : _stay) : null;
+  VoidCallback? right(void Function(int index) focus) =>
+      isGrid ? (index + 1 < itemCount ? () => focus(index + 1) : _stay) : null;
 
-  /// Nothing is right of this one. The framework would go to the row above, which
-  /// reaches further.
-  bool get isGridEnd => isGrid && index == itemCount - 1;
+  static void _stay() {}
 }
 
 /// Custom fork: the item down from [index]: in the same column, or the last one

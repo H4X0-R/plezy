@@ -127,15 +127,23 @@ Staffel, auf der man stehen bleibt. OK oder runter geht zu den Folgen, langes OK
 
 - **Weiter nach rechts:** Hinter der letzten Folge einer Zeile geht es mit der
   ersten der nächsten weiter (`_moveHub(1, slot: 0)`).
-- **Hoch und runter in allen Rastern gleich** (Sammlungen, Filme, Serien, Genres):
+- **In allen Rastern gleich** (Sammlungen, Filme, Serien, Genres, Folgen):
   Runter führt immer erst in die nächste Zeile, notfalls auf ihre letzte Kachel
-  (`gridIndexBelow`), hoch bleibt in der Spalte, in der man gerade steht
-  (`focusGridNode`). Die Flutter-Suche übersprang eine kurze letzte Zeile.
-  Rechts geht es am Zeilenende mit der nächsten Zeile weiter. Die Buchstaben
-  rechts neben Filmen und Serien erreicht man über rechts vom letzten Knopf
-  oben (Sortierung) oder vom letzten Titel.
-- **Sammlungen am Fernseher** zeigen so viele Cover nebeneinander wie die
-  Mediathek, obwohl ihr Rand breiter ist (`widthForColumnCount`).
+  (`gridIndexBelow`), hoch bleibt in der Spalte, in der man gerade steht. Rechts
+  geht es am Zeilenende mit der nächsten Zeile weiter, links am Zeilenanfang mit
+  dem Ende der vorigen (`MediaCardSliverPosition.left`/`right`). Nur bei Filmen
+  und Serien führt links am Anfang in die Seitenleiste. Kein Raster überlässt das
+  der Flutter-Suche: Sie nimmt alte Schritte zurück und springt dabei über
+  Zeilen. Die Buchstaben rechts neben Filmen und Serien erreicht man über rechts
+  vom letzten Knopf oben (Sortierung) oder vom letzten Titel.
+- **Sammlungen am Fernseher** haben so viele Cover nebeneinander wie die
+  Mediathek (`widthForColumnCount`) und die schmalen Ränder der Startseite
+  (`gridHorizontalInset`).
+- **Tasten bei stillem Bild:** `InputModeTracker` fordert nach jeder Taste ein
+  neues Bild an. Viele Sprünge laufen in `addPostFrameCallback`, und das allein
+  löst keins aus; die Taste wirkte dann erst bei der nächsten.
+- **Zurück-Taste:** `maybePop()` wird am Fernseher abgelehnt (`canPop: false`).
+  Eigene `onBack` müssen `_popMediaDetailIfBackNotSuppressed` nehmen.
 - **Raster:** Jede Zeile ist ein eigener Hub von `TvBrowseRail`
   (`gridColumnsForHub`, `_tvDetailEpisodeRows`), dadurch bleiben Laden, Fokus und
   Vorlesen wie bisher.

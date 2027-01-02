@@ -263,7 +263,7 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
           final focusNode = _focusNodeForIndex(globalIndex);
           final above = position.indexAbove;
           final below = position.indexBelow;
-          final nextRow = position.indexOfNextRow;
+          void focusIndex(int index) => focusGridNode(_focusNodeForIndex(index + indexOffset));
           return FocusableMediaCard(
             key: Key(item.id),
             item: item,
@@ -281,7 +281,7 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
             // sections fall through to traversal, which enters the previous
             // section's grid.
             onNavigateUp: above != null
-                ? () => focusGridNode(_focusNodeForIndex(above + indexOffset), TraversalDirection.up)
+                ? () => focusIndex(above)
                 : indexOffset == 0
                 ? onFirstRowNavigateUp ?? navigateToAppBar
                 : previousSectionStart != null && previousSectionStart < indexOffset
@@ -292,14 +292,9 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
                     columnCount: position.columnCount,
                   )
                 : null,
-            onNavigateDown: below == null
-                ? null
-                : () => focusGridNode(_focusNodeForIndex(below + indexOffset), TraversalDirection.down),
-            onNavigateRight: position.isGridEnd
-                ? () {}
-                : nextRow == null
-                ? null
-                : () => focusGridNode(_focusNodeForIndex(nextRow + indexOffset), TraversalDirection.right),
+            onNavigateDown: below == null ? null : () => focusIndex(below),
+            onNavigateLeft: position.left(focusIndex),
+            onNavigateRight: position.right(focusIndex),
             onBack: handleBackFromContent,
             onFocusChange: (hasFocus) => trackGridItemFocus(globalIndex, hasFocus),
           );

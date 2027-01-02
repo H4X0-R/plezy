@@ -64,8 +64,12 @@ class InputModeTracker extends StatefulWidget {
   /// back navigation: on Android in keyboard mode (TV/gamepad), letting the
   /// system back through as well double-pops the route.
   static bool shouldBlockSystemBack(BuildContext context) {
-    return Platform.isAndroid && isKeyboardMode(context);
+    return (debugIsAndroid ?? Platform.isAndroid) && isKeyboardMode(context);
   }
+
+  /// Custom fork: lets tests have the back key of a Fire TV.
+  @visibleForTesting
+  static bool? debugIsAndroid;
 
   /// Report input from a device that cannot point — gamepad, companion remote,
   /// Siri Remote touch. Those services synthesize their key events through
@@ -112,6 +116,11 @@ class _InputModeTrackerState extends State<InputModeTracker> {
     // Track back key press state for automatic suppression of stray KeyUp
     // events after route pops (see BackKeySuppressorObserver).
     BackKeyPressTracker.handleKeyEvent(event);
+
+    // Custom fork: many keys move focus in a post-frame callback, and that alone
+    // asks for no frame. On a still screen the key did nothing until the next
+    // one, like down from the actions above the library.
+    WidgetsBinding.instance.ensureVisualUpdate();
 
     // Only a key that asks to navigate by focus starts a keyboard session.
     // Activation and dismissal act on what is already focused, so promoting on

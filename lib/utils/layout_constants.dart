@@ -62,6 +62,9 @@ class GridLayoutConstants {
 
 class TvLayoutConstants {
   static const double horizontalInset = 72;
+
+  /// Custom fork: pages full of covers, as on the home page.
+  static const double gridHorizontalInset = 24;
   static const double shelfHorizontalInset = 56;
   static const double shelfVerticalGap = 32;
   static const double heroContentMaxWidth = 760;

@@ -1649,7 +1649,13 @@ void main() {
   });
 
   group('TV detail grid of episodes', () {
-    Future<void> open(WidgetTester tester, {int seasons = 3, int episodes = 12, int? onDeck}) async {
+    Future<void> open(
+      WidgetTester tester, {
+      int seasons = 3,
+      int episodes = 12,
+      int? onDeck,
+      bool pushed = false,
+    }) async {
       await SettingsService.getInstance();
       tester.view.physicalSize = const Size(1920, 1080);
       tester.view.devicePixelRatio = 2;
@@ -1697,14 +1703,26 @@ void main() {
           child: ChangeNotifierProvider<MultiServerProvider>.value(
             value: testMultiServer(clients: [client]).provider,
             child: InputModeTracker(
-              child: MaterialApp(
-                theme: monoTheme(MonoPalette.dark),
-                home: withProfileNavigationScope(child: MediaDetailScreen(metadata: show)),
+              child: withProfileNavigationScope(
+                child: MaterialApp(
+                  theme: monoTheme(MonoPalette.dark),
+                  home: pushed
+                      ? Builder(
+                          builder: (context) => TextButton(
+                            onPressed: () => Navigator.of(
+                              context,
+                            ).push(MaterialPageRoute<void>(builder: (_) => MediaDetailScreen(metadata: show))),
+                            child: const Text('open'),
+                          ),
+                        )
+                      : MediaDetailScreen(metadata: show),
+                ),
               ),
             ),
           ),
         ),
       );
+      if (pushed) await tester.tap(find.text('open'));
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 200));
       }
@@ -1758,6 +1776,37 @@ void main() {
       }
     });
 
+    testWidgets('leaves with the back key from wherever one is', (tester) async {
+      InputModeTracker.debugIsAndroid = true;
+      addTearDown(() => InputModeTracker.debugIsAndroid = null);
+      final seen = <String?>{};
+      const up = LogicalKeyboardKey.arrowUp;
+      for (final way in [
+        <LogicalKeyboardKey>[],
+        [LogicalKeyboardKey.arrowDown],
+        [up],
+        [up, LogicalKeyboardKey.arrowRight],
+        [up, up],
+        [up, up, LogicalKeyboardKey.arrowRight],
+        [up, up, up],
+        [up, up, up, up],
+      ]) {
+        await tester.pumpWidget(const SizedBox());
+        await open(tester, pushed: true);
+        expect(find.byType(MediaDetailScreen), findsOneWidget);
+        tester.state<TvBrowseRailState>(find.byType(TvBrowseRail)).requestFocus();
+        await tester.pump();
+        for (final key in way) {
+          await press(tester, key);
+        }
+        final from = focused();
+        seen.add(from);
+        await press(tester, LogicalKeyboardKey.escape);
+        expect(find.byType(MediaDetailScreen), findsNothing, reason: 'from $from');
+      }
+      expect(seen, containsAll(['tv_browse_rail', 'season_tab_0', 'season_tab_1', 'play_button', 'media_detail_back']));
+    });
+
     testWidgets('goes on with the next row past the end of one', (tester) async {
       await open(tester);
       for (var e = 2; e <= 12; e++) {
@@ -1767,16 +1816,22 @@ void main() {
       await press(tester, LogicalKeyboardKey.arrowRight);
       expect(find.text('S1E12'), findsOneWidget, reason: 'the last one is the end');
       expect(focused(), 'tv_browse_rail');
+      for (var e = 11; e >= 1; e--) {
+        await press(tester, LogicalKeyboardKey.arrowLeft);
+        expect(find.text('S1E$e'), findsOneWidget);
+      }
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(find.text('S1E1'), findsOneWidget, reason: 'and the first one the start');
     });
 
-    testWidgets('has the seasons above in the colors of the phone', (tester) async {
+    testWidgets('has the seasons above a little lighter than on the phone', (tester) async {
       await open(tester);
       final chip = find.byType(FocusableTabChip).at(1);
       final colors = Theme.of(tester.element(chip)).colorScheme;
       final boxes = tester.widgetList<DecoratedBox>(find.descendant(of: chip, matching: find.byType(DecoratedBox)));
       expect(
         boxes.map((box) => box.decoration).whereType<BoxDecoration>().map((box) => box.color),
-        contains(colors.surfaceContainerHighest),
+        contains(Color.alphaBlend(colors.onSurface.withValues(alpha: 0.09), colors.surfaceContainerHighest)),
       );
       expect(tester.widget<Text>(find.text('Season 2')).style!.color, colors.onSurfaceVariant);
     });

@@ -622,7 +622,7 @@ class _HubDetailScreenState extends State<HubDetailScreen>
                           final focusNode = _focusNodeForIndex(index);
                           final above = position.indexAbove;
                           final below = position.indexBelow;
-                          final nextRow = position.indexOfNextRow;
+                          void focusIndex(int index) => focusGridNode(_focusNodeForIndex(index));
 
                           return FocusableMediaCard(
                             // Keyed by item, not by slot: a re-sort must move
@@ -642,18 +642,14 @@ class _HubDetailScreenState extends State<HubDetailScreen>
                             usesContinueWatchingAction: widget.usesContinueWatchingAction,
                             onNavigateUp: above == null
                                 ? navigateToAppBar
-                                : () => focusGridNode(_focusNodeForIndex(above), TraversalDirection.up),
+                                : () => focusIndex(above),
                             onNavigateDown: below != null
-                                ? () => focusGridNode(_focusNodeForIndex(below), TraversalDirection.down)
+                                ? () => focusIndex(below)
                                 : _pageLoadError != null
                                 ? _continuationRetryFocusNode.requestFocus
                                 : null,
-                            onNavigateLeft: position.isGrid && position.isFirstColumn ? () {} : null,
-                            onNavigateRight: position.isGridEnd
-                                ? () {}
-                                : nextRow == null
-                                ? null
-                                : () => focusGridNode(_focusNodeForIndex(nextRow), TraversalDirection.right),
+                            onNavigateLeft: position.left(focusIndex),
+                            onNavigateRight: position.right(focusIndex),
                             onBack: handleBackFromContent,
                             onFocusChange: (hasFocus) => _handleGridItemFocusChange(
                               index,

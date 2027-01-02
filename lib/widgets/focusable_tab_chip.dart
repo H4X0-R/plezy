@@ -68,9 +68,9 @@ class FocusableTabChip extends StatefulWidget {
   /// Custom fork: stands behind the label, such as the score of a season.
   final Widget? trailing;
 
-  /// Custom fork: on a TV, too, a chip that is neither selected nor focused
-  /// has the colors it has on a phone.
-  final bool phoneColors;
+  /// Custom fork: for the seasons on a TV. The colors of a phone look darker
+  /// there, so the chip is a little lighter.
+  final bool lighterOnTv;
 
   const FocusableTabChip({
     super.key,
@@ -86,14 +86,23 @@ class FocusableTabChip extends StatefulWidget {
     this.onLongPress,
     this.topImage,
     this.trailing,
-    this.phoneColors = false,
+    this.lighterOnTv = false,
   });
 
   /// Custom fork: colors of a chip that is neither selected nor focused, so
   /// neighbouring controls (scroll arrows) can match it.
-  static ({Color background, Color foreground}) idleColors(BuildContext context, {bool phoneColors = false}) {
+  static ({Color background, Color foreground}) idleColors(BuildContext context, {bool lighterOnTv = false}) {
     final colorScheme = Theme.of(context).colorScheme;
-    if (PlatformDetector.isTV() && !phoneColors) {
+    if (PlatformDetector.isTV() && lighterOnTv) {
+      return (
+        background: Color.alphaBlend(
+          colorScheme.onSurface.withValues(alpha: 0.09),
+          colorScheme.surfaceContainerHighest,
+        ),
+        foreground: colorScheme.onSurfaceVariant,
+      );
+    }
+    if (PlatformDetector.isTV()) {
       return (
         background: colorScheme.secondaryContainer.withValues(alpha: 0.38),
         foreground: colorScheme.onSecondaryContainer,
@@ -153,7 +162,7 @@ class _FocusableTabChipState extends State<FocusableTabChip> with FocusableChipS
       foregroundColor = colorScheme.onPrimary;
     } else {
       // Neither selected nor focused
-      final idle = FocusableTabChip.idleColors(context, phoneColors: widget.phoneColors);
+      final idle = FocusableTabChip.idleColors(context, lighterOnTv: widget.lighterOnTv);
       backgroundColor = idle.background;
       foregroundColor = idle.foreground;
     }
