@@ -14,6 +14,7 @@ import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/services/plex_api_cache.dart';
+import 'package:plezy/services/start_times.dart';
 import 'package:plezy/theme/mono_theme.dart';
 import 'package:plezy/widgets/server_activities_button.dart';
 import 'package:provider/provider.dart';
@@ -227,6 +228,7 @@ void main() {
         {
           'sessionKey': '7',
           'type': 'episode',
+          'ratingKey': '4711',
           'title': 'Pilot',
           'grandparentTitle': 'Some Show',
           'parentIndex': 2,
@@ -234,7 +236,8 @@ void main() {
           'viewOffset': 600000,
           'duration': 2400000,
           'User': {'title': 'Tom'},
-          'Player': {'title': 'Wohnzimmer', 'state': 'playing'},
+          'Player': {'title': 'Wohnzimmer', 'state': 'playing', 'machineIdentifier': 'tv-1', 'local': true},
+          'Session': {'location': 'lan'},
         },
         {
           'sessionKey': '8',
@@ -242,21 +245,30 @@ void main() {
           'title': 'Some Film',
           'year': 2024,
           'viewOffset': '1000',
-          'Player': {'product': 'Plex Web', 'state': 'paused'},
+          'Player': {'product': 'Plex Web', 'state': 'paused', 'local': false},
+          'Session': {'location': 'wan'},
           'TranscodeSession': {'videoDecision': 'transcode'},
         },
         {'sessionKey': '9'},
       ];
+    StartTimes.note(StartTimes.keyFor('tv-1', '4711')!, const Duration(milliseconds: 485));
+    addTearDown(StartTimes.reset);
     final harness = await _pumpActivitiesHarness(tester, transport);
     transport.completeActivities(0, const ['Scanning']);
     await tester.pump();
     await tester.pump();
 
     expect(find.text('3'), findsOneWidget);
-    for (final text in ['Some Show', 'S2 E1 · Pilot', 'Tom · Wohnzimmer', t.fileInfo.directPlay, '10:00 / 40:00']) {
+    for (final text in [
+      'Some Show',
+      'S2 E1 · Pilot',
+      'Tom · Wohnzimmer',
+      t.fileInfo.directPlay,
+      '0.5 s · 10:00 / 40:00',
+    ]) {
       expect(find.text(text), findsOneWidget, reason: text);
     }
-    for (final text in ['Some Film', '2024', 'Plex Web', t.fileInfo.transcoding]) {
+    for (final text in ['Some Film', '2024', 'Plex Web', '${t.fileInfo.transcoding} (Remote)']) {
       expect(find.text(text), findsOneWidget, reason: text);
     }
     expect(find.byIcon(Symbols.pause_rounded), findsOneWidget);

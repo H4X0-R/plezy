@@ -16,6 +16,8 @@ services:
       - /appdata/plezy:/data
       - /appdata/bazarr/config:/bazarr:ro
       - /appdata/bazarr/db:/bazarr-db:ro
+      # Startberichte von unterwegs, der Pfad davor ist der Ordner von Plex.
+      - "/appdata/plex/Library/Application Support/Plex Media Server/Logs:/plex-logs:ro"
     ports:
       - 8097-8099:8097-8099
     command: sh /data/programme/start.sh

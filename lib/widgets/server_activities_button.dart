@@ -3,12 +3,14 @@ import 'dart:math' as math;
 import '../media/ids.dart';
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart' show NumberFormat;
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:provider/provider.dart';
 
 import '../exceptions/media_server_exceptions.dart';
 import '../focus/focusable_button.dart';
 import '../focus/key_event_utils.dart';
+import '../i18n/app_locale_utils.dart';
 import '../i18n/strings.g.dart';
 import '../theme/mono_tokens.dart';
 import 'package:plezy/widgets/app_icon.dart';
@@ -17,6 +19,7 @@ import '../models/plex/plex_play_session.dart';
 import '../providers/multi_server_provider.dart';
 import '../services/media_selection.dart';
 import '../services/plex_client.dart';
+import '../services/start_times.dart';
 import '../utils/formatters.dart';
 import '../utils/media_server_http_client.dart';
 import '../utils/platform_detector.dart';
@@ -119,7 +122,11 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
 
     // Kept inside the screen: on a phone the button sits too far left for the
     // panel to hang from its right edge.
-    final double width = math.min(_panelWidth, screenSize.width - 2 * _panelMargin);
+    // Custom fork: on a phone it takes the whole width.
+    final double available = screenSize.width - 2 * _panelMargin;
+    final double width = PlatformDetector.isMobile(context) && !PlatformDetector.isTV()
+        ? available
+        : math.min(_panelWidth, available);
     final double maxRight = math.max(0, screenSize.width - width - _panelMargin);
     final double right = math.min(maxRight, screenSize.width - (buttonOffset.dx + buttonSize.width));
     final top = buttonOffset.dy + buttonSize.height + 4;
@@ -158,8 +165,9 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
       );
     });
 
-    final rawResults = await Future.wait(futures);
-    return rawResults.whereType<_ServerResult>().toList();
+    final results = (await Future.wait(futures)).nonNulls.toList();
+    if (results.any((result) => result.sessions.isNotEmpty)) await StartTimes.refresh();
+    return results;
   }
 
   void _startRefresh({required bool silent}) {
@@ -406,6 +414,7 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
       PlexPlayMethod.directStream => t.fileInfo.directStream,
       PlexPlayMethod.transcode => t.fileInfo.transcoding,
     };
+    final remote = LocaleSettings.currentLocale == AppLocale.de ? 'Entfernt' : 'Remote';
     Widget line(String text, TextStyle? style) => Text(text, style: style, maxLines: 1, overflow: .ellipsis);
 
     return Padding(
@@ -450,10 +459,14 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
                 const SizedBox(height: 4),
                 Row(
                   children: [
-                    Expanded(child: line(method, muted)),
+                    Expanded(child: line(session.remote ? '$method ($remote)' : method, muted)),
                     if (session.duration > Duration.zero)
                       Text(
-                        '${formatDurationTimestamp(session.position)} / ${formatDurationTimestamp(session.duration)}',
+                        [
+                          // How long it took to start, if known.
+                          if (StartTimes.of(session.startKey) case final start?) _formatStart(start),
+                          '${formatDurationTimestamp(session.position)} / ${formatDurationTimestamp(session.duration)}',
+                        ].join(' · '),
                         style: muted,
                       ),
                   ],
@@ -465,6 +478,10 @@ class ServerActivitiesButtonState extends State<ServerActivitiesButton> {
       ),
     );
   }
+
+  /// "0,5 s"
+  static String _formatStart(Duration start) =>
+      '${NumberFormat('0.0', LocaleSettings.currentLocale.intlLocaleName).format(start.inMilliseconds / 1000)} s';
 
   Widget _buildActivityTile(BuildContext context, ServerId serverId, PlexActivity activity) {
     final theme = Theme.of(context);

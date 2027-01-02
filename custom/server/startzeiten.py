@@ -1,5 +1,5 @@
 # Sammelt die Startzeiten der App: http://10.1.1.3:8098
-import html, os, re, time, urllib.request
+import html, json, os, re, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock, Thread
 from urllib.parse import parse_qs, urlparse
@@ -13,6 +13,11 @@ try:
 except Exception as e:
     print("Noten aus:", e, flush=True)
     noten = None
+try:
+    import plexprotokoll
+except Exception as e:
+    print("Plex-Protokoll aus:", e, flush=True)
+    plexprotokoll = None
 
 DATA = os.environ.get("DATA", "/data")
 ALL = os.path.join(DATA, "startzeiten.txt")
@@ -56,6 +61,40 @@ def save(device, text):
         write_all()
     print("neu:", name, flush=True)
 
+# Wie lange die letzten Starts gedauert haben, für die Serveraufgaben der App:
+# Schlüssel aus Gerät und Video (nicht rückrechenbar) -> (ms, wann).
+times, known = {}, []
+KEY = re.compile(r"[0-9a-f]{16}")
+
+def take(device, text, number=None, key=None, ms=None, away=False):
+    """Nimmt einen Bericht an, denselben aber nur einmal."""
+    with lock:
+        if number and number in known:
+            return
+        if number:
+            known[:] = known[-99:] + [number]
+        try:
+            ms = int(ms)
+        except (TypeError, ValueError, OverflowError):
+            ms = 0
+        if isinstance(key, str) and KEY.fullmatch(key) and 0 < ms < 600000:
+            times.pop(key, None)
+            times[key] = (ms, time.time())
+            if len(times) > 100:
+                times.pop(next(iter(times)))
+    if away:
+        head, _, rest = text.partition("\n")
+        text = head + "\nVon unterwegs, über Plex\n" + rest
+    save(device if device in ("tv", "phone", "windows") else "app", text)
+
+def durations():
+    with lock:
+        return {k: ms for k, (ms, when) in times.items() if time.time() - when < 86400}
+
+def from_plex(number, report):
+    if report["t"].strip():
+        take(report.get("d"), report["t"], number, report.get("k"), report.get("ms"), away=True)
+
 def clear():
     with lock:
         for name in names():
@@ -89,6 +128,7 @@ def page(device):
         rows.append("<details><summary>" + html.escape(n[:-4].replace("_", "  ")) + " &nbsp; <b>" + html.escape(total) + "</b></summary><pre>" + html.escape(text) + "</pre></details>")
     tabs = "".join('<a class="' + ("" if d == device else "g") + '" href="/?geraet=' + d + '">' + label + "</a>" for d, label in DEVICES)
     return ("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Plezy Startzeiten</title><style>" + STYLE + "</style><h1>Plezy Startzeiten</h1><p>" + tabs + "</p><p><a href='/startzeiten.txt?laden=1&geraet=" + device + "'>Herunterladen</a><button onclick='kopieren(this)'>Alles kopieren</button></p>"
+        + "<p>Berichte von unterwegs (Plex-Protokoll): " + ("an" if plexprotokoll and plexprotokoll.reading else "aus, das Protokoll fehlt") + "</p>"
         + ("".join(rows) or "<p>Noch nichts da. In der App Debug einschalten und ein Video starten.</p>")
         + "<form method=post action=/leeren onsubmit=\"return confirm('Alle Startzeiten entfernen?')\"><button class=g>Liste leeren</button></form>"
         + "<textarea id=alles readonly>" + html.escape(together(device)) + "</textarea><script>" + SCRIPT + "</script></html>")
@@ -111,6 +151,8 @@ class Handler(BaseHTTPRequestHandler):
             return trailer.serve(self)
         if noten and url.path == "/noten":
             return self.reply(200, noten.pack(noten.read()), "application/json")
+        if url.path == "/dauer":
+            return self.reply(200, json.dumps(durations()).encode(), "application/json")
         query = parse_qs(url.query)
         device = query.get("geraet", [""])[0]
         device = device if device in ("tv", "phone", "windows") else ""
@@ -137,8 +179,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400, b"keine Noten")
             return self.reply(204)
         if self.path == "/start" and body.strip():
-            device = self.headers.get("X-Plezy-Device", "app")
-            save(device if device in ("tv", "phone", "windows") else "app", body)
+            head = self.headers
+            take(head.get("X-Plezy-Device"), body, head.get("X-Plezy-Id"), head.get("X-Plezy-Key"), head.get("X-Plezy-Ms"))
             return self.reply(204)
         if self.path == "/fernseher":
             return self.reply(204 if wake_tv() else 502)
@@ -152,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def sources():
     found = {}
-    for name in "startzeiten.py", "trailer.py", "noten.py":
+    for name in "startzeiten.py", "trailer.py", "noten.py", "plexprotokoll.py":
         try:
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), "rb") as f:
                 found[name] = f.read()
@@ -180,5 +222,7 @@ def renew(mine):
         os._exit(0)
 
 Thread(target=renew, args=(sources(),), daemon=True).start()
+if plexprotokoll:
+    Thread(target=plexprotokoll.follow, args=(from_plex,), daemon=True).start()
 print("Startzeiten auf Port", PORT, "nach", ALL, flush=True)
 ThreadingHTTPServer(("", PORT), Handler).serve_forever()

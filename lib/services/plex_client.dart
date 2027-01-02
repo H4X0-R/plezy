@@ -36,6 +36,7 @@ import 'file_info_parser.dart';
 import 'download_artwork_helpers.dart';
 import 'settings_service.dart';
 import 'playback_start_trace.dart';
+import 'plex_auth_service.dart';
 import 'library_query_translator.dart';
 import 'scrub_preview_source.dart';
 import '../utils/media_server_http_client.dart';
@@ -1131,6 +1132,52 @@ class PlexClient
       return [];
     }
   }
+
+  Future<String?>? _ownerToken;
+
+  /// Custom fork: this server's token of the account signed in, if the server
+  /// belongs to that account. Whoever is chosen as the profile does not matter.
+  /// The account's own token never goes to a server.
+  Future<String?> _findOwnerToken() async {
+    final account = plexAccountToken;
+    if (account == null || account.isEmpty) return null;
+    final auth = await PlexAuthService.create();
+    try {
+      final servers = await auth.fetchServers(account);
+      for (final server in servers) {
+        if (server.owned && server.clientIdentifier == serverId) return server.accessToken;
+      }
+      return null;
+    } finally {
+      auth.dispose();
+    }
+  }
+
+  /// Custom fork: writes [lines] into the log of the server, which only its
+  /// owner may. False when it is someone else's.
+  Future<bool> writeToServerLog(List<String> lines) async {
+    final String? token;
+    try {
+      token = await (_ownerToken ??= ownerTokenForTesting?.call() ?? _findOwnerToken());
+    } catch (_) {
+      _ownerToken = null;
+      rethrow;
+    }
+    if (token == null) return false;
+    final response = await _http.post(
+      '/log',
+      headers: {'X-Plex-Token': token, 'Content-Type': 'text/plain'},
+      // 2 is "Info": "Debug" may be switched off.
+      body: [
+        for (final line in lines) Uri(queryParameters: {'level': '2', 'source': 'Plezy', 'message': line}).query,
+      ].join('\n'),
+    );
+    throwIfHttpError(response);
+    return true;
+  }
+
+  @visibleForTesting
+  Future<String?> Function()? ownerTokenForTesting;
 
   /// Cancel a running background task by its UUID.
   Future<void> cancelActivity(String uuid) async {

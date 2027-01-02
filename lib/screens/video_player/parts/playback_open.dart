@@ -985,12 +985,18 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
         await captured;
       }
     }
+    final reportItem = _currentMetadata.id;
+    final reportClient = _currentMetadata.backend == MediaBackend.plex && _currentMetadata.serverId != null && mounted
+        ? context.tryGetPlexClientForServer(ServerId(_currentMetadata.serverId!))
+        : null;
     unawaited(
       outcome.firstFrame.then(
         (_) => StartReportUpload.schedule(
           run,
           player: player is PlayerNative ? 'MPV' : 'ExoPlayer',
           isTranscoding: isTranscoding,
+          client: reportClient,
+          itemId: reportItem,
         ),
       ),
     );

@@ -1,3 +1,4 @@
+import '../../services/start_times.dart';
 import '../../utils/json_utils.dart';
 
 /// Custom fork: something being played right now (from /status/sessions).
@@ -13,6 +14,8 @@ class PlexPlaySession {
     required this.method,
     required this.position,
     required this.duration,
+    this.startKey,
+    this.remote = false,
   });
 
   final String key;
@@ -31,6 +34,12 @@ class PlexPlaySession {
 
   /// Zero when Plex does not know it, as for live TV.
   final Duration duration;
+
+  /// For [StartTimes.of].
+  final String? startKey;
+
+  /// Watched from outside the home network.
+  final bool remote;
 
   double get progress =>
       duration > Duration.zero ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0) : 0;
@@ -73,6 +82,11 @@ class PlexPlaySession {
           : PlexPlayMethod.directStream,
       position: Duration(milliseconds: flexibleIntOrZero(json['viewOffset'])),
       duration: Duration(milliseconds: flexibleIntOrZero(json['duration'])),
+      startKey: StartTimes.keyFor(text(player?['machineIdentifier']), text(json['ratingKey'])),
+      remote: switch (firstFlexibleMap(json['Session'])?['location']) {
+        final String location when location.isNotEmpty => location != 'lan',
+        _ => player?['local'] != null && !flexibleBool(player!['local']),
+      },
     );
   }
 }

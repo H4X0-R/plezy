@@ -350,8 +350,16 @@ App den Text 4 s nach dem Start an `http://10.1.1.3:8098` (`lib/services/start_r
 Container `plezy` (`custom/server/startzeiten.py`) schreibt die letzten 40 nach
 `/appdata/plezy/startzeiten.txt`, einzeln liegen sie in `/appdata/plezy/startzeiten/`.
 Seine Seite zeigt sie zum Kopieren und Herunterladen; am Handy und PC öffnet sie
-auch Einstellungen → Erweitert → „Startzeiten“. Ist der Server nicht erreichbar,
-warten bis zu 20 Texte auf den nächsten Start. „Daten erst nach …“ hinter
+auch Einstellungen → Erweitert → „Startzeiten“. Von unterwegs schreibt die App den
+Text sofort über Plex in dessen Protokoll (`POST /log`, `PlexClient.writeToServerLog`),
+gepackt in Zeilen „PLEZY1-…“; `custom/server/plexprotokoll.py` setzt sie wieder
+zusammen (braucht das Protokoll unter `/plex-logs`, siehe `docker-compose.yml`).
+Das darf nur der Besitzer, darum holt sich die App für das angemeldete Konto den
+Zugang zu diesem Server, egal welches Profil schaut. Gehört der Server dem Konto
+nicht (Freunde), bleibt es beim Warten. **Nie einen Zugang in die App einbauen**, sie ist
+öffentlich. Geht beides nicht, warten bis zu 20 Texte auf den nächsten Start.
+Jeder Bericht trägt einen Schlüssel aus Gerät und Video (Prüfsumme); unter `/dauer`
+bekommen die Serveraufgaben daraus die Startzeit laufender Videos (`start_times.dart`). „Daten erst nach …“ hinter
 „Vorgewärmt“ heißt: Plex hat sofort geantwortet, kam aber so lange nicht an die
 Datei (schlafende oder beschäftigte Festplatte). „Freier Speicher“ steht nur am
 Fernseher.
@@ -742,7 +750,10 @@ Strg+Umschalt+Rechts/Links geht in Pause ein Bild vor/zurück
 Der Knopf auf der Startseite (laufende Plex-Aufgaben, abbrechbar) ist auch auf
 dem Handy da, nicht nur auf PC und Fernseher. Oben steht, was gerade abgespielt
 wird (`/status/sessions`, `PlexPlaySession`): Cover, Titel, Person, Gerät, Art
-der Wiedergabe und Stand. Plex verrät das nur dem Besitzer des Servers.
+der Wiedergabe („(Entfernt)“, wenn von außerhalb geschaut wird), wie lange der
+Start gedauert hat (falls gemessen, siehe „Startzeiten sammeln“) und Stand. Plex
+verrät das nur dem Besitzer des Servers. Am Handy geht das Fenster über die ganze
+Breite.
 
 ## PIN merken
 
