@@ -12,8 +12,12 @@ import 'package:plezy/focus/focusable_button.dart';
 import 'package:plezy/focus/input_mode_tracker.dart';
 import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/media/ids.dart';
+import 'package:plezy/models/plex/plex_home_user.dart';
+import 'package:plezy/profiles/profile.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
+import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/plex_api_cache.dart';
+import 'package:plezy/services/plex_auth_service.dart';
 import 'package:plezy/services/start_times.dart';
 import 'package:plezy/theme/mono_theme.dart';
 import 'package:plezy/widgets/server_activities_button.dart';
@@ -33,6 +37,60 @@ void main() {
   });
 
   tearDown(() => database.close());
+
+  group('the button is for the owner and admins of the server', () {
+    MultiServerProvider servers({required bool owned, bool online = true}) {
+      final manager = MultiServerManager()
+        ..debugRegisterClientForTesting(
+          testPlexClient(serverId: ServerId('plex-server'), handler: (_) async => http.Response('{}', 200)),
+          online: online,
+          plexServer: PlexServer(
+            name: 'Plex',
+            clientIdentifier: 'plex-server',
+            accessToken: 'token',
+            connections: const [],
+            owned: owned,
+          ),
+        );
+      final provider = testMultiServerProvider(manager);
+      addTearDown(() {
+        provider.dispose();
+        manager.dispose();
+      });
+      return provider;
+    }
+
+    Profile member({required bool admin}) => Profile.virtualPlexHome(
+      connectionId: 'plex-1',
+      homeUser: PlexHomeUser(
+        id: 1,
+        uuid: 'member',
+        title: 'Member',
+        username: null,
+        email: null,
+        friendlyName: null,
+        thumb: '',
+        updatedAt: null,
+        hasPassword: false,
+        restricted: !admin,
+        admin: admin,
+        guest: false,
+        protected: false,
+      ),
+    );
+
+    test('with an admin profile, and for the owner without one', () {
+      expect(ServerActivitiesButton.isFor(servers(owned: true), member(admin: true)), isTrue);
+      expect(ServerActivitiesButton.isFor(servers(owned: false), member(admin: true)), isTrue);
+      expect(ServerActivitiesButton.isFor(servers(owned: true), null), isTrue);
+    });
+
+    test('not with another profile, on a shared server or without one', () {
+      expect(ServerActivitiesButton.isFor(servers(owned: true), member(admin: false)), isFalse);
+      expect(ServerActivitiesButton.isFor(servers(owned: false), null), isFalse);
+      expect(ServerActivitiesButton.isFor(servers(owned: true, online: false), member(admin: true)), isFalse);
+    });
+  });
 
   testWidgets('togglePanel opens and closes the server activities overlay', (tester) async {
     final multiServerProvider = testMultiServer().provider;

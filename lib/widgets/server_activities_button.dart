@@ -16,6 +16,7 @@ import '../theme/mono_tokens.dart';
 import 'package:plezy/widgets/app_icon.dart';
 import '../models/plex/plex_activity.dart';
 import '../models/plex/plex_play_session.dart';
+import '../profiles/profile.dart';
 import '../providers/multi_server_provider.dart';
 import '../services/media_selection.dart';
 import '../services/plex_client.dart';
@@ -27,6 +28,16 @@ import 'optimized_media_image.dart';
 
 class ServerActivitiesButton extends StatefulWidget {
   const ServerActivitiesButton({super.key});
+
+  /// Custom fork: whether [profile] gets to see tasks at all. Plex tells them
+  /// to the server's owner and admins only; anyone else would face an empty
+  /// list. In a Plex Home the profile's own mark says so, whichever account the
+  /// server is under.
+  static bool isFor(MultiServerProvider servers, Profile? profile) => servers.onlineServerIds.any((id) {
+    final serverId = ServerId(id);
+    if (servers.getPlexClientForServer(serverId) == null) return false;
+    return profile != null && profile.isPlexHome ? profile.plexAdmin : servers.serverManager.isOwnerOrAdmin(serverId);
+  });
 
   @override
   State<ServerActivitiesButton> createState() => ServerActivitiesButtonState();

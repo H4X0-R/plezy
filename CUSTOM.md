@@ -759,7 +759,8 @@ wird (`/status/sessions`, `PlexPlaySession`): Cover, Titel (Serie mit
 „S2E1“), Sprache und die der Untertitel, wenn sie an sind, Person, Gerät, Art
 der Wiedergabe („(Entfernt)“, wenn von außerhalb geschaut wird), wie lange der
 Start gedauert hat (falls gemessen, siehe „Startzeiten sammeln“) und Stand. Plex
-verrät das nur dem Besitzer des Servers. Am Handy geht das Fenster über die ganze
+verrät das nur dem Besitzer des Servers und Admins, daher fehlt der Knopf auf allen Geräten bei
+Profilen ohne Adminrechte (`ServerActivitiesButton.isFor`). Am Handy geht das Fenster über die ganze
 Breite.
 
 ## PIN merken
