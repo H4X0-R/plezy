@@ -744,7 +744,9 @@ Zurücksetzen: Einstellungen → Erweitert → „Gemerkte PINs vergessen“.
   installiert ist (`custom_update_download.dart`): Kommt das Fenster nicht oder
   wird es abgebrochen, geht es mit „Installieren“ ohne neues Laden weiter. Der
   Dateiname trägt die Build-Nummer und der Installer startet als eigene Aufgabe;
-  sonst holt Android nur den erledigten vom letzten Mal nach vorn. Windows: PowerShell-Skript
+  sonst holt Android nur den erledigten vom letzten Mal nach vorn. Die Prüfsumme
+  rechnet Android aus (`sha256` im Kanal), in Dart dauert das am Stick sehr lange.
+  Windows: PowerShell-Skript
   (`lib/services/windows_update_installer.dart`) tauscht die Dateien nach dem
   Beenden aus und startet neu. Plezy beendet sich erst, wenn das Skript
   wirklich läuft. Ein kleines Fenster zeigt die Schritte und bleibt bei einem

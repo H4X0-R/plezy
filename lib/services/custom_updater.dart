@@ -110,6 +110,7 @@ class CustomUpdater {
       build: remoteBuild,
       sha256Hex: sha256Hex,
       expectedSize: (entry['size'] as num?)?.toInt(),
+      fastSha256: Platform.isAndroid ? (path) => _channel.invokeMethod<String>('sha256', {'path': path}) : null,
     );
     if (remoteBuild <= customBuildNumber) {
       await job.cleanUp(all: true);

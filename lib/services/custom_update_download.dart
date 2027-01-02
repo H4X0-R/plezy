@@ -25,6 +25,7 @@ class CustomUpdateDownload {
     required int build,
     this.sha256Hex,
     this.expectedSize,
+    this.fastSha256,
   }) : _stem = _stemOf(serverFile),
        fileName = '${_stemOf(serverFile)}-$build${serverFile.substring(_stemOf(serverFile).length)}';
 
@@ -44,6 +45,10 @@ class CustomUpdateDownload {
 
   /// Size from version.json, used when the server sends no Content-Length.
   final int? expectedSize;
+
+  /// Checksum of the file at a path, worked out by the system. Dart needs very
+  /// long for a whole APK on the stick, and only steps in when this fails.
+  final Future<String?> Function(String path)? fastSha256;
 
   final ValueNotifier<CustomUpdateProgress> progress = ValueNotifier(const CustomUpdateProgress());
   final HttpClient _client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
@@ -166,8 +171,17 @@ class CustomUpdateDownload {
       totalBytes: progress.value.totalBytes,
       verifying: true,
     );
-    final actual = await _sha256OfFile(partial.path);
+    final actual = await _fastSha256(partial.path) ?? await _sha256OfFile(partial.path);
     if (actual.toLowerCase() != expected.toLowerCase()) throw Exception('Prüfsumme stimmt nicht');
+  }
+
+  Future<String?> _fastSha256(String path) async {
+    try {
+      return await fastSha256?.call(path);
+    } catch (e) {
+      appLogger.d('No checksum from the system: $e');
+      return null;
+    }
   }
 }
 
