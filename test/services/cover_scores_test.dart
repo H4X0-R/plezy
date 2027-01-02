@@ -264,18 +264,23 @@ void main() {
       expect(asked, isEmpty);
     });
 
-    test('the round finds the scores of everything and says so', () async {
-      final libraries = testPlexClient(
+    PlexClient libraries({bool nested = false}) {
+      return testPlexClient(
         serverId: ServerId('s'),
         handler: (request) async {
           asked.add(request.url);
           final path = request.url.path;
           final type = request.url.queryParameters['type'];
-          Map<String, Object> row(String id, String type, {String? parent}) => {
+          Map<String, Object> row(String id, String type, {String? parent, int? count, String? label}) => {
             'ratingKey': id,
             'type': type,
             'title': id,
             'parentRatingKey': ?parent,
+            'childCount': ?count,
+            if (label != null)
+              'Label': [
+                {'tag': label},
+              ],
           };
           final container = path.endsWith('/library/sections')
               ? {
@@ -286,7 +291,16 @@ void main() {
                 }
               : {
                   'Metadata': path.endsWith('/collections')
-                      ? const []
+                      ? [
+                          if (nested && path.contains('/sections/1/')) ...[
+                            row('70', 'collection', count: 1),
+                            row('71', 'collection', count: 2, label: 'parent:70'),
+                          ],
+                        ]
+                      : path.contains('/70/')
+                      ? [row('1', 'movie')]
+                      : path.contains('/71/')
+                      ? [row('1', 'movie'), row('5', 'movie')]
                       : path.contains('/sections/1/')
                       ? [row('1', 'movie')]
                       : path.contains('/sections/2/')
@@ -315,11 +329,14 @@ void main() {
           );
         },
       );
+    }
+
+    test('the round finds the scores of everything and says so', () async {
       final shared = _Shared({
         's:1': [88, 88, now, 0],
       });
       final scores = CoverScores.forTesting(directory: directory, shared: shared);
-      scores.scoreOf(testMediaItem(id: '2', serverId: 's', kind: MediaKind.show), libraries);
+      scores.scoreOf(testMediaItem(id: '2', serverId: 's', kind: MediaKind.show), libraries());
       await scores.goRound();
       expect(shared.sent.map((key, row) => MapEntry(key, row.first)), {'s:2': 60, 's:3': 70, 's:4': 80, 's:51': 75});
       expect(shared.roundSent, closeTo(now, 60));
@@ -328,6 +345,26 @@ void main() {
       asked.clear();
       await scores.goRound();
       expect(asked, isEmpty, reason: 'once a day');
+    });
+
+    test('the round notices a film in a nested collection and a late rating', () async {
+      final before = now - const Duration(hours: 21).inSeconds;
+      final shared = _Shared({
+        's:1': [50, 50, before, 0],
+        's:2': [60, 60, before, 0],
+        's:3': [70, 70, before, 0],
+        // Found without the rating of 4, and without 5 in the nested one.
+        's:51': [70, 70, before, 0],
+        's:70': [50, 50, before, 1],
+        's:71': [50, 50, before, 1],
+      }, roundAt: before);
+      final scores = CoverScores.forTesting(directory: directory, shared: shared);
+      scores.scoreOf(testMediaItem(id: '2', serverId: 's', kind: MediaKind.show), libraries(nested: true));
+      await scores.goRound();
+      expect(shared.sent['s:51']?.first, 75);
+      expect(shared.sent['s:71']?.take(2), [50, 90]);
+      expect(shared.sent['s:70']?.take(2), [50, 90], reason: 'its own number of films is the same');
+      expect(shared.sent.keys, isNot(contains('s:3')), reason: 'nothing new there');
     });
   });
 }

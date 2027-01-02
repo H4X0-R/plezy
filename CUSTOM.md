@@ -75,7 +75,10 @@ Bewertungen, oben auf der Startseite statt der einzelnen Bewertung.
   beides vor dem ersten Cover. Was ein Gerät abfragt, legt es dort ab. Einmal am
   Tag geht eines im Hintergrund alle Bibliotheken durch (`goRound`), damit auch
   Neues seine Note hat, bevor es jemand sieht; der Fernseher nur, wenn es 3 Tage
-  kein anderes getan hat, unterwegs keines. Gespeichert werden nur Nummern und
+  kein anderes getan hat, unterwegs keines. Der Durchgang rechnet auch alle
+  Sammlungen neu (ein neuer Film in einer Untersammlung ändert die Zahl der Titel
+  in der äußeren nicht) und jede Staffel, deren Folgen inzwischen andere Noten
+  haben. Gespeichert werden nur Nummern und
   Noten. Ohne Heimserver fragt jedes Gerät wie bisher selbst; darauf wartet es
   höchstens 1,2 s. Hat Plex nicht geantwortet, versucht es die App nach 1 min
   wieder.

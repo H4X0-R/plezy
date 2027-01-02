@@ -67,8 +67,8 @@ class CoverScores {
   static const _maxEntries = 20000;
   static const _lasts = Duration(days: 7);
 
-  /// Something without a rating may get one soon.
-  static const _noneLasts = Duration(days: 1);
+  /// Something without a rating may get one soon. Every daily round asks again.
+  static const _noneLasts = Duration(hours: 18);
   static const _tryAgain = Duration(minutes: 1);
 
   /// Scrolling asks for many covers; they are fetched once it slows down.
@@ -88,7 +88,7 @@ class CoverScores {
 
   /// How old the last round through all libraries may be. A TV has better
   /// things to do and leaves it to the others for a while.
-  static const _roundEvery = Duration(days: 1);
+  static const _roundEvery = Duration(hours: 20);
   static const _roundOnTvEvery = Duration(days: 3);
 
   /// So long after the first cover the round starts.
@@ -375,15 +375,18 @@ class CoverScores {
           if (episode.parentId case final season?) (bySeason[season] ??= []).add(episode);
         }
         for (final season in await _all(client, library.id, type: 3)) {
-          if (_isOld(_entries[season.globalKey], season)) {
-            _rememberSeason(season, _known(bySeason[season.id] ?? const []));
-          }
+          // Also when an episode got its rating only after the last look.
+          final score = _averageOf(_known(bySeason[season.id] ?? const []));
+          final entry = _entries[season.globalKey];
+          if (_isOld(entry, season) || entry!.score?.low != score?.low) _remember(season, score);
         }
       }
+      // All of them: their own number of titles does not tell that one nested in
+      // them got a new film, nor that a film got its rating.
       for (final collection in (await SubCollectionIndex.forLibrary(client, library.id)).all) {
-        if (!_isOld(_entries[collection.globalKey], collection)) continue;
         await _videoStarted();
         await _askCollection(_Wish(collection, client, {}));
+        await Future<void>.delayed(_roundPause);
       }
       revision.value++;
       await _save();
@@ -502,15 +505,14 @@ class CoverScores {
       final episodes = all == null || all.isEmpty
           ? (await client.fetchChildren(wish.item.id)).where((item) => item.kind == MediaKind.episode)
           : all.where((episode) => episode.parentId == wish.item.id);
-      _rememberSeason(wish.item, await _scoresOf(client, episodes));
+      _remember(wish.item, _averageOf(await _scoresOf(client, episodes)));
       revision.value++;
     }
   }
 
-  void _rememberSeason(MediaItem season, List<CoverScore> scores) {
-    if (scores.isEmpty) return _remember(season, null);
-    final sum = scores.fold(0, (sum, score) => sum + score.low);
-    _remember(season, CoverScore.of(sum / scores.length / 10));
+  static CoverScore? _averageOf(List<CoverScore> scores) {
+    if (scores.isEmpty) return null;
+    return CoverScore.of(scores.fold(0, (sum, score) => sum + score.low) / scores.length / 10);
   }
 
   /// The scores of those [items] that have one, looked up where not known.
