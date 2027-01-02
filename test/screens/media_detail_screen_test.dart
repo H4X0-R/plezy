@@ -1758,6 +1758,29 @@ void main() {
       }
     });
 
+    testWidgets('goes on with the next row past the end of one', (tester) async {
+      await open(tester);
+      for (var e = 2; e <= 12; e++) {
+        await press(tester, LogicalKeyboardKey.arrowRight);
+        expect(find.text('S1E$e'), findsOneWidget);
+      }
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(find.text('S1E12'), findsOneWidget, reason: 'the last one is the end');
+      expect(focused(), 'tv_browse_rail');
+    });
+
+    testWidgets('has the seasons above in the colors of the phone', (tester) async {
+      await open(tester);
+      final chip = find.byType(FocusableTabChip).at(1);
+      final colors = Theme.of(tester.element(chip)).colorScheme;
+      final boxes = tester.widgetList<DecoratedBox>(find.descendant(of: chip, matching: find.byType(DecoratedBox)));
+      expect(
+        boxes.map((box) => box.decoration).whereType<BoxDecoration>().map((box) => box.color),
+        contains(colors.surfaceContainerHighest),
+      );
+      expect(tester.widget<Text>(find.text('Season 2')).style!.color, colors.onSurfaceVariant);
+    });
+
     testWidgets('gets the screen below its first row', (tester) async {
       await open(tester);
       final info = find.byKey(const ValueKey('tv_detail_compact_info'));

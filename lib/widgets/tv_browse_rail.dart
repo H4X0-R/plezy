@@ -953,6 +953,9 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
     if (key.isRightKey) {
       if (_itemIndex < _totalItemCount(hub) - 1) {
         _moveItem(1);
+      } else if (_isGridHub(hub) && _isGridHubAt(_hubIndex + 1)) {
+        // Custom fork: the rows of a grid read on, like lines of text.
+        _moveHub(1, slot: 0);
       }
       return KeyEventResult.handled;
     }
@@ -1000,7 +1003,8 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
     _scrollToItem();
   }
 
-  void _moveHub(int delta) {
+  /// Custom fork: lands on [slot] of the next hub instead of the remembered one.
+  void _moveHub(int delta, {int? slot}) {
     if (widget.hubs.isEmpty) return;
     _hasUserInteracted = true;
     final next = (_hubIndex + delta).clamp(0, widget.hubs.length - 1);
@@ -1008,13 +1012,15 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
     final currentHub = _activeHub;
     if (currentHub != null) _rememberFocus(currentHub);
     final nextHub = widget.hubs[next];
-    final remembered = _isGridHub(currentHub) && _isGridHub(nextHub)
-        ? _itemIndex
-        : widget.focusMemory.getForHubOnly(
-            _hubKey(nextHub),
-            _totalItemCount(nextHub),
-            fallback: _defaultSlotFor(nextHub),
-          );
+    final remembered =
+        slot ??
+        (_isGridHub(currentHub) && _isGridHub(nextHub)
+            ? _itemIndex
+            : widget.focusMemory.getForHubOnly(
+                _hubKey(nextHub),
+                _totalItemCount(nextHub),
+                fallback: _defaultSlotFor(nextHub),
+              ));
     // No setState: the active-hub change is observed through _focusModel
     // selectors (cards, headers, artwork dim), so a hub move repaints only the
     // two affected rows instead of rebuilding every visible card. Section

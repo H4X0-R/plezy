@@ -256,6 +256,8 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
             return const SkeletonMediaCard();
           }
           final focusNode = _focusNodeForIndex(globalIndex);
+          final above = position.indexAbove;
+          final below = position.indexBelow;
           return FocusableMediaCard(
             key: Key(item.id),
             item: item,
@@ -272,8 +274,8 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
             // The first section's first row reaches the app bar; later
             // sections fall through to traversal, which enters the previous
             // section's grid.
-            onNavigateUp: !position.isFirstRow
-                ? null
+            onNavigateUp: above != null
+                ? () => focusGridNode(_focusNodeForIndex(above + indexOffset), TraversalDirection.up)
                 : indexOffset == 0
                 ? onFirstRowNavigateUp ?? navigateToAppBar
                 : previousSectionStart != null && previousSectionStart < indexOffset
@@ -284,6 +286,9 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
                     columnCount: position.columnCount,
                   )
                 : null,
+            onNavigateDown: below == null
+                ? null
+                : () => focusGridNode(_focusNodeForIndex(below + indexOffset), TraversalDirection.down),
             onBack: handleBackFromContent,
             onFocusChange: (hasFocus) => trackGridItemFocus(globalIndex, hasFocus),
           );

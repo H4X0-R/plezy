@@ -620,6 +620,8 @@ class _HubDetailScreenState extends State<HubDetailScreen>
                           final index = position.index;
                           final item = _filteredItems[index];
                           final focusNode = _focusNodeForIndex(index);
+                          final above = position.indexAbove;
+                          final below = position.indexBelow;
 
                           return FocusableMediaCard(
                             // Keyed by item, not by slot: a re-sort must move
@@ -637,9 +639,12 @@ class _HubDetailScreenState extends State<HubDetailScreen>
                                 : null,
                             isInContinueWatching: widget.isInContinueWatching,
                             usesContinueWatchingAction: widget.usesContinueWatchingAction,
-                            onNavigateUp: position.isFirstRow ? navigateToAppBar : null,
-                            onNavigateDown:
-                                _pageLoadError != null && position.index >= position.itemCount - position.columnCount
+                            onNavigateUp: above == null
+                                ? navigateToAppBar
+                                : () => focusGridNode(_focusNodeForIndex(above), TraversalDirection.up),
+                            onNavigateDown: below != null
+                                ? () => focusGridNode(_focusNodeForIndex(below), TraversalDirection.down)
+                                : _pageLoadError != null
                                 ? _continuationRetryFocusNode.requestFocus
                                 : null,
                             onNavigateLeft: position.isGrid && position.isFirstColumn ? () {} : null,

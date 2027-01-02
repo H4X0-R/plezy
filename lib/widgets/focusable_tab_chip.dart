@@ -68,9 +68,9 @@ class FocusableTabChip extends StatefulWidget {
   /// Custom fork: stands behind the label, such as the score of a season.
   final Widget? trailing;
 
-  /// Custom fork: replaces the background of a chip that is neither selected
-  /// nor focused.
-  final Color? idleBackground;
+  /// Custom fork: on a TV, too, a chip that is neither selected nor focused
+  /// has the colors it has on a phone.
+  final bool phoneColors;
 
   const FocusableTabChip({
     super.key,
@@ -86,14 +86,14 @@ class FocusableTabChip extends StatefulWidget {
     this.onLongPress,
     this.topImage,
     this.trailing,
-    this.idleBackground,
+    this.phoneColors = false,
   });
 
   /// Custom fork: colors of a chip that is neither selected nor focused, so
   /// neighbouring controls (scroll arrows) can match it.
-  static ({Color background, Color foreground}) idleColors(BuildContext context) {
+  static ({Color background, Color foreground}) idleColors(BuildContext context, {bool phoneColors = false}) {
     final colorScheme = Theme.of(context).colorScheme;
-    if (PlatformDetector.isTV()) {
+    if (PlatformDetector.isTV() && !phoneColors) {
       return (
         background: colorScheme.secondaryContainer.withValues(alpha: 0.38),
         foreground: colorScheme.onSecondaryContainer,
@@ -153,8 +153,8 @@ class _FocusableTabChipState extends State<FocusableTabChip> with FocusableChipS
       foregroundColor = colorScheme.onPrimary;
     } else {
       // Neither selected nor focused
-      final idle = FocusableTabChip.idleColors(context);
-      backgroundColor = widget.idleBackground ?? idle.background;
+      final idle = FocusableTabChip.idleColors(context, phoneColors: widget.phoneColors);
+      backgroundColor = idle.background;
       foregroundColor = idle.foreground;
     }
 

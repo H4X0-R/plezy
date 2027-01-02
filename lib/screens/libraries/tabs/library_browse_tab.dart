@@ -2390,8 +2390,9 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
     }
 
     VoidCallback? navigateDown;
-    if (columnCount > 0 && index + columnCount < itemCount) {
-      navigateDown = () => _focusGridItem(index + columnCount);
+    final below = gridIndexBelow(index, columnCount: columnCount, itemCount: itemCount);
+    if (below != null) {
+      navigateDown = () => _focusGridItem(below);
     }
 
     VoidCallback? navigateLeft;

@@ -125,6 +125,12 @@ Beim Durchgehen wechseln die Folgen mit; bei gehaltener Taste erst bei der
 Staffel, auf der man stehen bleibt. OK oder runter geht zu den Folgen, langes OK
 öffnet das Menü der Staffel.
 
+- **Weiter nach rechts:** Hinter der letzten Folge einer Zeile geht es mit der
+  ersten der nächsten weiter (`_moveHub(1, slot: 0)`).
+- **Hoch und runter in allen Rastern gleich** (Sammlungen, Filme, Serien, Genres):
+  Runter führt immer erst in die nächste Zeile, notfalls auf ihre letzte Kachel
+  (`gridIndexBelow`), hoch bleibt in der Spalte, in der man gerade steht
+  (`focusGridNode`). Die Flutter-Suche übersprang eine kurze letzte Zeile.
 - **Raster:** Jede Zeile ist ein eigener Hub von `TvBrowseRail`
   (`gridColumnsForHub`, `_tvDetailEpisodeRows`), dadurch bleiben Laden, Fokus und
   Vorlesen wie bisher.

@@ -112,6 +112,18 @@ mixin GridFocusNodeMixin<T extends StatefulWidget> on State<T> {
     return node is _GridFocusNode && node._isAttached ? node : null;
   }
 
+  /// Custom fork: moves from a card to [node] in [direction]. Left to the
+  /// framework, a short last row is skipped for what lies below it, and the way
+  /// back returns to the column one came from. It only takes over while the card
+  /// of [node] is not there yet.
+  void focusGridNode(FocusNode node, TraversalDirection direction) {
+    if (node is _GridFocusNode && node._isAttached) {
+      node.requestFocus();
+    } else {
+      FocusManager.instance.primaryFocus?.focusInDirection(direction);
+    }
+  }
+
   void _retireGridFocusNode(FocusNode node) {
     // Disable stale menu/route destinations immediately, without issuing a
     // replacement request. The owning scope supplies its normal fallback.

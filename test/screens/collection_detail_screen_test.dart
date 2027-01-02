@@ -14,6 +14,7 @@ import 'package:plezy/media/library_query.dart';
 import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/media/media_item.dart';
 import 'package:plezy/media/media_kind.dart';
+import 'package:plezy/media/media_library.dart';
 import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/media/server_capabilities.dart';
 import 'package:plezy/providers/download_provider.dart';
@@ -25,6 +26,7 @@ import 'package:plezy/services/jellyfin_api_cache.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/settings_service.dart';
+import 'package:plezy/services/sub_collections.dart';
 import 'package:plezy/services/device_performance.dart';
 import 'package:plezy/theme/mono_theme.dart';
 import 'package:plezy/utils/media_server_http_client.dart';
@@ -218,6 +220,70 @@ void main() {
     expect(find.ancestor(of: find.byWidget(focused), matching: find.byType(FocusableActionBar)), findsOneWidget);
   });
 
+  testWidgets('down takes in a short last row before the sub-collections, and up keeps the column', (tester) async {
+    TvDetectionService.debugSetAppleTVOverride(true);
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SubCollectionIndex.invalidate();
+    addTearDown(SubCollectionIndex.invalidate);
+
+    Future<int> open(int count) async {
+      final harness = await _createHarness(
+        [for (var i = 1; i <= count; i++) _movie('m$i', 'Movie $i', year: 2007)],
+        subCollections: [
+          _movieCollection,
+          for (var i = 1; i <= 3; i++)
+            testMediaItem(
+              id: 'sub$i',
+              backend: MediaBackend.plex,
+              kind: MediaKind.collection,
+              title: 'Sub $i',
+              libraryId: 'movies',
+              serverId: 'server_1',
+              labels: const ['parent:Sinners'],
+            ),
+        ],
+      );
+      await tester.pumpWidget(const SizedBox());
+      SubCollectionIndex.invalidate();
+      await tester.pumpWidget(
+        harness.wrap(CollectionDetailScreen(collection: _movieCollection.copyWith(libraryTitle: 'Movies'))),
+      );
+      await tester.pumpAndSettle();
+      final top = tester.getTopLeft(find.byKey(const Key('m1'))).dy;
+      return [
+        for (var i = 1; i <= count; i++)
+          if (find.byKey(Key('m$i')).evaluate().isNotEmpty && tester.getTopLeft(find.byKey(Key('m$i'))).dy == top) i,
+      ].length;
+    }
+
+    Future<String> press(LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+      final card = FocusManager.instance.primaryFocus!.context!.findAncestorWidgetOfExactType<FocusableMediaCard>();
+      return (card!.item as MediaItem).id;
+    }
+
+    final columns = await open(4);
+    expect(columns, 4, reason: 'one row only');
+    final wide = await open(40);
+    expect(wide, greaterThan(4));
+
+    // Two full rows and one film in the last.
+    expect(await open(wide * 2 + 1), wide);
+    final last = 'm${wide * 2 + 1}';
+    tester.widget<FocusableMediaCard>(find.byKey(const Key('m3'))).focusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    expect(await press(LogicalKeyboardKey.arrowDown), 'm${wide + 3}');
+    expect(await press(LogicalKeyboardKey.arrowDown), last, reason: 'not the sub-collection below');
+    expect(await press(LogicalKeyboardKey.arrowUp), 'm${wide + 1}', reason: 'the column one is in now');
+    expect(await press(LogicalKeyboardKey.arrowDown), last);
+    expect(await press(LogicalKeyboardKey.arrowDown), 'sub1');
+    expect(await press(LogicalKeyboardKey.arrowRight), 'sub2');
+    expect(await press(LogicalKeyboardKey.arrowUp), last);
+  });
+
   group('backdrop poster stand-in blur', () {
     // Poster-only: `art` missing, so the header wash has to come from the
     // poster and the screen decides whether to blur it.
@@ -330,7 +396,11 @@ MediaItem _movie(String id, String title, {required int year}) => testMediaItem(
 
 /// [pageSize] caps the first page; later pages never resolve, which pins the
 /// screen in a partially loaded state for as long as the test needs.
-Future<_CollectionHarness> _createHarness(List<MediaItem> items, {int? pageSize}) async {
+Future<_CollectionHarness> _createHarness(
+  List<MediaItem> items, {
+  int? pageSize,
+  List<MediaItem> subCollections = const [],
+}) async {
   await SettingsService.getInstance();
 
   final database = AppDatabase.forTesting(NativeDatabase.memory());
@@ -346,7 +416,7 @@ Future<_CollectionHarness> _createHarness(List<MediaItem> items, {int? pageSize}
   final downloadProvider = DownloadProvider.forTesting(downloadManager: downloadManager, database: database);
   await downloadProvider.ensureInitialized();
 
-  final client = _CollectionClient(items, pageSize: pageSize);
+  final client = _CollectionClient(items, pageSize: pageSize, subCollections: subCollections);
   final manager = MultiServerManager()..debugRegisterClientForTesting(client);
   final multiServerProvider = testMultiServerProvider(manager);
 
@@ -387,7 +457,9 @@ class _CollectionClient implements MediaServerClient {
   final List<MediaItem> items;
   final int? pageSize;
 
-  const _CollectionClient(this.items, {this.pageSize});
+  final List<MediaItem> subCollections;
+
+  const _CollectionClient(this.items, {this.pageSize, this.subCollections = const []});
 
   @override
   ServerId get serverId => ServerId('server_1');
@@ -410,10 +482,22 @@ class _CollectionClient implements MediaServerClient {
     String? libraryId,
     String? libraryTitle,
   }) {
+    if (collectionId.startsWith('sub')) return Future.value(fakeLibraryPage(const []));
     final cap = pageSize;
     if (cap != null && (start ?? 0) > 0) return Completer<LibraryPage<MediaItem>>().future;
     return Future.value(fakeLibraryPage(items, start: start, size: cap == null ? size : math.min(size ?? cap, cap)));
   }
+
+  @override
+  Future<List<MediaLibrary>> fetchLibraries() async => const [];
+
+  @override
+  Future<LibraryPage<MediaItem>> fetchCollectionsPage(
+    String libraryId, {
+    int? start,
+    int? size,
+    AbortController? abort,
+  }) async => fakeLibraryPage(subCollections, start: start, size: size);
 
   /// Empty URL: the backdrop declines to build a provider and falls back to
   /// its flat colour instead of touching the network.

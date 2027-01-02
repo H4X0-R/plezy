@@ -31,6 +31,17 @@ class MediaCardSliverPosition {
   bool get isFirstColumn => index % columnCount == 0;
   bool get isLastColumn => index % columnCount == columnCount - 1;
   bool get disableScale => !isGrid;
+
+  /// Custom fork: where up and down lead within this layout, null at its edge.
+  int? get indexAbove => isFirstRow ? null : index - columnCount;
+  int? get indexBelow => gridIndexBelow(index, columnCount: columnCount, itemCount: itemCount);
+}
+
+/// Custom fork: the item down from [index]: in the same column, or the last one
+/// when the last row does not reach that far. Null from the last row.
+int? gridIndexBelow(int index, {required int columnCount, required int itemCount}) {
+  if (columnCount < 1 || index ~/ columnCount >= (itemCount - 1) ~/ columnCount) return null;
+  return index + columnCount < itemCount ? index + columnCount : itemCount - 1;
 }
 
 bool _gridCellOnScreen(BuildContext gridContext, SliverGridDelegate delegate, int index) {
