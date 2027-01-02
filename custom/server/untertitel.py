@@ -43,7 +43,7 @@ def read_state():
     except (OSError, ValueError):
         state = {}
     for key, empty in (("serien", {}), ("filme", {}), ("sprachen", {}), ("wahl", {}),
-                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("neues", ""), ("frisch", {}), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {}), ("hand", {}), ("getauscht", {}), ("vertauscht", {}), ("selbst", {}), ("werbung", {})):
+                       ("nichts", {}), ("gesucht", {}), ("liste", []), ("abend", ""), ("knopf", ""), ("neues", ""), ("frisch", {}), ("plex", ""), ("tempo", {}), ("ton", {}), ("passt", {}), ("hand", {}), ("getauscht", {}), ("vertauscht", {}), ("selbst", {}), ("werbung", {}), ("punkte", 0), ("punkte_film", 0)):
         state.setdefault(key, empty)
     # Bis Ende 2026 stand die Sprache bei der Serie.
     for key, seen in state["serien"].items():
@@ -159,6 +159,36 @@ def profile():
     bazarr("system/settings", method="POST", form={"languages-profiles": json.dumps(profiles + [new]),
                                                      "settings-general-embedded_subs_show_desired": "false"})
     return new["profileId"]
+
+# Serie, Jahr, Staffel und Folge zusammen sind 86 von 100 Punkten, Titel und Jahr
+# eines Films 55. Bazarr verlangt von sich aus 90 und 70, also auch noch dieselbe
+# Veröffentlichung. Die gibt es auf Deutsch oft nicht, und ob die Zeiten stimmen,
+# prüft danach der Ton.
+POINTS = (("punkte", "minimum_score", 85, "episode"), ("punkte_film", "minimum_score_movie", 55, "movie"))
+
+def ask_for_less():
+    """Senkt einmal Bazarrs Mindestpunktzahlen. Stellt sie jemand später wieder
+    hoch, bleibt es dabei. Wozu es bisher nichts gab, wird neu gesucht."""
+    for done, name, enough, kind in POINTS:
+        while not read_state()[done]:
+            try:
+                before = int(config("general")[name])
+                if before > enough:
+                    bazarr("system/settings", method="POST", form={"settings-general-" + name: enough})
+                    if int(config("general")[name]) != enough:
+                        raise ValueError("nicht übernommen")
+            except (Problem, OSError, KeyError, ValueError) as e:
+                print("Mindestpunktzahl nicht gesenkt:", name, repr(e), flush=True)
+                time.sleep(300)
+                continue
+            def remember(state):
+                state[done] = before
+                if before > enough:
+                    for kept in (state["nichts"], state["gesucht"]):
+                        for key in [key for key in kept if key.startswith(kind + " ")]:
+                            del kept[key]
+            change_state(remember)
+            print("Mindestpunktzahl:", name, before, "→", min(before, enough), flush=True)
 
 def name_of(path):
     return os.path.basename(path.replace("\\", "/"))
@@ -2681,7 +2711,7 @@ def renew(mine):
 # Übersicht ------------------------------------------------------------
 
 LANGUAGES = {"de": "Deutsch", "en": "Englisch"}
-PROVIDERS = {"opensubtitlescom": "OpenSubtitles", "subdl": "SubDL", "subsource": "SubSource", "tvsubtitles": "TVSubtitles"}
+PROVIDERS = {"opensubtitlescom": "OpenSubtitles", "subdl": "SubDL", "subsource": "SubSource", "tvsubtitles": "TVSubtitles", "subvault": "SubVault"}
 # So viel geben die Konten am Tag her, nur für die Anzeige. Bei OpenSubtitles mit VIP, ohne sind es 20.
 LIMITS = {"opensubtitlescom": 1000, "subdl": 50}
 # SubSource zählt Anfragen statt Downloads.
@@ -3232,6 +3262,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     threading.Thread(target=clock, daemon=True).start()
     threading.Thread(target=wish_clerk, daemon=True).start()
+    threading.Thread(target=ask_for_less, daemon=True).start()
     threading.Thread(target=doorman, daemon=True).start()
     threading.Thread(target=sound_clerk, daemon=True).start()
     threading.Thread(target=fit_once, daemon=True).start()
