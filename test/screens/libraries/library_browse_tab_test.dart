@@ -39,6 +39,7 @@ import 'package:plezy/utils/library_content_notifier.dart';
 import 'package:plezy/utils/platform_detector.dart';
 import 'package:plezy/widgets/focusable_filter_chip.dart';
 import 'package:plezy/widgets/focusable_media_card.dart';
+import 'package:plezy/widgets/options_chips_bar.dart';
 
 import '../../test_helpers/backend_client_fixtures.dart';
 import '../../test_helpers/library_tab_scaffold.dart';
@@ -401,6 +402,38 @@ void main() {
         lastColumn.width * (FocusTheme.fullCardFocusScale - 1) / 2 +
         FocusTheme.focusBorderWidth * FocusTheme.fullCardFocusScale;
     expect(focusedRight, lessThanOrEqualTo(bar.left));
+  });
+
+  testWidgets('right goes on with the next row, and from the last chip to the letters', (tester) async {
+    TvDetectionService.debugSetAppleTVOverride(true);
+    addTearDown(() => TvDetectionService.debugSetAppleTVOverride(null));
+    final harness = _PlexBrowseHarness();
+    addTearDown(harness.dispose);
+    await pumpLibraryTab(
+      tester,
+      provider: harness.provider,
+      size: const Size(400, 720),
+      tab: LibraryBrowseTab(library: harness.library, canGroupByFolders: true, isActive: true),
+    );
+    await _pumpUntil(tester, () => harness.pageRequestCount >= 1 && harness.firstCharacterRequestCount >= 1);
+    await pumpRequestFrames(tester);
+
+    final cards = tester.widgetList<FocusableMediaCard>(find.byType(FocusableMediaCard)).toList();
+    final tops = [for (final card in cards) tester.getRect(find.byWidget(card)).top];
+    final end = tops.lastIndexOf(tops.first);
+    expect(end, inExclusiveRange(0, cards.length - 1), reason: 'two rows');
+    cards[end].focusNode!.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await pumpRequestFrames(tester);
+    expect(cards[end + 1].focusNode!.hasFocus, isTrue);
+
+    final chip = tester.widget<OptionsChipsBar>(find.byType(OptionsChipsBar)).chips.last.focusNode;
+    chip.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(tester.widget<AlphaJumpBar>(find.byType(AlphaJumpBar)).focusNode!.hasFocus, isTrue);
   });
 
   testWidgets('folder grouping loads only the tree and reports its own readiness', (tester) async {

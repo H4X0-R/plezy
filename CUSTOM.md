@@ -131,6 +131,11 @@ Staffel, auf der man stehen bleibt. OK oder runter geht zu den Folgen, langes OK
   Runter führt immer erst in die nächste Zeile, notfalls auf ihre letzte Kachel
   (`gridIndexBelow`), hoch bleibt in der Spalte, in der man gerade steht
   (`focusGridNode`). Die Flutter-Suche übersprang eine kurze letzte Zeile.
+  Rechts geht es am Zeilenende mit der nächsten Zeile weiter. Die Buchstaben
+  rechts neben Filmen und Serien erreicht man über rechts vom letzten Knopf
+  oben (Sortierung) oder vom letzten Titel.
+- **Sammlungen am Fernseher** zeigen so viele Cover nebeneinander wie die
+  Mediathek, obwohl ihr Rand breiter ist (`widthForColumnCount`).
 - **Raster:** Jede Zeile ist ein eigener Hub von `TvBrowseRail`
   (`gridColumnsForHub`, `_tvDetailEpisodeRows`), dadurch bleiben Laden, Fokus und
   Vorlesen wie bisher.

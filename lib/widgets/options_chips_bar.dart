@@ -81,6 +81,9 @@ class OptionsChipsBar extends StatelessWidget {
   /// Invoked on LEFT from the first chip (typically focuses the sidebar).
   final VoidCallback? onNavigateLeftEdge;
 
+  /// Custom fork: invoked on RIGHT from the last chip.
+  final VoidCallback? onNavigateRightEdge;
+
   /// Invoked on BACK from any chip.
   final VoidCallback? onBack;
 
@@ -90,6 +93,7 @@ class OptionsChipsBar extends StatelessWidget {
     this.onNavigateDown,
     this.onNavigateUp,
     this.onNavigateLeftEdge,
+    this.onNavigateRightEdge,
     this.onBack,
   });
 
@@ -121,7 +125,7 @@ class OptionsChipsBar extends StatelessWidget {
       onNavigateDown: chip.onNavigateDown ?? onNavigateDown,
       onNavigateUp: chip.onNavigateUp ?? onNavigateUp,
       onNavigateLeft: chip.onNavigateLeft ?? previous?.focusNode.requestFocus ?? onNavigateLeftEdge,
-      onNavigateRight: chip.onNavigateRight ?? next?.focusNode.requestFocus,
+      onNavigateRight: chip.onNavigateRight ?? next?.focusNode.requestFocus ?? onNavigateRightEdge,
       onBack: chip.onBack ?? onBack,
     );
   }

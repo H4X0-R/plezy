@@ -2095,6 +2095,7 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
       onNavigateDown: _navigateToGrid,
       onNavigateUp: widget.onBack,
       onNavigateLeftEdge: _navigateToSidebar,
+      onNavigateRightEdge: _shouldShowAlphaJumpBar && !_isPhone(context) ? _navigateToAlphaJumpBar : null,
       onBack: widget.onBack,
     );
   }
@@ -2403,10 +2404,14 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
     }
 
     VoidCallback? navigateRight;
-    if (isLastColumn && _shouldShowAlphaJumpBar && !_isPhone(context)) {
-      navigateRight = _navigateToAlphaJumpBar;
-    } else if (!isLastColumn && index + 1 < itemCount) {
+    // Custom fork: past the end of a row the next one begins. The letters are
+    // right of the last chip above, and right of the last item.
+    if (columnCount > 1 && index + 1 < itemCount) {
       navigateRight = () => _focusGridItem(index + 1);
+    } else if (_shouldShowAlphaJumpBar && !_isPhone(context)) {
+      navigateRight = _navigateToAlphaJumpBar;
+    } else if (columnCount > 1) {
+      navigateRight = () {};
     }
 
     return FocusableMediaCard(

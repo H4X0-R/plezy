@@ -33,6 +33,7 @@ import '../widgets/cycling_media_backdrop.dart';
 import '../widgets/optimized_media_image.dart';
 import '../widgets/rasterized_gradient.dart';
 import '../widgets/refresh_spin.dart';
+import '../widgets/side_navigation_rail.dart';
 import '../i18n/strings.g.dart';
 import 'base_media_list_detail_screen.dart';
 import 'focusable_detail_screen_mixin.dart';
@@ -394,6 +395,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
               collectionId: section.collectionId,
               indexOffset: offset,
               previousSectionStart: previousStart,
+              widthForColumnCount: _widthForColumnCount(context),
             ),
           ),
         );
@@ -414,6 +416,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
             onListRefresh: ContentChanges.instance.changed,
             indexOffset: offset,
             previousSectionStart: previousStart,
+            widthForColumnCount: _widthForColumnCount(context),
           ),
         ),
       );
@@ -434,6 +437,12 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
     }
     return slivers;
   }
+
+  /// A TV shows as many side by side as in the library, where the margins are
+  /// narrower.
+  double? _widthForColumnCount(BuildContext context) => PlatformDetector.isTV()
+      ? MediaQuery.sizeOf(context).width - SideNavigationRailState.collapsedWidthForContext(context) - 16
+      : null;
 
   /// Section heading above the extra sections.
   Widget _buildSectionTitle(BuildContext context, String text, {required double inset, required bool isTv}) {
@@ -846,6 +855,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
               onListRefresh: widget.isOffline ? loadItems : ContentChanges.instance.changed,
               isOffline: widget.isOffline,
               shape: _isMusic ? CardShape.square : null,
+              widthForColumnCount: _widthForColumnCount(context),
             ),
           ),
         // Extra sections below the items: same-named collections of other

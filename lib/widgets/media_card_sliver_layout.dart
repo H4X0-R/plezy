@@ -35,6 +35,14 @@ class MediaCardSliverPosition {
   /// Custom fork: where up and down lead within this layout, null at its edge.
   int? get indexAbove => isFirstRow ? null : index - columnCount;
   int? get indexBelow => gridIndexBelow(index, columnCount: columnCount, itemCount: itemCount);
+
+  /// Right from the end of a row: the first item of the next one. Null anywhere
+  /// else.
+  int? get indexOfNextRow => isGrid && isLastColumn && index + 1 < itemCount ? index + 1 : null;
+
+  /// Nothing is right of this one. The framework would go to the row above, which
+  /// reaches further.
+  bool get isGridEnd => isGrid && index == itemCount - 1;
 }
 
 /// Custom fork: the item down from [index]: in the same column, or the last one

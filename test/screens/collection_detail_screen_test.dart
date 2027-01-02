@@ -37,6 +37,8 @@ import 'package:plezy/widgets/media_card.dart';
 import 'package:plezy/widgets/cycling_media_backdrop.dart';
 import 'package:plezy/widgets/rasterized_gradient.dart';
 import 'package:plezy/widgets/media_card_sliver_layout.dart';
+import 'package:plezy/widgets/media_grid_delegate.dart';
+import 'package:plezy/widgets/side_navigation_rail.dart';
 import 'package:provider/provider.dart';
 
 import '../test_helpers/media_items.dart';
@@ -282,6 +284,21 @@ void main() {
     expect(await press(LogicalKeyboardKey.arrowDown), 'sub1');
     expect(await press(LogicalKeyboardKey.arrowRight), 'sub2');
     expect(await press(LogicalKeyboardKey.arrowUp), last);
+
+    // Right past the end of a row goes on with the next one.
+    tester.widget<FocusableMediaCard>(find.byKey(Key('m${wide * 2 - 1}'))).focusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    expect(await press(LogicalKeyboardKey.arrowRight), 'm${wide * 2}');
+    expect(await press(LogicalKeyboardKey.arrowRight), last);
+    expect(await press(LogicalKeyboardKey.arrowRight), last, reason: 'the end');
+
+    // As many as in the library, which has the side bar but narrower margins.
+    final library = MediaGridGeometry.resolve(
+      context: tester.element(find.byType(CollectionDetailScreen)),
+      crossAxisExtent: 1920 - SideNavigationRailState.tvCollapsedWidth - 16,
+      density: SettingsService.instance.read(SettingsService.libraryDensity),
+    );
+    expect(wide, library.columnCount);
   });
 
   group('backdrop poster stand-in blur', () {

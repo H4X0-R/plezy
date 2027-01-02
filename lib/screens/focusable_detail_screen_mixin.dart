@@ -191,6 +191,7 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
     CardShape? shape,
     int indexOffset = 0,
     int? previousSectionStart,
+    double? widthForColumnCount,
   }) {
     return buildSparseFocusableGrid(
       totalItems: items.length,
@@ -202,6 +203,7 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
       shape: shape,
       indexOffset: indexOffset,
       previousSectionStart: previousSectionStart,
+      widthForColumnCount: widthForColumnCount,
     );
   }
 
@@ -224,6 +226,8 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
   /// app-bar handoff for a screen with focusable content between the two.
   /// [isOffline] renders downloaded items from local artwork and opens them
   /// offline.
+  /// Custom fork: with [widthForColumnCount] as many items stand side by side as
+  /// fit into that width, whatever margins this grid has.
   Widget buildSparseFocusableGrid({
     required int totalItems,
     required MediaItem? Function(int index) itemAt,
@@ -237,6 +241,7 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
     bool isOffline = false,
     VoidCallback? onFirstRowNavigateUp,
     int? previousSectionStart,
+    double? widthForColumnCount,
   }) {
     return SettingsBuilder(
       prefs: const [SettingsService.viewMode, SettingsService.libraryDensity, SettingsService.tvFullCardLayout],
@@ -258,6 +263,7 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
           final focusNode = _focusNodeForIndex(globalIndex);
           final above = position.indexAbove;
           final below = position.indexBelow;
+          final nextRow = position.indexOfNextRow;
           return FocusableMediaCard(
             key: Key(item.id),
             item: item,
@@ -289,6 +295,11 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
             onNavigateDown: below == null
                 ? null
                 : () => focusGridNode(_focusNodeForIndex(below + indexOffset), TraversalDirection.down),
+            onNavigateRight: position.isGridEnd
+                ? () {}
+                : nextRow == null
+                ? null
+                : () => focusGridNode(_focusNodeForIndex(nextRow + indexOffset), TraversalDirection.right),
             onBack: handleBackFromContent,
             onFocusChange: (hasFocus) => trackGridItemFocus(globalIndex, hasFocus),
           );
@@ -301,6 +312,7 @@ mixin FocusableDetailScreenMixin<T extends StatefulWidget> on State<T>, GridFocu
           padding: const EdgeInsets.all(8),
           fullBleedImage: useFullCardLayout,
           shape: shape,
+          crossAxisExtentForColumnCount: widthForColumnCount == null ? null : (_) => widthForColumnCount,
           itemBuilder: (context, position) => buildTile(position),
         );
       },

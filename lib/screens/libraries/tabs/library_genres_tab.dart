@@ -169,7 +169,7 @@ class _LibraryGenresTabState extends BaseLibraryTabState<LibraryGenre, LibraryGe
       // A short last row: DOWN from a column it lacks lands on its last tile.
       onNavigateDown: row == lastRow ? _ignore : () => _focusTile(math.min(index + columns, count - 1)),
       onNavigateLeft: column == 0 ? _navigateToSidebar : () => _focusTile(index - 1),
-      onNavigateRight: column == columns - 1 || index == count - 1 ? _ignore : () => _focusTile(index + 1),
+      onNavigateRight: index == count - 1 ? _ignore : () => _focusTile(index + 1),
       onBack: widget.onBack,
       onFocusChange: (hasFocus) => trackGridItemFocus(index, hasFocus),
     );
