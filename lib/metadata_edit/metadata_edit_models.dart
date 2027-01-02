@@ -83,6 +83,16 @@ class MetadataArtworkOption {
     this.width,
     this.height,
   });
+
+  MetadataArtworkOption copyWith({required bool selected}) => MetadataArtworkOption(
+    id: id,
+    thumbnailPath: thumbnailPath,
+    sourceUrl: sourceUrl,
+    selected: selected,
+    provider: provider,
+    width: width,
+    height: height,
+  );
 }
 
 class MetadataEditDraft {

@@ -13,6 +13,7 @@ import '../media/media_kind.dart';
 import '../metadata_edit/metadata_edit_adapters.dart';
 import '../metadata_edit/metadata_edit_models.dart';
 import '../profiles/active_profile_provider.dart';
+import '../services/found_backgrounds.dart';
 import '../services/recent_tags_service.dart';
 import '../utils/app_logger.dart';
 import '../utils/dialogs.dart';
@@ -88,6 +89,7 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
         _draft = draft;
         _isLoading = false;
       });
+      if (widget.artwork) unawaited(FoundBackgrounds.instance.find(draft.currentItem, adapter.mediaClient));
     } catch (e, st) {
       appLogger.e('Failed to load metadata editor', error: e, stackTrace: st);
       if (!mounted || generation != _loadGeneration || !_sameMedia(widget.metadata, metadata)) return;
@@ -344,6 +346,8 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
     if (adapter == null || draft == null) return;
     try {
       final item = await adapter.reloadItem(draft);
+      // What was chosen just now takes the place of the found one.
+      if (item != null) await FoundBackgrounds.instance.find(item, adapter.mediaClient);
       if (!mounted) return;
       if (item != null) {
         setState(() => adapter.syncReloadedItem(draft, item));
@@ -485,13 +489,18 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
         height: artwork.previewHeight,
         child: ClipRRect(
           borderRadius: const BorderRadius.all(Radius.circular(4)),
-          child: OptimizedMediaImage(
-            client: adapter.mediaClient,
-            imagePath: imagePath,
-            width: artwork.previewWidth,
-            height: artwork.previewHeight,
-            fit: artwork.fit == MetadataArtworkFit.contain ? BoxFit.contain : BoxFit.cover,
-            imageType: artwork.imageType,
+          child: ListenableBuilder(
+            listenable: FoundBackgrounds.instance.revision,
+            builder: (context, _) => OptimizedMediaImage(
+              client: adapter.mediaClient,
+              imagePath: artwork.key == _backgrounds
+                  ? FoundBackgrounds.instance.choiceFor(draft.currentItem) ?? imagePath
+                  : imagePath,
+              width: artwork.previewWidth,
+              height: artwork.previewHeight,
+              fit: artwork.fit == MetadataArtworkFit.contain ? BoxFit.contain : BoxFit.cover,
+              imageType: artwork.imageType,
+            ),
           ),
         ),
       ),
@@ -515,6 +524,9 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
 bool _sameMedia(MediaItem left, MediaItem right) {
   return left.id == right.id && left.backend == right.backend && left.serverId == right.serverId;
 }
+
+/// Custom fork: how Plex calls its backgrounds.
+const _backgrounds = 'arts';
 
 class ArtworkPickerDialog extends StatefulWidget {
   final MetadataEditAdapter adapter;
@@ -545,7 +557,9 @@ class _ArtworkPickerDialogState extends State<ArtworkPickerDialog> {
       final artwork = await widget.adapter.fetchArtwork(widget.draft, widget.field);
       if (!mounted) return;
       setState(() {
-        _artworkList = artwork;
+        _artworkList = _config.key == _backgrounds
+            ? FoundBackgrounds.instance.marked(artwork, widget.draft.currentItem)
+            : artwork;
         _isLoading = false;
       });
     } catch (e, st) {

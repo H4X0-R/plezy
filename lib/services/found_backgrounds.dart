@@ -10,6 +10,7 @@ import '../media/catalog_item_ref.dart';
 import '../media/media_item.dart';
 import '../media/media_kind.dart';
 import '../media/media_server_client.dart';
+import '../metadata_edit/metadata_edit_models.dart';
 import '../utils/app_logger.dart';
 import '../utils/external_ids.dart';
 import 'custom_updater.dart';
@@ -43,11 +44,11 @@ class FoundBackgrounds {
   static const _lasts = Duration(days: 30);
 
   /// What the list does not name yet may be there soon.
-  static const _unlistedLasts = Duration(days: 2);
+  static const _unlistedLasts = Duration(hours: 1);
 
   /// Something without a background may get one soon.
   static const _noneLasts = Duration(days: 1);
-  static const _listLasts = Duration(hours: 1);
+  static const _listLasts = Duration(minutes: 10);
   static const _tryAgain = Duration(minutes: 10);
 
   /// Covers on screen are looked up after everything else.
@@ -61,6 +62,9 @@ class FoundBackgrounds {
 
   /// Null where there is no home server.
   final BackgroundListReader? _readList;
+
+  /// Counts up whenever [pathOf] may answer differently.
+  final ValueNotifier<int> revision = ValueNotifier(0);
 
   Map<String, _Found> _entries = {};
   final Map<String, _Wish> _wishes = {};
@@ -135,6 +139,31 @@ class FoundBackgrounds {
           );
   }
 
+  /// The background to show for the film or show [item] on its own page for
+  /// pictures; not for a season, which has one of its own there.
+  String? choiceFor(MediaItem item) =>
+      item.kind == MediaKind.movie || item.kind == MediaKind.show ? pathOf(item) : null;
+
+  /// The backgrounds Plex offers, with the one shown instead of its own marked
+  /// as chosen. It goes on top when Plex does not have it.
+  List<MetadataArtworkOption> marked(List<MetadataArtworkOption> options, MediaItem item) {
+    final path = choiceFor(item);
+    if (path == null) return options;
+    // Plex hands the same picture out under addresses of its own.
+    final name = Uri.tryParse(path)?.pathSegments.lastOrNull ?? '';
+    bool isIt(MetadataArtworkOption option) =>
+        option.sourceUrl == path ||
+        option.thumbnailPath == path ||
+        (path.startsWith('http') &&
+            name.length > 4 &&
+            (option.sourceUrl.contains(name) || option.thumbnailPath.contains(name)));
+    final at = options.indexWhere(isIt);
+    return [
+      if (at < 0) MetadataArtworkOption(id: path, thumbnailPath: path, sourceUrl: path, selected: true),
+      for (final (index, option) in options.indexed) option.copyWith(selected: index == at),
+    ];
+  }
+
   /// Reads what is kept, so that it is there for the first picture.
   Future<void> load() => _load();
 
@@ -207,8 +236,10 @@ class FoundBackgrounds {
           if (_wishes.isEmpty) return;
         }
         final next = _next();
+        final before = {for (final key in next.keys) key: _entries[key]?.path};
         try {
           await _ask(next);
+          if (before.entries.any((e) => _entries[e.key]?.path != e.value)) revision.value++;
           await _save();
         } catch (e) {
           appLogger.d('No backgrounds looked up', error: e);
@@ -321,6 +352,7 @@ class FoundBackgrounds {
       appLogger.d('Kept backgrounds not read', error: e);
     }
     _loaded = true;
+    if (_entries.isNotEmpty) revision.value++;
   }();
 
   Future<void> _save() async {

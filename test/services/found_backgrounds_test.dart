@@ -9,6 +9,7 @@ import 'package:plezy/database/app_database.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:plezy/media/media_item.dart';
 import 'package:plezy/media/media_kind.dart';
+import 'package:plezy/metadata_edit/metadata_edit_models.dart';
 import 'package:plezy/services/found_backgrounds.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/plex_client.dart';
@@ -167,6 +168,24 @@ void main() {
         expect(shown.heroArtCandidates(containerAspectRatio: aspect), ['https://tmdb/good.jpg', '/art/1']);
       }
       expect(found.shown(movie('2')).heroBackdropPaths, ['/art/1']);
+    });
+
+    test('the shown one is marked among those of Plex, on top when it is not there', () async {
+      final found = create();
+      var changes = 0;
+      found.revision.addListener(() => changes++);
+      await found.find(movie('1'), client);
+      expect(changes, 1);
+
+      MetadataArtworkOption option(String source, {bool selected = false}) =>
+          MetadataArtworkOption(id: source, thumbnailPath: '/thumb?url=$source', sourceUrl: source, selected: selected);
+      List<(String, bool)> marked(List<MetadataArtworkOption> options, String id) => [
+        for (final option in found.marked(options, movie(id))) (option.sourceUrl, option.selected),
+      ];
+      final plex = [option('metadata://bad', selected: true), option('https://elsewhere/w300/good.jpg')];
+      expect(marked(plex, '1'), [('metadata://bad', false), ('https://elsewhere/w300/good.jpg', true)]);
+      expect(marked([plex.first], '1'), [('https://tmdb/good.jpg', true), ('metadata://bad', false)]);
+      expect(marked([plex.first], '2'), [('metadata://bad', true)], reason: 'nothing found');
     });
 
     test('is settled once: no request at the next start, one when Plex names another background', () async {

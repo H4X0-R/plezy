@@ -1,13 +1,13 @@
 # Nennt der App zu jedem Film und jeder Serie den Hintergrund, den Radarr und
 # Sonarr als ersten führen: http://10.1.1.3:8099/hintergruende.json
-# Fragt stündlich nach und ändert nirgends etwas.
+# Fragt alle 15 Minuten nach und ändert nirgends etwas.
 import json, os, sys, threading, time
 from urllib.request import Request, urlopen
 
 DATA = os.environ.get("DATA", "/data")
 CONFIG = os.environ.get("BAZARR_CONFIG", "/bazarr/config.yaml")
 FILE = os.path.join(DATA, "hintergruende.json")
-EVERY = int(os.environ.get("ALLE", "3600"))
+EVERY = int(os.environ.get("ALLE", "900"))
 
 def config(section):
     """Ein Abschnitt aus Bazarrs Einstellungen, nur einfache Werte."""

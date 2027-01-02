@@ -24,6 +24,7 @@ import '../providers/download_provider.dart';
 import '../providers/watch_state_store.dart';
 import '../services/sub_collections.dart';
 import '../services/download_storage_service.dart';
+import '../services/found_backgrounds.dart';
 import '../services/settings_service.dart';
 import 'catalog_context_menu.dart';
 import 'cover_score_badge.dart';
@@ -1211,6 +1212,26 @@ Widget _buildPosterImage(
       localFilePath: localFilePath,
       artworkDim: artworkDim,
     );
+
+    // Custom fork: a wide tile of a film or show is its background, so it has
+    // the one shown behind it as well.
+    if (!isOffline && catalogItem == null && imageType == ImageType.thumb && !item.isEpisode) {
+      return ListenableBuilder(
+        listenable: FoundBackgrounds.instance.revision,
+        builder: (_, _) {
+          final shown = FoundBackgrounds.instance
+              .shown(item)
+              .posterThumb(mode: episodePosterMode, mixedHubContext: mixedHubContext);
+          return buildImage(
+            shown,
+            localFilePath: localPosterPath,
+            errorWidget: shown == defaultPosterUrl
+                ? null
+                : (_, _, _) => buildImage(defaultPosterUrl, localFilePath: localPosterPath),
+          );
+        },
+      );
+    }
 
     // Remember the dead primary URL so later builds go straight to the fallback.
     Widget Function(BuildContext, String, dynamic)? retryWithFallback() {

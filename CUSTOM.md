@@ -85,13 +85,13 @@ zeigt stattdessen den, den Radarr bzw. Sonarr als ersten führt.
 
 - **Selbst gewählte bleiben:** Plex sperrt dann das Feld `art`. In Plex ändert
   sich nichts.
-- **Liste:** `custom/server/hintergruende.py` fragt stündlich Radarr und Sonarr
+- **Liste:** `custom/server/hintergruende.py` fragt alle 15 min Radarr und Sonarr
   (nur lesend, Adresse und Schlüssel aus Bazarrs Einstellungen) und schreibt
   `hintergruende.json` (Kennung → Bildadresse) neben `version.json`.
 - **App:** `lib/services/found_backgrounds.dart`. Titel auf dem Schirm werden
   gebündelt (40 je Anfrage) im Hintergrund geklärt, nie während ein Video
   startet. Das Ergebnis liegt auf dem Gerät (`backgrounds.json`) und gilt 30
-  Tage (nicht in der Liste: 2 Tage, gar keiner: 1 Tag) oder bis Plex einen
+  Tage (nicht in der Liste: 1 Stunde, gar keiner: 1 Tag) oder bis Plex einen
   anderen Hintergrund nennt. So lange fragt die App nichts.
 - **Außer Haus** ist die Liste nicht erreichbar: Bekanntes bleibt, sonst
   entscheidet Plex. Hat ein Titel dort keinen, nimmt die App den ersten aus
@@ -100,7 +100,25 @@ zeigt stattdessen den, den Radarr bzw. Sonarr als ersten führt.
   nicht, kommt das von Plex.
 - Eingebunden über `lib/widgets/found_background_builder.dart` auf Startseite,
   Detailseite und Fernseher, auch hochkant am Handy. Folgen und Staffeln zeigen
-  den der Serie.
+  den der Serie. Ebenso die breiten Kacheln von Filmen und Serien
+  (`media_card.dart`) und „Grafiken“: Vorschau und Häkchen stehen auf dem
+  gezeigten Bild, auch wenn Plex ein anderes führt (`choiceFor`, `marked`).
+
+## Serienseite am Fernseher: Staffeln oben, Folgen als Raster
+
+Wie am Handy stehen die Staffeln nebeneinander über den Folgen, mit ihrer Note.
+Beim Durchgehen wechseln die Folgen mit; bei gehaltener Taste erst bei der
+Staffel, auf der man stehen bleibt. OK oder runter geht zu den Folgen, langes OK
+öffnet das Menü der Staffel.
+
+- **Raster:** Jede Zeile ist ein eigener Hub von `TvBrowseRail`
+  (`gridColumnsForHub`, `_tvDetailEpisodeRows`), dadurch bleiben Laden, Fokus und
+  Vorlesen wie bisher.
+- **Mehr Platz:** Unter der ersten Zeile rückt die Seite hoch (`restingHeight`,
+  `onLifted`). Dann stehen oben nur Titel, Angaben und Text der Folge. Alles wird
+  einmal gebaut und nur verschoben, damit es auf dem Stick flüssig bleibt.
+- **Genres** stehen unter Jahr und Altersfreigabe, wenn Titel und zwei Zeilen
+  Text trotzdem passen.
 
 ## Zur Sammlung hinzufügen: zuletzt verwendete oben
 
