@@ -63,6 +63,11 @@ abstract interface class StartCacheWorker {
   /// Ends the reading with that [WarmRequest.id]. What arrived stays usable.
   void cancel(int id);
 
+  /// The file that reading is about has started: it goes on for the player,
+  /// which gets the bytes as they come in, instead of asking the server anew.
+  /// Ends by itself when the player does not come for them.
+  void handOver(int id);
+
   /// The address that plays [source] from memory first, or null.
   Future<Uri?> addressFor(Uri source);
 
@@ -119,6 +124,7 @@ class _LocalWorker implements StartCacheWorker {
     } finally {
       reporting?.cancel();
       _running.remove(request.id);
+      warmer.entry.readingEnded();
       client.close();
       _cache.trim();
     }
@@ -132,6 +138,21 @@ class _LocalWorker implements StartCacheWorker {
 
   @override
   void cancel(int id) => _running[id]?.cancel();
+
+  /// Until the player has to have asked for something.
+  static const _untilAsked = Duration(seconds: 3);
+
+  @override
+  void handOver(int id) {
+    final warmer = _running[id];
+    if (warmer == null || warmer.isCancelled) return;
+    final entry = warmer.entry;
+    final asked = entry.requests;
+    entry.readForPlayer(warmer.cancel);
+    Timer(_untilAsked, () {
+      if (entry.requests == asked) warmer.cancel();
+    });
+  }
 
   @override
   Future<Uri?> addressFor(Uri source) => _cache.addressFor(source);
@@ -166,7 +187,7 @@ class _Call {
   final Object? argument;
 }
 
-enum _What { warm, cancel, addressFor, useOf, forget, keep, close }
+enum _What { warm, cancel, handOver, addressFor, useOf, forget, keep, close }
 
 class _Reply {
   const _Reply(this.id, this.value);
@@ -286,6 +307,9 @@ class _IsolatedWorker implements StartCacheWorker {
   void cancel(int id) => _tell(_What.cancel, id);
 
   @override
+  void handOver(int id) => _tell(_What.handOver, id);
+
+  @override
   Future<Uri?> addressFor(Uri source) async => _port == null ? null : await _ask(_What.addressFor, source) as Uri?;
 
   @override
@@ -325,6 +349,8 @@ class _IsolatedWorker implements StartCacheWorker {
           value = await worker.useOf(argument! as Uri);
         case _What.cancel:
           worker.cancel(argument! as int);
+        case _What.handOver:
+          worker.handOver(argument! as int);
         case _What.forget:
           worker.forget(argument! as Uri);
         case _What.keep:

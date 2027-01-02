@@ -1139,6 +1139,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
         outcome.firstFrame
             .then((shown) async {
               if (outcome.failed) SparePlayer.instance.reportFailure(player);
+              if (shown) SparePlayer.instance.reportSuccess(player);
               if (shown && SparePlayer.rehearses && !player.disposed) await player.setProperty('force-window', 'no');
             })
             .catchError((Object e) => appLogger.d('Output still kept without a file', error: e)),

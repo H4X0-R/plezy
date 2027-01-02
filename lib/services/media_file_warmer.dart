@@ -263,6 +263,7 @@ class MediaFileWarmer {
       final size = entry.size;
       if (size != null && at >= size) return;
       final blockEnd = math.min(at + blockBytes, size == null ? end : math.min(end, size));
+      entry.readingStretch(start, size == null ? end : math.min(end, size));
       final request = http.AbortableRequest('GET', entry.source, abortTrigger: _abort.future)
         ..headers.addAll(headers)
         ..headers['Range'] = 'bytes=$at-${blockEnd - 1}';

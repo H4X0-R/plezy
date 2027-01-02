@@ -30,10 +30,111 @@ class StartCacheEntry {
   /// server. For the start times.
   int servedBytes = 0;
   int servedRequests = 0;
+
+  /// All requests so far, whatever they got.
+  int requests = 0;
   int? leftAt;
 
   /// When the player was last given the address.
   DateTime? _addressedAt;
+
+  /// The stretch being read right now, whose bytes come in from its start on.
+  ({int start, int end})? _reading;
+
+  /// Ends the reading; set while it goes on for a player that has started. Only
+  /// then is the player made to wait for bytes that are not here yet.
+  void Function()? _endReading;
+  bool get isReadForPlayer => _endReading != null;
+  Completer<void> _news = Completer<void>();
+
+  /// Something arrived, or what is being read has changed.
+  void _tell() {
+    final news = _news;
+    _news = Completer<void>();
+    news.complete();
+  }
+
+  void readingStretch(int start, int end) {
+    _reading = (start: start, end: end);
+    _tell();
+  }
+
+  /// The player has started: the reading goes on for it until it is through,
+  /// fails, or the player turns to the server. [end] stops it.
+  void readForPlayer(void Function() end) {
+    _endReading = end;
+    _tell();
+  }
+
+  void readingEnded() {
+    _reading = null;
+    _endReading = null;
+    _tell();
+  }
+
+  /// The player gets the rest elsewhere.
+  void _endForPlayer() {
+    final end = _endReading;
+    _endReading = null;
+    end?.call();
+  }
+
+  /// A gap this short is closed sooner than the player gets an answer from the
+  /// server.
+  static const _shortGap = 1024 * 1024;
+
+  /// Time for the reading to get to the next stretch: it finds the places the
+  /// player asks for in the same order.
+  static const _untilNextStretch = Duration(milliseconds: 120);
+
+  /// Time without a single byte after which the player tries for itself.
+  static const _patience = Duration(seconds: 4);
+
+  /// Waits for the byte at [offset] as long as the reading is about to get it.
+  Future<void> _untilHere(int offset) async {
+    final waited = Stopwatch()..start();
+    while (isReadForPlayer && (size == null || availableFrom(offset) == 0)) {
+      if (size case final size? when offset >= size) return;
+      final stretch = _reading;
+      final comes =
+          stretch != null &&
+          offset >= stretch.start &&
+          offset < stretch.end &&
+          offset - stretch.start - availableFrom(stretch.start) <= _shortGap;
+      // Reading on behind what was read is not a place the reading gets to.
+      if (!comes && offset > 0 && _pieceWith(offset - 1) != null) return;
+      final left = (comes || size == null ? _patience : _untilNextStretch) - waited.elapsed;
+      if (left <= Duration.zero) return;
+      await _newsWithin(left);
+    }
+  }
+
+  /// False when nothing was heard for that long.
+  Future<bool> _newsWithin(Duration time) => _news.future.then((_) => true).timeout(time, onTimeout: () => false);
+
+  /// Where an answer from [offset] on ends: with what is here, or with the
+  /// stretch that is still coming in behind it.
+  int _reachFrom(int offset) {
+    final end = offset + availableFrom(offset);
+    final stretch = _reading;
+    return isReadForPlayer && stretch != null && end >= stretch.start && end < stretch.end ? stretch.end : end;
+  }
+
+  /// The bytes from [start] to [end], the last of them as they arrive. Throws
+  /// when they stop coming, and the player asks anew.
+  Stream<Uint8List> _readAsItComes(int start, int end) async* {
+    var at = start;
+    while (at < end) {
+      final here = math.min(availableFrom(at), end - at);
+      if (here > 0) {
+        yield* Stream.fromIterable(read(at, here).toList());
+        at += here;
+      } else if (!isReadForPlayer || !await _newsWithin(_patience)) {
+        _endForPlayer();
+        throw StateError('reading ahead ended early');
+      }
+    }
+  }
 
   int get length => _pieces.fold(0, (sum, piece) => sum + piece.length);
 
@@ -42,7 +143,10 @@ class StartCacheEntry {
   void Function(Uint8List) pieceAt(int offset, {bool resume = false}) {
     final piece = _Piece(offset, resume: resume);
     _pieces.add(piece);
-    return piece.add;
+    return (chunk) {
+      piece.add(chunk);
+      _tell();
+    };
   }
 
   /// Drops what was read for another resume position.
@@ -239,7 +343,7 @@ class StartCache {
     keep(wanted);
     for (final MapEntry(:key, value: entry) in _entries.entries) {
       if (keyOf(entry.source) != wanted) continue;
-      if (entry.size == null || entry.availableFrom(0) == 0) {
+      if (!entry.isReadForPlayer && (entry.size == null || entry.availableFrom(0) == 0)) {
         onNote?.call('Speicher: von dieser Datei kam noch nichts');
         return null;
       }
@@ -296,44 +400,46 @@ class StartCache {
     try {
       final secret = request.uri.pathSegments.firstOrNull;
       final entry = _entries[secret] ?? _dropped[secret];
+      final header = request.headers.value(HttpHeaders.rangeHeader);
+      final match = header == null ? null : _range.firstMatch(header.trim());
+      final start = match == null ? 0 : int.parse(match.group(1)!);
+      entry?.requests += 1;
+      if (entry != null && (header == null || match != null)) await entry._untilHere(start);
       final size = entry?.size;
+      if (entry != null && size == null && entry._target != null) return await _sendOn(response, entry, start);
       if (entry == null || size == null || (request.method != 'GET' && request.method != 'HEAD')) {
         response.statusCode = HttpStatus.notFound;
         await response.close();
         return;
       }
-      final header = request.headers.value(HttpHeaders.rangeHeader);
-      final match = header == null ? null : _range.firstMatch(header.trim());
-      final start = match == null ? 0 : int.parse(match.group(1)!);
       final wanted = match == null || match.group(2)!.isEmpty ? null : int.parse(match.group(2)!) + 1;
 
-      var count = header != null && match == null ? 0 : entry.availableFrom(start);
+      var count = header != null && match == null ? 0 : entry._reachFrom(start) - start;
       if (wanted != null) count = math.min(count, wanted - start);
       count = math.min(count, size - start);
-      if (count <= 0) {
-        entry.leftAt ??= start;
-        onNote?.call('Speicher: ${_mb(start)} fehlt, weiter bei Plex');
-        response
-          ..statusCode = HttpStatus.temporaryRedirect
-          ..headers.set(HttpHeaders.locationHeader, (entry._target ?? entry.source).toString())
-          ..headers.set(HttpHeaders.cacheControlHeader, 'no-store')
-          ..contentLength = 0;
-        await response.close();
-        return;
-      }
+      if (count <= 0) return await _sendOn(response, entry, start);
+      final coming = count - entry.availableFrom(start);
       entry
         ..servedBytes += count
         ..servedRequests += 1;
-      onNote?.call('Speicher: ab ${_mb(start)} ${_mb(count)} geliefert');
+      onNote?.call(
+        'Speicher: ab ${_mb(start)} ${_mb(count)} geliefert${coming > 0 ? ', ${_mb(coming)} davon kommen noch' : ''}',
+      );
       // Views of the pieces; dropping the entry does not cut the answer short.
-      final parts = request.method == 'GET' ? entry.read(start, count).toList() : const <Uint8List>[];
+      final parts = request.method != 'GET'
+          ? null
+          : coming > 0
+          ? entry._readAsItComes(start, start + count)
+          : Stream.fromIterable(entry.read(start, count).toList());
       response
         ..statusCode = HttpStatus.partialContent
         ..headers.set(HttpHeaders.contentTypeHeader, entry.contentType ?? 'application/octet-stream')
         ..headers.set(HttpHeaders.acceptRangesHeader, 'bytes')
         ..headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-${start + count - 1}/$size')
-        ..contentLength = count;
-      if (parts.isNotEmpty) await response.addStream(Stream.fromIterable(parts));
+        ..contentLength = count
+        // The player waits for every byte.
+        ..bufferOutput = coming <= 0;
+      if (parts != null) await response.addStream(parts);
       await response.close();
     } on Object {
       // The player hung up, mostly because it seeks elsewhere.
@@ -343,6 +449,20 @@ class StartCache {
         // Nothing left to close.
       }
     }
+  }
+
+  /// From here on the player talks to the media server.
+  Future<void> _sendOn(HttpResponse response, StartCacheEntry entry, int start) async {
+    entry
+      ..leftAt ??= start
+      .._endForPlayer();
+    onNote?.call('Speicher: ${_mb(start)} fehlt, weiter bei Plex');
+    response
+      ..statusCode = HttpStatus.temporaryRedirect
+      ..headers.set(HttpHeaders.locationHeader, (entry._target ?? entry.source).toString())
+      ..headers.set(HttpHeaders.cacheControlHeader, 'no-store')
+      ..contentLength = 0;
+    await response.close();
   }
 
   static String _mb(int bytes) => '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';

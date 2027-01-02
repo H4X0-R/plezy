@@ -33,7 +33,8 @@ typedef _TvCore = ({bool hardwareDecoding, String logLevel, double subtitleScale
 /// once, unseen and without sound, from what was read ahead.
 ///
 /// The player page asks [take] for it and otherwise makes its own. Once a
-/// spare has failed there are no more until the app restarts.
+/// spare has failed, on a TV two in a row, there are no more until the app
+/// restarts.
 class SparePlayer {
   SparePlayer._();
 
@@ -306,10 +307,23 @@ class SparePlayer {
     return null;
   }
 
+  /// Starts in a row that failed on a spare of a TV.
+  int _failures = 0;
+
   /// A video did not start on [player]. If that was a spare, there are no more
-  /// of them.
+  /// of them. On a TV once is not enough: there a server that does not answer
+  /// looks the same, and every spare is a player started anew.
   void reportFailure(Player player) {
-    if (identical(player, _handedOver)) unawaited(close());
+    if (!identical(player, _handedOver)) return;
+    // Reported from more than one place.
+    _handedOver = null;
+    if (onTv && ++_failures < 2) return;
+    unawaited(close());
+  }
+
+  /// A video showed its picture on [player].
+  void reportSuccess(Player player) {
+    if (identical(player, _handedOver)) _failures = 0;
   }
 
   /// Ends this for good.

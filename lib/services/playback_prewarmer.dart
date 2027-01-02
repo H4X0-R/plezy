@@ -447,12 +447,18 @@ class PlaybackPrewarmer {
       ..waiting.clear();
   }
 
-  /// A video starts, and needs the line and the decoder for itself.
-  void videoStarts() {
+  /// A video starts, and needs the line and the decoder for itself. When it is
+  /// the [item] being read, that goes on for the player, over the connection
+  /// that is open already; everything else ends.
+  void videoStarts([MediaItem? item]) {
     _videosStarted++;
     CoverScores.instance.videoStarts();
     FoundBackgrounds.instance.videoStarts();
     if (_pictureWarming != null) unawaited(_pictureChannel.invokeMethod<void>('stop').catchError((_) {}));
+    final reading = _job?.current;
+    if (item != null && reading != null && !reading.isTrailer && reading.item.globalKey == item.globalKey) {
+      _job!.handOver?.call();
+    }
     cancelAll();
   }
 
@@ -642,7 +648,7 @@ class PlaybackPrewarmer {
   Future<bool> _read(_PrewarmJob job, _PrewarmTarget target) async {
     final _PrewarmTarget(:client, :item, :position) = target;
     final clock = Stopwatch()..start();
-    bool stopped() => job.isCancelled || target.isInterrupted;
+    bool stopped() => (job.isCancelled && !target.isHandedOver) || target.isInterrupted;
     _PrewarmRecord? record;
     void finish(String result) => record
       ?..result = result
@@ -713,7 +719,12 @@ class PlaybackPrewarmer {
       if (!isTrailer) _sources[item.globalKey] = uri;
       if (_sources.length > _maxRecords) _sources.remove(_sources.keys.first);
       final id = ++_nextWarm;
-      job.stopReading = () => cache.cancel(id);
+      job
+        ..stopReading = (() => cache.cancel(id))
+        ..handOver = () {
+          target.isHandedOver = true;
+          cache.handOver(id);
+        };
       final lengthMs = item.durationMs;
       final outcome = await cache.warm((
         id: id,
@@ -723,7 +734,9 @@ class PlaybackPrewarmer {
         length: lengthMs == null ? null : Duration(milliseconds: lengthMs),
         small: _onTv,
       ), onProgress: (progress) => record?.progress = progress);
-      job.stopReading = null;
+      job
+        ..stopReading = null
+        ..handOver = null;
       record.progress = outcome.progress;
       _held = outcome.held;
       if (stopped() || outcome.cancelled) {
@@ -797,6 +810,9 @@ class _PrewarmTarget {
   /// Read after all others.
   final bool isTrailer;
 
+  /// The player has started with it, and it is read on for that.
+  bool isHandedOver = false;
+
   final Completer<void> _interruption = Completer<void>();
 
   /// Stopped for another card, with a copy of it waiting in line, or for good.
@@ -859,6 +875,9 @@ class _PrewarmJob {
   /// Ends the reading that is under way.
   void Function()? stopReading;
 
+  /// Leaves the reading that is under way to the player.
+  void Function()? handOver;
+
   /// Files this pass read or found still there, by [StartCacheWorker.keyOf].
   final Set<String> files = {};
 
@@ -871,6 +890,7 @@ class _PrewarmJob {
   void cancel() {
     _cancelled = true;
     waiting.clear();
+    if (current?.isHandedOver ?? false) return;
     current?.interrupt();
     stopReading?.call();
   }

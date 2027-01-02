@@ -109,6 +109,9 @@ class _Server {
   }
 }
 
+/// Widget tests answer every request themselves otherwise.
+class _RealHttp extends HttpOverrides {}
+
 /// How the reading of films ahead passes from page to page.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -187,6 +190,42 @@ void main() {
     // Asked for once, and nothing but what the new page wants.
     expect(server.read.toSet(), {item.id});
     expect(server.read.length, lessThan(3));
+  });
+
+  testWidgets('a film that starts is read on for the player, any other is not', (tester) async {
+    final context = await page(tester);
+    final item = film();
+    server.holdData[item.id] = Completer();
+    prewarmer.start(context, owner: 'home', items: [item, film()]);
+    await until(tester, () => server.read.contains(item.id));
+    prewarmer
+      ..videoStarts(item)
+      // The player page says so again, and the one below is left.
+      ..videoStarts()
+      ..cancel('home');
+    await until(tester, () => !prewarmer.describe(item).contains(' 0,0 MB'));
+    final address = (await tester.runAsync(() => prewarmer.addressAhead(item)))!;
+    final bytes = tester.runAsync(() async {
+      final client = HttpOverrides.runWithHttpOverrides(HttpClient.new, _RealHttp());
+      final request = await client.getUrl(address);
+      final response = await request.close();
+      final length = await response.fold(0, (sum, chunk) => sum + chunk.length);
+      client.close();
+      return length;
+    });
+    server.holdData[item.id]!.complete();
+    expect(await bytes, greaterThan(0));
+    await until(tester, () => isDone(item));
+    expect(server.read.toSet(), {item.id});
+
+    final started = film();
+    final reading = film();
+    server.holdData[reading.id] = Completer();
+    prewarmer.start(context, owner: 'home', items: [reading]);
+    await until(tester, () => server.read.contains(reading.id));
+    prewarmer.videoStarts(started);
+    await until(tester, () => prewarmer.describe(reading).startsWith('abgebrochen'));
+    server.holdData[reading.id]!.complete();
   });
 
   testWidgets('another film on the new page ends the reading', (tester) async {

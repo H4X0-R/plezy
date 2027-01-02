@@ -329,7 +329,7 @@ Future<bool?> navigateToVideoPlayer(
   final prewarmed = PlaybackPrewarmer.instance.describe(metadata);
   PlaybackPrewarmer.instance
     ..acceptAnswerFor(metadata)
-    ..videoStarts();
+    ..videoStarts(metadata);
   final watchTogether = isOffline || watchTogetherCopy == null ? null : context.read<WatchTogetherProvider?>();
   // A launch for the Watch Together room is stale once the room moved on.
   bool launchCurrent() =>

@@ -390,6 +390,13 @@ Fernseher.
   Fernseher 48 MB, Handy 112 MB, sonst 256 MB, die ältesten Titel fallen zuerst
   weg. Scheitert ein Start, geht der nächste Versuch direkt zu Plex. Nicht bei
   Downloads, Transcoding, Live-TV und ExoPlayer.
+  Liest das Vorwärmen beim Klick gerade diesen Titel, hört es nicht auf, sondern
+  liest für den Player weiter (`handOver`), über die schon offene Verbindung:
+  Er bekommt die Daten, während sie ankommen. Sonst reichte das Angefangene oft
+  nicht für das erste 4K-Bild, und eine neue Verbindung zu Plex kostete am
+  Fernseher 0,3 s. Will der Player eine andere Stelle, fragt er 3 s lang nichts
+  oder kommt 4 s lang nichts an, endet es und er geht zu Plex. Im
+  Player-Protokoll: „… geliefert, … davon kommen noch“.
   Lesen und Ausliefern laufen in einem eigenen Isolate
   (`lib/services/start_cache_worker.dart`), damit sie die Oberfläche nicht
   aufhalten; unter Windows im Haupt-Isolate, weil WinHTTP dorthin zurückruft.
@@ -430,7 +437,8 @@ Fernseher.
   Ansichten bleiben unsichtbar (`visibility: hidden` bei `initialize`), damit
   keine Bildfläche umsonst entsteht. Passt er nicht mehr (Hardware-Decoder,
   Debug-Protokoll, Untertitel-Auflösung, ExoPlayer), macht die Player-Seite
-  einen eigenen.
+  einen eigenen. Erst nach zwei Fehlstarts in Folge gibt es bis zum App-Neustart
+  keinen mehr: Antwortet nur Plex nicht, kann er nichts dafür.
 - **Einrichten in einem Rutsch (Fernseher, mpv)**: `relaysWrites`
   (`player_native.dart`) schickt die rund 25 Einstellungen, ohne auf jede
   Antwort zu warten; eine abgelehnte steht im Protokoll. Die Bildfläche entsteht
@@ -573,7 +581,8 @@ Fernseher.
   - Trailer: Sobald die Detailseite die Extras kennt, liest sie nach allem anderen
     den Anfang des Trailers hinter dem Knopf (`addTrailer`). Er kommt vom Anbieter
     im Internet, allein der Weg dorthin kostet eine Sekunde.
-  - Beim Verlassen der Seite und beim Start eines Videos bricht es sofort ab.
+  - Beim Verlassen der Seite und beim Start eines anderen Videos bricht es sofort
+    ab.
 - **Trailer am Fernseher ohne Internet**: Plex hat die Trailer nicht selbst und
   schickt den Player zum Anbieter (`video.internetvideoarchive.net`, von dort
   weiter zu wechselnden Adressen). Der Fire TV darf nicht ins Internet, also

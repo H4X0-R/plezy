@@ -18,6 +18,10 @@ class _Origin {
   final Uint8List data;
   final List<(int, int)> asked = [];
 
+  /// While set, no answer gets further than [_beforeHold] bytes.
+  Completer<void>? hold;
+  static const _beforeHold = 100000;
+
   Uri get uri => Uri.parse('http://127.0.0.1:${server.port}/library/parts/1/2/film.bin?token=x');
 
   static Future<_Origin> start(int size) async {
@@ -32,9 +36,19 @@ class _Origin {
       request.response
         ..statusCode = 206
         ..headers.set('content-range', 'bytes $start-${end - 1}/$size')
-        ..contentLength = end - start
-        ..add(Uint8List.sublistView(data, start, end));
-      await request.response.close();
+        ..contentLength = end - start;
+      try {
+        final first = math.min(end, start + _beforeHold);
+        request.response.add(Uint8List.sublistView(data, start, first));
+        if (origin.hold case final hold?) {
+          await request.response.flush();
+          await hold.future;
+        }
+        request.response.add(Uint8List.sublistView(data, first, end));
+        await request.response.close();
+      } on Object {
+        // Hung up.
+      }
     });
     return origin;
   }
@@ -218,6 +232,83 @@ void main() {
           expect((await worker.useOf(origin.uri))!.requests, 1);
           worker.forget(origin.uri);
           expect(await worker.addressFor(origin.uri), isNull);
+        });
+      });
+
+      /// Starts reading [origin] and comes back once its first bytes are here.
+      Future<Future<WarmOutcome>> underWay(StartCacheWorker worker) async {
+        origin.hold = Completer();
+        final arrived = Completer<void>();
+        final warming = worker.warm(
+          request(1, origin.uri),
+          onProgress: (progress) {
+            if (progress.bytes > 0 && !arrived.isCompleted) arrived.complete();
+          },
+        );
+        await arrived.future;
+        return warming;
+      }
+
+      test('a player that starts gets what is still being read, and nothing is asked for twice', () async {
+        await withWorker(64 * 1024 * 1024, (worker) async {
+          final warming = await underWay(worker);
+          worker.handOver(1);
+          final address = await worker.addressFor(origin.uri);
+          final reading = read(address!, 0, size);
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          origin.hold!.complete();
+          expect(await reading, origin.data);
+          expect((await warming).cancelled, isFalse);
+          // Every byte up to where the reading ended came from that.
+          final starts = origin.asked.map((range) => range.$1).toList();
+          expect(starts.toSet(), hasLength(starts.length));
+        });
+      });
+
+      test('a player that wants another place ends the reading', () async {
+        await withWorker(64 * 1024 * 1024, (worker) async {
+          final warming = await underWay(worker);
+          worker.handOver(1);
+          final address = await worker.addressFor(origin.uri);
+          final request = await io.getUrl(address!);
+          request
+            ..followRedirects = false
+            ..headers.set('range', 'bytes=6000000-');
+          final response = await request.close();
+          expect(response.statusCode, 307);
+          await response.drain<void>();
+          expect((await warming).cancelled, isTrue);
+          origin.hold!.complete();
+        });
+      });
+
+      test('a player that never comes ends the reading', () async {
+        await withWorker(64 * 1024 * 1024, (worker) async {
+          final warming = await underWay(worker);
+          worker.handOver(1);
+          expect((await warming).cancelled, isTrue);
+          origin.hold!.complete();
+        });
+      });
+
+      test('a player is sent on when nothing more comes in', () async {
+        await withWorker(64 * 1024 * 1024, (worker) async {
+          final warming = await underWay(worker);
+          final held = origin.hold!;
+          worker.handOver(1);
+          final address = await worker.addressFor(origin.uri);
+          // The server is back for whoever asks anew.
+          origin.hold = null;
+          final request = await io.getUrl(address!);
+          request.headers.set('range', 'bytes=0-');
+          final response = await request.close();
+          final got = BytesBuilder();
+          await expectLater(response.forEach(got.add), throwsA(isA<HttpException>()));
+          expect(got.length, greaterThan(0));
+          expect(got.takeBytes(), everyElement(isA<int>()));
+          expect((await warming).cancelled, isTrue);
+          expect(await read(address, 200000, 300000), Uint8List.sublistView(origin.data, 200000, 300000));
+          held.complete();
         });
       });
 
