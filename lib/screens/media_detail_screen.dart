@@ -462,7 +462,6 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
   final ValueNotifier<bool> _tvDetailPastEpisodes = ValueNotifier(false);
   String? _tvDetailLastEpisodeRowId;
   Timer? _seasonTabTimer;
-  DateTime? _seasonTabMovedAt;
 
   // Full item snapshots are reusable across preference changes; resolved
   // sources are not. A generation retires probes after refresh or selection.
@@ -2694,17 +2693,12 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
   /// Custom fork: moves the focus to another season, which shows its episodes.
   /// With the key held down only the season it stops at loads them.
   void _moveToSeasonTab(int index) {
-    final now = DateTime.now();
-    final lastMove = _seasonTabMovedAt;
-    _seasonTabMovedAt = now;
+    final isHeld = _seasonTabTimer?.isActive ?? false;
     _seasonTabTimer?.cancel();
     _seasonTabFocusNodes[index].requestFocus();
     _clearTvDetailFocusedEpisode();
-    if (PlatformDetector.isTV() && lastMove != null && now.difference(lastMove) < _seasonTabRest) {
-      _seasonTabTimer = Timer(_seasonTabRest, () => _selectFocusedSeasonTab());
-    } else {
-      _selectSeason(index);
-    }
+    if (PlatformDetector.isTV()) _seasonTabTimer = Timer(_seasonTabRest, _selectFocusedSeasonTab);
+    if (!isHeld) _selectSeason(index);
     _scrollSeasonTabIntoView(index);
   }
 
