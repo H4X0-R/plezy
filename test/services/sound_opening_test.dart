@@ -39,6 +39,7 @@ void main() {
       final core = String.fromCharCodes(File('android/app/src/main/jniLibs/$abi/libmpv.so').readAsBytesSync());
       expect(core.contains(soundOpeningOption), isTrue, reason: abi);
       expect(core.contains(pictureLookaheadOption), isTrue, reason: abi);
+      expect(core.contains('start-standby-ready'), isTrue, reason: abi);
       expect(core.contains('(in the background)'), isTrue, reason: abi);
       expect(core.contains('switching to the audio that was read'), isTrue, reason: abi);
     }

@@ -537,6 +537,17 @@ Fernseher.
 - **Untertitel aus der Datei nach dem ersten Bild, früher springen (Fernseher)**:
   `startPresets` (`lib/services/player_presets.dart`) schaltet `sub-open-async` und
   `start-seek-early` des eigenen Kerns ein, siehe `custom/mpv-tv/LIESMICH.md`.
+- **Film steht bereit (Fernseher, mpv)**: Ist der markierte Film vorgelesen (Detailseite,
+  Kachel im Fokus, sonst die erste von „Weiterschauen“), öffnet ihn der Player auf
+  Vorrat bis zum ersten Bild (`SparePlayer.standBy`, `PlayerNative.standBy`), unsichtbar
+  auf einer Ersatzfläche und ohne Tonausgang. Der Decoder brauchte für sein erstes Bild
+  sonst bis 400 ms nach dem Druck. Beim Druck vergleicht `open` Adresse, Stelle, Tonspur
+  und Untertitel: Stimmt alles, zieht der Decoder auf den Bildschirm um und der Film
+  läuft los. Sonst wird er wie bisher geöffnet, ebenso wenn nach 2 s kein Bild kommt.
+  Bleibt aus bei eigenen mpv-Zeilen, Bildraten-Anpassung und unter 400 MB freiem Speicher;
+  nach zwei langsamen Starts bis zum App-Neustart. Endet nach 10 Minuten, im Hintergrund,
+  bei Speichermangel und mit anderem Fokus. Schalter: Fire TV → „Film vorab bereithalten“.
+  Im Starttext: „Film stand bereit“.
 - **mpv-Skripte aus (Windows, Linux)**: Konsole, Statistik und Menüs von mpv
   werden nicht mehr geladen (`shared/mpv/mpv_player_common.h`), wie auf Android.
 - **Vorwärmen (alle Geräte)**: `lib/services/playback_prewarmer.dart` liest die

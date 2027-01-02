@@ -1,0 +1,118 @@
+--- a/options/options.c
++++ b/options/options.c
+@@ -773,6 +773,9 @@
+     {"sub-open-async", OPT_BOOL(sub_open_async)},
+     // Have the demuxer go to --start while the decoders are being set up.
+     {"start-seek-early", OPT_BOOL(start_seek_early)},
++    // Open the file up to its first video frame and wait there, silent, until
++    // the option is taken back.
++    {"start-standby", OPT_BOOL(start_standby)},
+     {"force-window", OPT_CHOICE(force_vo,
+         {"no", 0}, {"yes", 1}, {"immediate", 2})},
+ 
+--- a/options/options.h
++++ b/options/options.h
+@@ -207,6 +207,7 @@
+     int audio_open_async;
+     bool sub_open_async;
+     bool start_seek_early;
++    bool start_standby;
+     int force_vo;
+     float softvol_volume;
+     int rgain_mode;
+--- a/player/audio.c
++++ b/player/audio.c
+@@ -514,6 +514,16 @@
+         }
+     }
+ 
++    // Nothing is opened for a file that only stands ready.
++    if (!was_opened && mpctx->opts->start_standby &&
++        mpctx->audio_status == STATUS_SYNCING && mpctx->vo_chain &&
++        mpctx->video_status == STATUS_SYNCING)
++    {
++        ao_worker_end(mpctx);
++        talloc_free(out_fmt);
++        return 0;
++    }
++
+     // The video comes first; run_playloop() is back here once it is shown.
+     if (!was_opened && mpctx->opts->audio_open_async == 2 &&
+         mpctx->video_status == STATUS_SYNCING && audio_opens_beside_video(mpctx))
+--- a/player/command.c
++++ b/player/command.c
+@@ -2966,6 +2966,14 @@
+                         mpctx->vo_chain && mpctx->vo_chain->format_rejected);
+ }
+ 
++static int mp_property_start_standby_ready(void *ctx, struct m_property *prop,
++                                           int action, void *arg)
++{
++    MPContext *mpctx = ctx;
++    return m_property_bool_ro(action, arg,
++                        mpctx->vo_chain && mpctx->standing_by);
++}
++
+ static void get_frame_perf(struct mpv_node *node, struct mp_frame_perf *perf)
+ {
+     for (int i = 0; i < perf->count; i++) {
+@@ -4522,6 +4530,7 @@
+     {"current-window-scale", mp_property_current_window_scale},
+     {"vo-configured", mp_property_vo_configured},
+     {"vo-format-rejected", mp_property_vo_format_rejected},
++    {"start-standby-ready", mp_property_start_standby_ready},
+     {"vo-passes", mp_property_vo_passes},
+     {"perf-info", mp_property_perf_info},
+     {"current-vo", mp_property_vo},
+@@ -8047,6 +8056,9 @@
+         mpctx->ipc_ctx = mp_init_ipc(mpctx->clients, mpctx->global);
+     }
+ 
++    if (opt_ptr == &opts->start_standby)
++        mp_wakeup_core(mpctx);
++
+     if (opt_ptr == &opts->vo->WinID && mpctx->video_out &&
+         vo_control(mpctx->video_out, VOCTRL_SET_WINDOW_ID, &opts->vo->WinID) == VO_TRUE)
+     {
+--- a/player/core.h
++++ b/player/core.h
+@@ -336,6 +336,9 @@
+     double subs_due;            // when they no longer wait for the audio, or 0
+     struct sub_worker *sub_worker[2];
+ 
++    // --start-standby: the first video frame is decoded and held back.
++    bool standing_by;
++
+     // --start-seek-early: the demuxer was sent there already.
+     double early_seek_pts;
+     bool audio_started;         // the current file has played audio
+--- a/player/loadfile.c
++++ b/player/loadfile.c
+@@ -1894,6 +1894,7 @@
+     mpctx->filename = NULL;
+     mpctx->shown_aframes = 0;
+     mpctx->shown_vframes = 0;
++    mpctx->standing_by = false;
+     mpctx->last_chapter_seek = -2;
+     mpctx->last_chapter_flag = false;
+     mpctx->last_chapter = -2;
+--- a/player/video.c
++++ b/player/video.c
+@@ -1333,6 +1333,17 @@
+         mp_mutex_unlock(&vo->params_mutex);
+     }
+ 
++    // The file stands ready with its first picture decoded, and goes on from
++    // here once the option is taken back.
++    if (opts->start_standby && mpctx->video_status == STATUS_SYNCING) {
++        if (!mpctx->standing_by) {
++            mpctx->standing_by = true;
++            MP_VERBOSE(mpctx, "standing by with the first picture\n");
++        }
++        return;
++    }
++    mpctx->standing_by = false;
++
+     mpctx->time_frame -= get_relative_time(mpctx);
+     update_avsync_before_frame(mpctx);
+ 

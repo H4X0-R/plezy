@@ -234,6 +234,7 @@ open class MpvPlayerPlugin(
       "observeProperty" -> handleObserveProperty(call, result)
       "command" -> handleCommand(call, result)
       "setVisible" -> handleSetVisible(call, result)
+      "standBy" -> handleStandBy(result)
       "updateFrame" -> handleUpdateFrame(result)
       "setVideoFrameRate" -> handleSetVideoFrameRate(call, result)
       "clearVideoFrameRate" -> handleClearVideoFrameRate(result)
@@ -617,6 +618,12 @@ open class MpvPlayerPlugin(
 
     playerCore?.setVisible(visible)
     result.success(null)
+  }
+
+  /** Custom fork: see [MpvPlayerCore.prepareStandby]. */
+  private fun handleStandBy(result: MethodChannel.Result) {
+    val core = playerCore ?: return result.success("kein Player")
+    core.prepareStandby { refusal -> result.success(refusal) }
   }
 
   private fun handleUpdateFrame(result: MethodChannel.Result) {

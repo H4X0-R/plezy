@@ -12,12 +12,15 @@ import 'package:http/http.dart' as http;
 import 'package:plezy/database/app_database.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:plezy/media/media_item.dart';
+import 'package:plezy/mpv/mpv.dart' show Player;
+import 'package:plezy/mpv/player/player_native.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/providers/offline_mode_provider.dart';
 import 'package:plezy/services/playback_prewarmer.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/plex_client.dart';
 import 'package:plezy/services/settings_service.dart';
+import 'package:plezy/services/spare_player.dart';
 import 'package:plezy/utils/device_channel.dart';
 import 'package:plezy/utils/platform_detector.dart';
 import 'package:provider/provider.dart';
@@ -550,6 +553,165 @@ void main() {
     server.holdData[item.id]!.complete();
     await until(tester, () => isDone(item));
     expect(prewarmer.describe(item), contains('Daten erst nach 0,'));
+  });
+
+  group('on a TV the film in focus stands by', () {
+    const channel = MethodChannel('com.plezy/mpv_player');
+    const events = MethodChannel('com.plezy/mpv_player/events');
+    final calls = <MethodCall>[];
+    Map<String, String> properties = const {};
+    String? refusal;
+
+    List<String> loads() => [
+      for (final call in calls)
+        if (call.method == 'command')
+          if ((call.arguments as Map)['args'] case final List<Object?> args when args.first == 'loadfile')
+            '${args[1]} ${args.last}',
+    ];
+    int stops() => calls.where((call) => '${(call.arguments as Map?)?['args']}' == '[stop]').length;
+
+    setUp(() async {
+      calls.clear();
+      prewarmer.debugForgetWarmUp();
+      refusal = null;
+      properties = {'start-standby-ready': 'yes', 'current-vo': 'mediacodec', 'hwdec-current': 'mediacodec'};
+      SparePlayer.debugOnTv = true;
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return switch (call.method) {
+          'initialize' || 'isInitialized' => true,
+          'standBy' => refusal,
+          'getProperty' => properties[(call.arguments as Map)['name']],
+          'command' when ((call.arguments as Map)['args'] as List).first == 'loadfile' => {
+            'playlistEntryId': loads().length,
+          },
+          _ => null,
+        };
+      });
+      messenger.setMockMethodCallHandler(events, (call) async => null);
+      addTearDown(() {
+        SparePlayer.debugOnTv = null;
+        messenger.setMockMethodCallHandler(channel, null);
+        messenger.setMockMethodCallHandler(events, null);
+      });
+    });
+
+    Future<BuildContext> tvPage(WidgetTester tester) async {
+      final context = await page(tester);
+      SparePlayer.instance.prepare(size: const Size(1920, 1080), devicePixelRatio: 1);
+      await tester.pump(const Duration(seconds: 2));
+      return context;
+    }
+
+    /// What the page would get. No spare may be left for the next test.
+    Future<Player?> taken(WidgetTester tester) async {
+      Player? player;
+      var done = false;
+      unawaited(
+        SparePlayer.instance.take().then((spare) {
+          player = spare;
+          done = true;
+        }),
+      );
+      await until(tester, () => done);
+      return player;
+    }
+
+    /// The next player waits for the last one to be gone.
+    Future<void> retire(WidgetTester tester, Player? player) async {
+      var done = player == null;
+      unawaited(player?.dispose().whenComplete(() => done = true));
+      await until(tester, () => done);
+    }
+
+    Future<void> standsBy(WidgetTester tester, int count) async {
+      await until(tester, () => loads().length == count);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+    }
+
+    testWidgets('once it is read, and the page finds it there', (tester) async {
+      final context = await tvPage(tester);
+      final item = film();
+      prewarmer.start(context, owner: 'detail', items: [item]);
+      await standsBy(tester, 1);
+      expect(loads().single, allOf(startsWith('http://127.0.0.1:'), contains('start-standby=yes')));
+      // The same again changes nothing.
+      prewarmer.start(context, owner: 'detail', items: [item]);
+      await tester.pump(const Duration(seconds: 1));
+      expect(loads(), hasLength(1));
+
+      // The pages behind the player put their things away.
+      prewarmer
+        ..videoStarts(item)
+        ..cancel('detail')
+        ..cancelAll();
+      await tester.pump();
+      expect(stops(), 0);
+      final player = await taken(tester);
+      expect((player! as PlayerNative).isStandingBy, isTrue);
+      expect(SparePlayer.instance.standByNote(used: true), startsWith('ja, seit '));
+      await retire(tester, player);
+    });
+
+    testWidgets('only the one meant, and no longer than that', (tester) async {
+      final context = await tvPage(tester);
+      final items = [film(), film()];
+      prewarmer.start(context, owner: 'home', items: items);
+      await until(tester, () => items.every(isDone));
+      // Of a list the first, until the focus says otherwise.
+      await standsBy(tester, 1);
+      prewarmer.prioritize(context, owner: 'home', item: items.first);
+      await standsBy(tester, 1);
+      prewarmer.prioritize(context, owner: 'home', item: items.last);
+      await standsBy(tester, 2);
+      expect(stops(), 1);
+      // Loaded again, the page still means the one in focus.
+      prewarmer.start(context, owner: 'home', items: items);
+      await standsBy(tester, 2);
+      expect(stops(), 1);
+      prewarmer.cancel('home');
+      await tester.pump();
+      expect(stops(), 2);
+      await retire(tester, await taken(tester));
+    });
+
+    testWidgets('not for ever, and not against the device', (tester) async {
+      final context = await tvPage(tester);
+      prewarmer.start(context, owner: 'detail', items: [film()]);
+      await standsBy(tester, 1);
+      await tester.pump(const Duration(minutes: 11));
+      expect(stops(), 1);
+
+      properties = {...properties, 'current-vo': 'gpu-next'};
+      prewarmer.start(context, owner: 'other', items: [film()]);
+      await standsBy(tester, 2);
+      expect(stops(), 2);
+      expect(SparePlayer.instance.standByNote(used: false), contains('gpu-next'));
+
+      refusal = 'nur 120 MB frei';
+      final item = film();
+      prewarmer.start(context, owner: 'third', items: [item]);
+      await until(tester, () => SparePlayer.instance.standByNote(used: false) == 'nein, nur 120 MB frei');
+      expect(isDone(item), isTrue);
+      expect(loads(), hasLength(2));
+      await retire(tester, await taken(tester));
+    });
+
+    testWidgets('unless it is switched off or the page would open it otherwise', (tester) async {
+      for (final pref in [SettingsService.filmStandsBy, SettingsService.matchContentFrameRate]) {
+        final context = await tvPage(tester);
+        await SettingsService.instance.write(pref, pref == SettingsService.matchContentFrameRate);
+        final item = film();
+        prewarmer.start(context, owner: 'detail$pref', items: [item]);
+        await until(tester, () => isDone(item));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(loads(), isEmpty);
+        await SettingsService.instance.write(pref, pref != SettingsService.matchContentFrameRate);
+        await retire(tester, await taken(tester));
+      }
+    });
   });
 
   group('a tiny 4K HDR picture is decoded ahead', () {

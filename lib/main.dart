@@ -1559,6 +1559,7 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
   void didHaveMemoryPressure() {
     super.didHaveMemoryPressure();
     appLogger.w('System memory pressure, evicting image caches');
+    if (SparePlayer.onTv) unawaited(SparePlayer.instance.endStandBy());
     _evictImageCaches();
   }
 

@@ -1,4 +1,4 @@
-import 'dart:async' show Completer, unawaited;
+import 'dart:async' show Completer, Timer, unawaited;
 import 'dart:convert';
 import 'dart:io' show Platform;
 
@@ -27,6 +27,46 @@ typedef _AudioStateRequest = ({
 });
 
 typedef _AudioStateGenerations = ({int passthrough, int normalization, int downmix, int rate});
+
+typedef _Report = ({bool isEvent, String name, Object? value, int? sourceId});
+
+/// Custom fork: a file that [PlayerNative.standBy] opened, and what the core
+/// has said since. Nobody is listening yet; the page is told when it opens it.
+class _StandBy {
+  _StandBy(this.file, this.entryId);
+
+  /// Address and options, without the headers.
+  final String file;
+  final Future<int?> entryId;
+  final List<_Report> reports = [];
+
+  /// It failed, or has ended otherwise.
+  bool ended = false;
+
+  static const _events = {'start-file', 'file-loaded', 'playback-restart', 'picture-shown', 'end-file'};
+
+  void property(String name, Object? value, int? sourceId) {
+    // Only the last value between two events counts.
+    for (var i = reports.length - 1; i >= 0 && !reports[i].isEvent; i--) {
+      if (reports[i].name != name || reports[i].sourceId != sourceId) continue;
+      reports.removeAt(i);
+      break;
+    }
+    reports.add((isEvent: false, name: name, value: value, sourceId: sourceId));
+  }
+
+  /// Whether the event is one of a file, and kept for later.
+  bool event(String name, Map? data) {
+    if (!_events.contains(name)) return false;
+    final sourceId = (data?['sourceId'] as num?)?.toInt();
+    // Of an earlier file, before this one has begun.
+    final begun = reports.any((report) => report.isEvent && report.name == 'start-file');
+    if (name == 'end-file' && !begun) return true;
+    if (name == 'end-file') ended = true;
+    reports.add((isEvent: true, name: name, value: data, sourceId: sourceId));
+    return true;
+  }
+}
 
 /// MPV-backed player for platforms where AetherEngine is not the native route.
 class PlayerNative extends PlayerBase implements RunningSubtitlePlayer, NextFilePlayer {
@@ -442,6 +482,10 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer, NextFile
     resetPlaybackProgress(startPosition);
     setSeekable(false);
 
+    _wentOn = false;
+    _opens++;
+    _goesOnTimer?.cancel();
+    _goesOnTimer = null;
     final int? playlistEntryId;
     try {
       // Only the preparation and the load itself roll back. Once mpv has
@@ -503,6 +547,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer, NextFile
     required int? audioTrack,
     required int? subtitleTrack,
     required Map<String, String> subtitleCopies,
+    bool standBy = false,
   }) async {
     // Rebuild the header list via `change-list` items — a plain
     // `setProperty('http-header-fields', joined)` splits on commas inside
@@ -520,7 +565,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer, NextFile
     // player page is being built such a turn took up to 80 ms. Everything goes
     // through [invoke] here, so the messages leave in the order written.
     final trace = PlaybackStartTrace.instance;
-    if (!audioOnly) {
+    if (!audioOnly && !standBy) {
       trace.mark('Öffnen beginnt');
       unawaited(setVisible(true).then((_) => trace.mark('Videofläche eingeblendet')));
     }
@@ -582,7 +627,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer, NextFile
     // claim tracking is needed here (unlike setNext).
     final (uri, _) = await _toPlayableUri(media.uri);
 
-    final loadfileArgs = ['loadfile', uri, 'replace'];
+    final headerOption = headersInLoadfile ? _httpHeaderFieldsLoadfileOption(media.headers ?? const {}) : null;
     final loadfileOptions = <String>[
       ?_externalSubtitlesLoadfileOption(externalSubtitles, subtitleCopies),
       // The audio core also passes the headers file-local. After a gapless
@@ -591,7 +636,7 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer, NextFile
       // change-list above, before this file opens — so the global list alone
       // would open this file with an older track's headers, possibly another
       // server's.
-      if (headersInLoadfile) _httpHeaderFieldsLoadfileOption(media.headers ?? const {}),
+      ?headerOption,
       if (!audioOnly && _headersInLoadfile && start != 'none') 'start=$start',
       // Suppress mpv's own default subtitle selection so it cannot race the
       // server-backed TrackManager decision. File-local, never a property
@@ -625,7 +670,22 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer, NextFile
     // literal `-1` as unparsable options, so nothing opens on that core.
     // Every shipped build bundles the pinned libmpv; a source or AUR build
     // against an older system libmpv is explicitly out of scope.
-    loadfileArgs.addAll(['-1', loadfileOptions.join(',')]);
+    List<String> loadfileWith(List<String> options) => ['loadfile', uri, 'replace', '-1', options.join(',')];
+    final loadfileArgs = loadfileWith(loadfileOptions);
+    // Custom fork: another address of the same account may come with other
+    // headers, and the file from memory needs none.
+    final file = loadfileWith([
+      for (final option in loadfileOptions)
+        if (!identical(option, headerOption)) option,
+    ]).join('\n');
+    if (standBy) return _loadForStandBy(file, loadfileWith([...loadfileOptions, ..._standByOptions]));
+    if (_standBy case final ready?) {
+      final goesOn = play && ready.file == file && !ready.ended && await ready.entryId != null;
+      if (_nativeCoreUnavailable) return null;
+      // Over in the meantime, or gone with the spare.
+      if (goesOn && identical(ready, _standBy) && !ready.ended) return _goOn(ready, loadfileArgs);
+      _standBy = null;
+    }
     if (audioOnly) _expectOpenFileLoad = true;
     // The core can be torn down while the awaits above were suspended; the
     // `command` path makes the same re-check before dispatching.
@@ -636,6 +696,124 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer, NextFile
     if (audioOnly) _prefetchHeaders = media.headers ?? const {};
     final playlistEntryId = loadfileReply?['playlistEntryId'];
     return playlistEntryId is int ? playlistEntryId : null;
+  }
+
+  /// Custom fork: the file [standBy] opened, until [open] goes on with it or
+  /// replaces it.
+  _StandBy? _standBy;
+
+  /// How often [open] was called; a file standing by is for the first.
+  int _opens = 0;
+
+  /// Ends with the file, or when [_goOn] takes it back. Without a cache mpv
+  /// reads no further than it has to, which is what the app holds in memory.
+  static const _standByOptions = ['cache=no', 'start-standby=yes'];
+
+  /// How long the picture of a file that stood ready may take.
+  @visibleForTesting
+  static Duration goesOnWithin = const Duration(seconds: 2);
+
+  /// Custom fork, Android TV: opens [media] up to its first picture, unseen and
+  /// silent, and waits there. An [open] with the same arguments goes on from
+  /// that, any other one replaces it. Returns null when it went out, otherwise
+  /// what was against it.
+  Future<String?> standBy(
+    Media media, {
+    bool startAtKeyframe = false,
+    bool firstPictureAlone = false,
+    int? audioTrack,
+    int? subtitleTrack,
+  }) async {
+    await _ensureInitialized();
+    final opens = _opens;
+    if (_nativeCoreUnavailable || _standBy != null) return 'Player belegt';
+    final refusal = await invoke<String>('standBy');
+    // The page may have opened its file meanwhile.
+    if (refusal != null || _nativeCoreUnavailable || opens != _opens) return refusal ?? 'Player belegt';
+    _headersInLoadfile = true;
+    await _loadReplacement(
+      media,
+      startPosition: media.start ?? Duration.zero,
+      play: true,
+      isLive: false,
+      externalSubtitles: null,
+      startLivePlaylistFromBeginning: false,
+      startAtKeyframe: startAtKeyframe,
+      firstPictureAlone: firstPictureAlone,
+      audioTrack: audioTrack,
+      subtitleTrack: subtitleTrack,
+      subtitleCopies: const {},
+      standBy: true,
+    );
+    return null;
+  }
+
+  Future<int?> _loadForStandBy(String file, List<String> args) async {
+    if (_opens > 0) return null;
+    final entryId = Completer<int?>();
+    final ready = _standBy = _StandBy(file, entryId.future);
+    try {
+      final reply = (await invoke<Map>('command', {'args': args}))?['playlistEntryId'];
+      entryId.complete(reply is int ? reply : null);
+      return reply is int ? reply : null;
+    } catch (_) {
+      entryId.complete(null);
+      if (identical(_standBy, ready)) _standBy = null;
+      rethrow;
+    }
+  }
+
+  /// Whether a file of [standBy] is there, and has not failed.
+  bool get isStandingBy => !(_standBy?.ended ?? true);
+
+  /// Closes the file of [standBy], unless [open] has it already.
+  Future<void> endStandBy() async {
+    if (_standBy == null || _nativeCoreUnavailable) return;
+    _standBy = null;
+    await command(['stop']);
+  }
+
+  /// Whether the running file came from [standBy].
+  bool get wentOnFromStandBy => _wentOn;
+  bool _wentOn = false;
+  Timer? _goesOnTimer;
+
+  /// Lets go of the file that stood ready. What it has reported so far is told
+  /// now, as if it had just been loaded. Should its picture not come, the file
+  /// is opened anew with [loadfileArgs].
+  Future<int?> _goOn(_StandBy ready, List<String> loadfileArgs) async {
+    final entryId = await ready.entryId;
+    PlaybackStartTrace.instance.mark('Datei stand bereit');
+    _standBy = null;
+    _wentOn = true;
+    for (final report in ready.reports) {
+      final source = report.sourceId;
+      if (source != null && source != entryId) continue;
+      if (report.isEvent) {
+        super.handlePlayerEvent(report.name, report.value as Map?);
+      } else {
+        super.handlePropertyChange(report.name, report.value, sourceId: source);
+      }
+    }
+    _goesOnTimer = Timer(goesOnWithin, () {
+      if (_nativeCoreUnavailable) return;
+      appLogger.w('The file that stood ready does not go on, opened anew');
+      _wentOn = false;
+      unawaited(
+        invoke<void>('command', {
+          'args': loadfileArgs,
+        }).catchError((Object e) => appLogger.w('File not opened anew', error: e)),
+      );
+    });
+    void send(String name, String value) => unawaited(
+      invoke<void>('setProperty', {
+        'name': name,
+        'value': value,
+      }).catchError((Object e) => appLogger.w('MPV: $name not applied', error: e)),
+    );
+    send('cache', 'auto');
+    send('start-standby', 'no');
+    return entryId;
   }
 
   @override
@@ -829,12 +1007,18 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer, NextFile
       appLogger.d('MPV-audio: playlist-pos=$value (armed=$_hasArmedNext)');
       return;
     }
+    _standBy?.property(name, value, sourceId);
     super.handlePropertyChange(name, value, sourceId: sourceId);
   }
 
   @override
   void handlePlayerEvent(String name, Map? data) {
     if (audioOnly && name == 'file-loaded') _handleAudioFileLoaded();
+    if (_standBy?.event(name, data) ?? false) return;
+    if (_goesOnTimer != null && const {'playback-restart', 'picture-shown', 'end-file'}.contains(name)) {
+      _goesOnTimer?.cancel();
+      _goesOnTimer = null;
+    }
     super.handlePlayerEvent(name, data);
   }
 
@@ -873,6 +1057,8 @@ class PlayerNative extends PlayerBase implements RunningSubtitlePlayer, NextFile
     final existing = _disposeFuture;
     if (existing != null) return existing;
     _disposing = true;
+    _standBy = null;
+    _goesOnTimer?.cancel();
     final disposal = _disposeNative(preserveDisplayMode: preserveDisplayMode);
     _disposeFuture = disposal;
     return disposal;

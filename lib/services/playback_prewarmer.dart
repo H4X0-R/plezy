@@ -8,10 +8,12 @@ import 'package:provider/provider.dart';
 import '../media/ids.dart';
 import '../media/media_item.dart';
 import '../media/media_kind.dart';
+import '../media/media_server_user_profile.dart';
 import '../media/media_source_info.dart';
 import '../models/plex/plex_video_playback_data.dart';
 import '../models/shader_preset.dart';
 import '../models/transcode_quality_preset.dart';
+import '../providers/account_preferences_controller.dart';
 import '../providers/download_provider.dart';
 import '../providers/offline_mode_provider.dart';
 import '../providers/shader_provider.dart';
@@ -31,6 +33,8 @@ import 'home_trailer.dart';
 import 'media_file_warmer.dart';
 import 'playback_coordinator.dart';
 import 'playback_start_trace.dart';
+import 'playback_subtitle_resolver.dart';
+import 'playback_track_preview.dart';
 import 'plex_client.dart';
 import 'scoped_player_prefs.dart';
 import 'settings_service.dart';
@@ -73,7 +77,7 @@ class PlaybackPrewarmer {
   static Duration get _answerLasts => Duration(minutes: _onTv ? 4 : 2);
 
   /// Item → when the server last told of it, and by which client.
-  final Map<String, ({DateTime at, PlexClient client})> _answers = {};
+  final Map<String, ({DateTime at, PlexClient client, PlexVideoPlaybackData? data})> _answers = {};
 
   /// What was read, for the player.
   late final StartCacheWorker cache = _createCache();
@@ -141,6 +145,7 @@ class PlaybackPrewarmer {
     // The card with the focus is on a page this one has covered.
     if (!identical(_resting?.owner, owner)) _stopResting();
     final targets = _targets(context, items);
+    _want(owner, _likeliest(targets));
     final running = _job;
     // The card's film is being read when its page opens: it goes on, for the
     // page.
@@ -212,7 +217,78 @@ class PlaybackPrewarmer {
   /// right after; an [item] that is already warm interrupts nothing.
   void prioritize(BuildContext context, {required Object owner, required MediaItem item}) {
     final target = _targets(context, [item]).firstOrNull;
-    if (target != null) unawaited(_prioritize(owner, target));
+    if (target == null) return;
+    _want(owner, target);
+    unawaited(_prioritize(owner, target));
+  }
+
+  /// The title that is going to be played if any is, by the page showing it.
+  ({Object owner, _PrewarmTarget target})? _wanted;
+
+  /// The item last in focus, or played.
+  String? _lastWanted;
+
+  /// Of a list the one last in focus, or else the first. Its place to go on
+  /// from may have changed.
+  _PrewarmTarget? _likeliest(List<_PrewarmTarget> targets) =>
+      targets.where((target) => target.item.globalKey == _lastWanted).firstOrNull ?? targets.firstOrNull;
+
+  void _want(Object owner, _PrewarmTarget? target) {
+    _lastWanted = target?.item.globalKey ?? _lastWanted;
+    final last = _wanted;
+    if (target == null || !(last?.target.covers(target) ?? false)) _endStandBy();
+    _wanted = target == null ? null : (owner: owner, target: target);
+  }
+
+  void _endStandBy() {
+    _wanted = null;
+    if (SparePlayer.onTv) unawaited(SparePlayer.instance.endStandBy());
+  }
+
+  /// [target] can be played from memory. If it is the one in focus, the spare
+  /// player of a TV opens it up to its first picture.
+  void _standBy(_PrewarmTarget target) {
+    final wanted = _wanted?.target;
+    if (!SparePlayer.onTv || wanted == null || target.isTrailer || !wanted.covers(target)) return;
+    unawaited(
+      SparePlayer.instance.standBy(
+        '${wanted.item.globalKey}@${wanted.position.inMilliseconds}',
+        () => _standByFileOf(wanted),
+      ),
+    );
+  }
+
+  /// What the page is going to open [target] with.
+  Future<StandByFile?> _standByFileOf(_PrewarmTarget target) async {
+    // Two 4K decoders at a time are too much for a stick.
+    await _warmUpsEnd().timeout(const Duration(seconds: 5), onTimeout: () => const []);
+    final answer = _answers[target.item.globalKey];
+    final data = answer?.data;
+    final source = Uri.tryParse(data?.videoUrl ?? '');
+    final info = data?.mediaInfo;
+    if (answer == null || source == null || info == null || info.partTimeline != null) return null;
+    final address = await cache.addressFor(source);
+    if (address == null) return null;
+    final subtitle = PlaybackSubtitleResolver.resolve(
+      metadata: target.item,
+      mediaInfo: info,
+      sidecars: [
+        for (final row in info.subtitleTracks)
+          if (row.isExternal) ?answer.client.externalSubtitleSidecar(row),
+      ],
+      profileSettings: target.profile,
+      isTranscoding: false,
+    );
+    return (
+      address: address,
+      headers: answer.client.streamHeaders,
+      start: target.position,
+      audioTrack: expectedAudioTrackNumber(target.item, info, profile: target.profile),
+      subtitleTrack: subtitle.primarySidecar != null
+          ? null
+          : expectedSubtitleTrackNumber(info, subtitle.primarySourceStreamId),
+      video: info.displayCriteria,
+    );
   }
 
   /// The menu of [item] is open, and offers to play it from the beginning. So
@@ -230,7 +306,8 @@ class PlaybackPrewarmer {
     if (stops != _stops) return;
     if (_isWarm(target, version)) {
       cache.keep(_warmed[_keyOf(target, version)]!.held);
-      return _refreshAnswer(target, version);
+      await _refreshAnswer(target, version);
+      return _standBy(target);
     }
     final itemKey = target.item.globalKey;
     final running = _job;
@@ -263,6 +340,7 @@ class PlaybackPrewarmer {
     _resting = null;
     if (item == null || (item.kind != MediaKind.movie && item.kind != MediaKind.episode)) return;
     if (owner == null && !_onTv) return;
+    if (_wanted case final wanted? when wanted.target.item.globalKey != item.globalKey) _endStandBy();
     _resting = (
       owner: owner ?? from!,
       timer: Timer(rest, () {
@@ -371,6 +449,7 @@ class PlaybackPrewarmer {
     final last = _pictureAt;
     // Not beside a playing video, whose decoder it could take away.
     if (!_onTv || _pictureWarming != null || PlaybackCoordinator.instance.hasVideoSession) return;
+    if (SparePlayer.instance.isStandingBy) return;
     if (last != null && DateTime.now().difference(last) < _pictureLasts) return;
     final videos = _videosStarted;
     _pictureWarming = () async {
@@ -401,11 +480,10 @@ class PlaybackPrewarmer {
   /// to do without it.
   /// The same goes for its decoder.
   Future<void> untilPlayerLoaded() async {
-    await Future.wait([
-      ?_playerWarming,
-      ?_pictureWarming,
-    ]).timeout(const Duration(milliseconds: 1500), onTimeout: () => const []);
+    await _warmUpsEnd().timeout(const Duration(milliseconds: 1500), onTimeout: () => const []);
   }
+
+  Future<void> _warmUpsEnd() => Future.wait([?_playerWarming, ?_pictureWarming]);
 
   /// How long loading the player ahead took; null while it has not happened.
   String? get playerWarmUp {
@@ -431,6 +509,7 @@ class PlaybackPrewarmer {
   void cancel(Object owner) {
     _stops++;
     focusLeft(owner);
+    if (identical(_wanted?.owner, owner)) _endStandBy();
     if (identical(_job?.owner, owner)) cancelAll();
   }
 
@@ -454,6 +533,9 @@ class PlaybackPrewarmer {
   /// that is open already; everything else ends.
   void videoStarts([MediaItem? item]) {
     _videosStarted++;
+    SparePlayer.instance.videoComes();
+    _wanted = null;
+    _lastWanted = item?.globalKey ?? _lastWanted;
     CoverScores.instance.videoStarts();
     FoundBackgrounds.instance.videoStarts();
     if (_pictureWarming != null) unawaited(_pictureChannel.invokeMethod<void>('stop').catchError((_) {}));
@@ -499,6 +581,7 @@ class PlaybackPrewarmer {
     }
     final onWifi = context.read<OfflineModeProvider?>()?.hasWifiOrEthernet ?? false;
     final downloads = context.read<DownloadProvider?>();
+    final profile = context.read<AccountPreferencesController?>()?.activePreferences;
     final targets = <_PrewarmTarget>[];
     for (final item in items) {
       if (!trailers && item.kind != MediaKind.movie && item.kind != MediaKind.episode) continue;
@@ -530,6 +613,7 @@ class PlaybackPrewarmer {
           preset: _presetFor(context, item),
           isTrailer: trailers,
           fromOutside: onWifi,
+          profile: profile,
         ),
       );
     }
@@ -593,7 +677,7 @@ class PlaybackPrewarmer {
     final _PrewarmTarget(:client, :item, :position) = target;
     final last = _answers[item.globalKey];
     if (last != null && DateTime.now().difference(last.at) < _answerLasts) return;
-    _answers[item.globalKey] = (at: DateTime.now(), client: client);
+    _answers[item.globalKey] = (at: DateTime.now(), client: client, data: last?.data);
     try {
       final data = await client.getVideoPlaybackData(
         item.id,
@@ -603,6 +687,7 @@ class PlaybackPrewarmer {
         position: position > Duration.zero ? position : null,
         forceRefresh: true,
       );
+      _answers[item.globalKey] = (at: DateTime.now(), client: client, data: data);
       await _fetchSubtitles(client, data);
     } catch (e) {
       if (last == null) {
@@ -639,7 +724,8 @@ class PlaybackPrewarmer {
 
   /// Lets [by] pass since the server was asked.
   @visibleForTesting
-  void debugAgeAnswers(Duration by) => _answers.updateAll((_, last) => (at: last.at.subtract(by), client: last.client));
+  void debugAgeAnswers(Duration by) =>
+      _answers.updateAll((_, last) => (at: last.at.subtract(by), client: last.client, data: last.data));
 
   static String _keyOf(_PrewarmTarget target, ResolvedMediaVersionPreference? version) =>
       '${target.item.globalKey}:${version?.index ?? 0}:${version?.sourceId}';
@@ -679,6 +765,7 @@ class PlaybackPrewarmer {
         cache.keep(held);
         if (!target.keepServerAnswer) await _refreshAnswer(target, version);
         if (target.keepServerAnswer) client.acceptOlderPlaybackData(item.id, _followsWithin);
+        _standBy(target);
         return true;
       }
       record = _PrewarmRecord(position, page: _pageOf(job.owner));
@@ -723,7 +810,7 @@ class PlaybackPrewarmer {
         }
         uri = address;
       }
-      _answers[item.globalKey] = (at: DateTime.now(), client: client);
+      _answers[item.globalKey] = (at: DateTime.now(), client: client, data: data);
       // Beside the film: the server may have to work on them for a while.
       unawaited(_fetchSubtitles(client, data));
 
@@ -791,6 +878,7 @@ class PlaybackPrewarmer {
         'Prewarmed item ${item.id}: ${outcome.progress.bytes ~/ (1024 * 1024)} MB in ${clock.elapsedMilliseconds} ms '
         '(resume position: ${outcome.progress.hasResume})',
       );
+      _standBy(target);
       return true;
     } catch (e, stackTrace) {
       finish(stopped() ? 'abgebrochen' : 'fehlgeschlagen');
@@ -816,6 +904,7 @@ class _PrewarmTarget {
     this.keepServerAnswer = false,
     this.isTrailer = false,
     this.fromOutside = false,
+    this.profile,
   });
 
   final PlexClient client;
@@ -833,6 +922,9 @@ class _PrewarmTarget {
   /// Also when the server is not in the home network: on Wi-Fi or a cable,
   /// never on mobile data.
   final bool fromOutside;
+
+  /// Chooses the tracks, as it does for the player.
+  final MediaServerUserProfile? profile;
 
   /// The player has started with it, and it is read on for that.
   bool isHandedOver = false;
@@ -860,6 +952,7 @@ class _PrewarmTarget {
     keepServerAnswer: keepServerAnswer,
     isTrailer: isTrailer,
     fromOutside: fromOutside,
+    profile: profile,
   );
 
   _PrewarmTarget fromTheBeginning() => _PrewarmTarget(
@@ -870,6 +963,7 @@ class _PrewarmTarget {
     version: version,
     keepServerAnswer: keepServerAnswer,
     fromOutside: fromOutside,
+    profile: profile,
   );
 
   _PrewarmTarget following(ResolvedMediaVersionPreference version, {required bool keepServerAnswer}) => _PrewarmTarget(
@@ -880,6 +974,7 @@ class _PrewarmTarget {
     version: version,
     keepServerAnswer: keepServerAnswer,
     fromOutside: fromOutside,
+    profile: profile,
   );
 }
 

@@ -173,6 +173,12 @@ class _FireTvSettingsScreenState extends State<FireTvSettingsScreen> with Widget
           title: 'Videostart',
           children: [
             SettingSwitchTile(
+              pref: SettingsService.filmStandsBy,
+              icon: Symbols.bolt_rounded,
+              title: 'Film vorab bereithalten',
+              subtitle: 'Der markierte Film ist schon geöffnet und läuft beim Drücken sofort los.',
+            ),
+            SettingSwitchTile(
               pref: SettingsService.pictureBeforeSound,
               icon: Symbols.speed_rounded,
               title: 'Bild zuerst, Ton dazu',

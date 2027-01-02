@@ -307,6 +307,14 @@ class MpvPlayerCore private constructor(
     )
 
     /**
+     * Custom fork: memory left before a file is opened to stand by. The pictures
+     * of a 4K HDR film take a good 200 MB of it.
+     */
+    private const val STANDBY_MIN_FREE_MB = 400L
+
+    private const val STANDBY_RELEASE_TIMEOUT_MS = 800L
+
+    /**
      * Custom fork: how mpv says that the first picture is out. With
      * `video-latency-hacks` only the second line comes, otherwise both in
      * this order.
@@ -2240,6 +2248,72 @@ class MpvPlayerCore private constructor(
     attachedOsdGeneration = osdGeneration
   }
 
+  /** Custom fork: a file was let go before the picture had a place on screen. */
+  @Volatile private var standbyReleaseWaits: Boolean = false
+
+  /**
+   * Custom fork: gives a core made ahead of its video the placeholder to decode
+   * to, so a file can be opened up to its first picture (`start-standby`, see
+   * custom/mpv-tv) while the views stay out of sight. [setVisible] moves the
+   * running decoder to the screen. [onResult] gets null, or what is against it.
+   */
+  internal fun prepareStandby(onResult: (String?) -> Unit) {
+    if (!isInitialized || disposing || !startsHidden) return onResult("Player in Gebrauch")
+    if (!usesMediaCodecVo || activeGpuVoTarget != null) return onResult("keine direkte Ausgabe")
+    val memory = ActivityManager.MemoryInfo()
+    (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.getMemoryInfo(memory)
+    val freeMB = memory.availMem / (1024 * 1024)
+    if (memory.lowMemory || freeMB < STANDBY_MIN_FREE_MB) return onResult("nur $freeMB MB frei")
+    displayHdrSupported = DoviBridge.displaySupportsHdr(context)
+    displayDvSupported = DoviBridge.displaySupportsDolbyVision(context)
+    submitMpvOperation<String?>(writeOperations, "standby surface", { outcome ->
+      outcome.exceptionOrNull()?.let { Log.w(TAG, "No surface to stand by on", it) }
+      onResult(outcome.getOrElse { "keine Ausgabe" })
+    }) {
+      videoOutputMutex.withLock {
+        val p = player
+        val target = placeholderSurface?.takeIf { it.isValid }
+        when {
+          // The page has the views already.
+          p == null || !startsHidden -> "Player in Gebrauch"
+          hasAttachedSurface -> null
+          target == null -> "keine Ausgabe"
+          else -> {
+            attachSurfaces(p, target, null)
+            attachedSurface = target
+            attachedOsdSurface = null
+            hasAttachedSurface = true
+            attachedToPlaceholder = true
+            videoOutputRestoring = true
+            null
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Custom fork: lets the file of [prepareStandby] go on once its picture is
+   * going to be seen: it would otherwise be shown to the placeholder.
+   */
+  private fun releaseStandby(onComplete: ((Result<Unit>) -> Unit)?) {
+    submitMpvOperation<Unit>(writeOperations, "standby release", { onComplete?.invoke(it) }) {
+      val ready = hasReadyVideoOutput()
+      standbyReleaseWaits = !ready
+      if (ready) writeProperty("start-standby", "no")
+    }
+    scope.launch {
+      delay(STANDBY_RELEASE_TIMEOUT_MS)
+      if (!standbyReleaseWaits || disposing) return@launch
+      launchMpvWrite("late standby release") {
+        if (standbyReleaseWaits) {
+          standbyReleaseWaits = false
+          writeProperty("start-standby", "no")
+        }
+      }
+    }
+  }
+
   private fun refreshVideoOutput(reason: String) {
     if (audioOnly || disposing || videoOutputFailure != null) return
 
@@ -2307,6 +2381,10 @@ class MpvPlayerCore private constructor(
           }
           applyVideoRectLayout(force = needsAttach)
           videoOutputRestoring = false
+          if (standbyReleaseWaits) {
+            standbyReleaseWaits = false
+            p.setProperty("start-standby", "no")
+          }
           applyDeferredResumeIfNeeded(p, reason)
           if (wasPausedForSurfaceLoss) {
             pausedForSurfaceLoss = false
@@ -2886,6 +2964,11 @@ class MpvPlayerCore private constructor(
 
     if (name == "picture-watch") {
       watchForPicture(onComplete)
+      return
+    }
+
+    if (name == "start-standby" && value == "no") {
+      releaseStandby(onComplete)
       return
     }
 

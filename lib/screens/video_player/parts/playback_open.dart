@@ -1163,6 +1163,20 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       );
     }
 
+    // Custom fork: the film may have stood ready on the spare player.
+    final sinceOpen = Stopwatch()..start();
+    void noteStandBy() {
+      if (!SparePlayer.onTv || player is! PlayerNative) return;
+      final used = player.wentOnFromStandBy;
+      trace.noteOf(run, 'Film stand bereit', SparePlayer.instance.standByNote(used: used));
+      if (!used) return;
+      unawaited(
+        outcome.firstFrame.then((shown) {
+          if (!outcome.isAborted) SparePlayer.instance.reportStandBy(shown ? sinceOpen.elapsed : null);
+        }),
+      );
+    }
+
     // Custom fork: the coarse seek is for the start only. Registered before the
     // open, so it runs ahead of everything else waiting for the first frame.
     if (startAtKeyframe && player is PlayerNative) {
@@ -1190,6 +1204,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
 
     try {
       await openMedia(shouldPlay: play, externalSubtitles: externalSubtitlesAtOpen);
+      noteStandBy();
       onOpened?.call();
       onMediaAvailabilityChanged?.call(true);
     } catch (_) {

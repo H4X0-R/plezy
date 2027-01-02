@@ -924,6 +924,10 @@ class SettingsService extends BaseSharedPreferencesService {
   /// is open, and the sound joins it (`soundOpening`).
   static const pictureBeforeSound = BoolPref('picture_before_sound', defaultValue: true);
 
+  /// Custom fork, TV only: the film in focus is open up to its first picture
+  /// before Play is pressed (`SparePlayer.standBy`).
+  static const filmStandsBy = BoolPref('film_stands_by', defaultValue: true);
+
   /// mpv `audio-device` name last picked in the player's Audio Output menu;
   /// `auto` leaves the choice to mpv. Applied to each new mpv core only while
   /// that core lists the device (see `applyPreferredAudioDevice`). Names are

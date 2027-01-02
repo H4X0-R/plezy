@@ -3,8 +3,10 @@ import 'dart:io';
 import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:path_provider/path_provider.dart';
 
+import '../media/media_display_criteria.dart';
 import '../models/shader_preset.dart';
 import '../mpv/font_loader.dart';
 import '../mpv/mpv.dart';
@@ -18,6 +20,18 @@ import 'playback_start_trace.dart';
 import 'player_presets.dart';
 import 'settings_service.dart';
 import 'shader_service.dart';
+import 'sound_opening.dart';
+
+/// Custom fork, Android TV: a file the spare player is to open ahead, with what
+/// the player page is going to open it with.
+typedef StandByFile = ({
+  Uri address,
+  Map<String, String> headers,
+  Duration start,
+  int? audioTrack,
+  int? subtitleTrack,
+  MediaDisplayCriteria? video,
+});
 
 typedef _TvCore = ({bool hardwareDecoding, String logLevel, double subtitleScale});
 
@@ -31,6 +45,9 @@ typedef _TvCore = ({bool hardwareDecoding, String logLevel, double subtitleScale
 /// compiled code and the hardware decoder on top. The spare player has the
 /// first behind it, and [rehearse] the second: it shows the start of a film
 /// once, unseen and without sound, from what was read ahead.
+///
+/// On a TV it goes further with [standBy]: the film likely to be played next is
+/// open up to its first picture, and only has to be let go.
 ///
 /// The player page asks [take] for it and otherwise makes its own. Once a
 /// spare has failed, on a TV two in a row, there are no more until the app
@@ -95,7 +112,10 @@ class SparePlayer {
   /// Whether a spare can play unseen.
   static bool get rehearses => !kIsWeb && Platform.isWindows;
 
-  static bool get onTv => !kIsWeb && Platform.isAndroid && PlatformDetector.isTV();
+  static bool get onTv => debugOnTv ?? (!kIsWeb && Platform.isAndroid && PlatformDetector.isTV());
+
+  @visibleForTesting
+  static bool? debugOnTv;
 
   /// Has a spare ready soon, unless there is one or a video is open. [size] is
   /// the app's window in physical pixels, which the picture will fill.
@@ -275,6 +295,168 @@ class SparePlayer {
 
   bool _isGone(Player player) => !identical(_player, player);
 
+  /// What [standBy] is there for, and whether it got there; for [standByNote].
+  String? _standsFor;
+  String? _refusal;
+  DateTime? _standsSince;
+  Duration? _standsAfter;
+  int _standByWish = 0;
+  bool _standByOpens = false;
+  bool _videoComes = false;
+  Timer? _standByTimer;
+  AppLifecycleListener? _lifecycle;
+
+  /// Starts from standing by that took long or came to nothing, in a row.
+  int _badStandBys = 0;
+
+  /// Nobody is waiting for it any more by then, and it holds memory.
+  static const _standByLasts = Duration(minutes: 10);
+  static const _standByPatience = Duration(seconds: 6);
+
+  /// A start from there that takes longer was not worth it.
+  static const _standByWorth = Duration(milliseconds: 1200);
+
+  /// Why no file stands by on this TV, null when one may.
+  String? _standByObstacle() {
+    final settings = SettingsService.instanceOrNull;
+    if (settings == null || _givenUp) return 'kein Player auf Vorrat';
+    if (!settings.read(SettingsService.filmStandsBy)) return 'ausgeschaltet';
+    if (_badStandBys >= 2) return 'zweimal langsam';
+    // These have the page open the file paused.
+    if (settings.read(SettingsService.matchContentFrameRate) || settings.read(SettingsService.matchContentResolution)) {
+      return 'Bildrate wird angepasst';
+    }
+    // Written by the page, once the file would be open.
+    if (SettingsService.parseMpvConfigText(settings.read(SettingsService.mpvConfigText)).isNotEmpty) {
+      return 'eigene mpv-Einstellungen';
+    }
+    return PlaybackCoordinator.instance.hasVideoSession ? 'Video läuft' : null;
+  }
+
+  /// Has the spare open what [file] says, up to the first picture, unseen and
+  /// silent. [key] names it: the same one again changes nothing.
+  Future<void> standBy(String key, Future<StandByFile?> Function() file) async {
+    if (!onTv || _videoComes) return;
+    if (_standsFor == key && isStandingBy) return;
+    unawaited(endStandBy());
+    final wish = ++_standByWish;
+    _standsFor = key;
+    _refusal = _standByObstacle();
+    if (_refusal != null) return;
+    _refusal = 'noch nicht so weit';
+    bool stale() => wish != _standByWish;
+    _standByOpens = true;
+    try {
+      final ready = _ready;
+      if (ready == null || !await ready.future || stale()) return;
+      final wanted = await file();
+      final player = _player;
+      if (wanted == null || stale() || player is! PlayerNative || player.disposed) return;
+      final sound = soundOpening(
+        pictureFirst: SettingsService.instance.read(SettingsService.pictureBeforeSound),
+        video: wanted.video,
+      );
+      // As the page does for this file.
+      player
+        ..preset(soundOpeningOption, sound)
+        ..preset('content-color-transfer', wanted.video?.transfer ?? 'unknown');
+      _lifecycle ??= AppLifecycleListener(onHide: () => unawaited(endStandBy()));
+      final clock = Stopwatch()..start();
+      final refusal = await player.standBy(
+        Media(wanted.address.toString(), start: wanted.start, headers: wanted.headers),
+        startAtKeyframe: wanted.start > Duration.zero,
+        firstPictureAlone: firstPictureGoesAlone(sound),
+        audioTrack: wanted.audioTrack,
+        subtitleTrack: wanted.subtitleTrack,
+      );
+      // Taken with the file by then, or wanted no more.
+      if (_isGone(player)) return;
+      if (stale()) return await player.endStandBy();
+      if (refusal != null) {
+        _refusal = refusal;
+        return;
+      }
+      _standByTimer = Timer(_standByLasts, () => unawaited(endStandBy()));
+      while (await player.getProperty('start-standby-ready') != 'yes') {
+        if (_isGone(player) || stale()) return;
+        if (!player.isStandingBy || clock.elapsed > _standByPatience) return await _noStandBy(player, 'kein Bild');
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      final took = clock.elapsed;
+      // Only there the decoder moves to the screen as it is.
+      final output = await player.getProperty('current-vo');
+      final decoder = await player.getProperty('hwdec-current');
+      if (_isGone(player) || stale()) return;
+      if (output != 'mediacodec' || decoder != 'mediacodec') {
+        return await _noStandBy(player, 'Ausgabe $output, Decoder $decoder');
+      }
+      _standsSince = DateTime.now();
+      _standsAfter = took;
+      _refusal = null;
+    } catch (e, stackTrace) {
+      appLogger.w('No file stands by', error: e, stackTrace: stackTrace);
+      if (!stale()) _refusal = 'Fehler';
+    } finally {
+      if (!stale()) _standByOpens = false;
+    }
+  }
+
+  /// Whether a file is open, or being opened, to stand by.
+  bool get isStandingBy {
+    final player = _player;
+    return _standByOpens || (player is PlayerNative && player.isStandingBy);
+  }
+
+  Future<void> _noStandBy(PlayerNative player, String reason) async {
+    _standByTimer?.cancel();
+    _refusal = reason;
+    await player.endStandBy();
+  }
+
+  /// The file standing by is not wanted any more.
+  Future<void> endStandBy() async {
+    if (_videoComes) return;
+    _standByWish++;
+    _standByOpens = false;
+    _standByTimer?.cancel();
+    _standsFor = _refusal = null;
+    _standsSince = null;
+    _standsAfter = null;
+    final player = _player;
+    if (player is! PlayerNative) return;
+    try {
+      await player.endStandBy();
+    } catch (e) {
+      appLogger.d('File standing by not closed', error: e);
+    }
+  }
+
+  /// A video is about to open and will [take] the spare: what stands by stays
+  /// for it, while the pages behind it put their things away.
+  void videoComes() {
+    if (!onTv) return;
+    _videoComes = true;
+    _standByTimer?.cancel();
+    _standByTimer = Timer(const Duration(seconds: 8), () {
+      _videoComes = false;
+      unawaited(endStandBy());
+    });
+  }
+
+  /// Whether the file of a start stood by, for the start times.
+  String standByNote({required bool used}) {
+    final since = _standsSince;
+    if (used) {
+      if (since == null) return 'ja, aber ohne fertiges Bild';
+      return 'ja, seit ${DateTime.now().difference(since).inSeconds} s, Bild nach ${_standsAfter?.inMilliseconds} ms';
+    }
+    if (_standsFor == null) return 'nein';
+    return 'nein, ${_refusal ?? 'andere Datei oder Spur'}';
+  }
+
+  /// A start from standing by had its picture after [took], or none.
+  void reportStandBy(Duration? took) => took != null && took <= _standByWorth ? _badStandBys = 0 : _badStandBys++;
+
   /// Hands the spare over, or null when there is none in working order. The
   /// caller owns it from then on.
   Future<Player?> take() async {
@@ -286,6 +468,9 @@ class SparePlayer {
     _player = null;
     _ready = null;
     _ticker?.cancel();
+    _standByTimer?.cancel();
+    _standByWish++;
+    _standByOpens = _videoComes = false;
     if (player == null) {
       waiting?.cancel();
       if (ready != null && !ready.isCompleted) ready.complete(false);

@@ -95,6 +95,17 @@ Zwei neue Optionen, beide aus, solange die App sie nicht einschaltet
 Geprüft unter Linux mit ASAN: gut 40 Starts mit zufälligem Spurwechsel, Spulen, Pause
 und Dateiwechsel mittendrin. Nicht mit TSAN geprüft, das lief auf dem Rechner nicht.
 
+## Was `start-bereit.patch` macht
+
+Neue Option `start-standby=yes` (aus, gilt nur für die Datei, mit der sie kommt):
+mpv öffnet die Datei, decodiert das erste Bild und wartet damit, ohne es zu zeigen und
+ohne den Tonausgang zu öffnen. `start-standby=no` lässt sie los. `start-standby-ready`
+sagt, ob das Bild da ist. Im mpv-Protokoll: „standing by with the first picture“.
+
+Geprüft unter Linux: gut 100 Starts, auch sofort losgelassen oder verworfen, 28 davon
+mit ASAN; vom Loslassen bis zum Bild rund 10 ms. Der Wechsel der Bildfläche dabei ist
+nur am Gerät prüfbar.
+
 Der PC hat `untertitel-wechsel`, `ton-wechsel` und `folge-voraus`, siehe `../mpv-windows/LIESMICH.md`.
 
 ## Neu bauen (bei neuem mpv-build-Stand)
@@ -104,8 +115,8 @@ Unter Linux mit NDK r29:
 1. mpv-build auf dem Commit aus `mpv-build.lock.json` holen,
    `platforms/android/download.sh` ausführen.
 2. In `platforms/android/deps/mpv`: `patch -p1 < bild-vor-ton.patch`,
-   dann `untertitel-wechsel.patch`, `ton-wechsel.patch`, `folge-voraus.patch` und
-   `start-schneller.patch` genauso.
+   dann `untertitel-wechsel.patch`, `ton-wechsel.patch`, `folge-voraus.patch`,
+   `start-schneller.patch` und `start-bereit.patch` genauso.
 3. `platforms/android/build.sh --arch armv7l mpv` und `--arch arm64 mpv`
    (ohne `-n` mit allen Abhängigkeiten).
 4. `llvm-strip --strip-unneeded` auf `prefix/<abi>/lib/libmpv.so`, Ergebnis nach
