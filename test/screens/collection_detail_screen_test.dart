@@ -353,6 +353,19 @@ void main() {
     }
     expect(on('Play'), isTrue);
 
+    // Further down neither the arrow nor the title stays.
+    expect(tester.getTopLeft(find.byType(AppBarBackButton)).dy, 0);
+    expect(find.text('Sinners'), findsOneWidget);
+    await open(wide * 4);
+    for (var i = 0; i < 5; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+    }
+    expect(tester.getBottomLeft(find.byType(AppBarBackButton)).dy, lessThan(0));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byType(AppBarBackButton)).dy, 0);
+
     // Refreshing leaves the focus where it is.
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);

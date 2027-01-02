@@ -430,6 +430,13 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   /// far from aligned, so the framework did not find the arrow.
   void _focusActions() => actionBarKey.currentState?.requestFocusOnFirst();
 
+  void _focusBack() {
+    _backFocusNode.requestFocus();
+    if (scrollController.hasClients) {
+      unawaited(scrollController.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut));
+    }
+  }
+
   void _focusSummaryOr(VoidCallback other) {
     if (_collection.summary?.isNotEmpty ?? false) {
       _summaryFocusNode.requestFocus();
@@ -617,7 +624,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
               maxLines: 3,
               style: theme.textTheme.bodyMedium?.copyWith(color: tk.textMuted, fontSize: isTv ? 18 : null),
               focusNode: _summaryFocusNode,
-              onNavigateUp: _backFocusNode.requestFocus,
+              onNavigateUp: _focusBack,
               onNavigateDown: _focusActions,
               onNavigateLeft: () {},
               onNavigateRight: () {},
@@ -636,7 +643,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       spacing: 4,
       actions: getAppBarActions(),
       onNavigateDown: navigateToGrid,
-      onNavigateUp: () => _focusSummaryOr(_backFocusNode.requestFocus),
+      onNavigateUp: () => _focusSummaryOr(_focusBack),
       onBack: () => Navigator.pop(context),
     );
 
@@ -763,6 +770,33 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
   List<Widget> _buildChrome(BuildContext context) {
     final theme = Theme.of(context);
     final statusBar = MediaQuery.paddingOf(context).top;
+    final back = DesktopAppBarHelper.buildAdjustedLeading(
+      AppBarBackButton(
+        style: BackButtonStyle.circular,
+        onPressed: () => Navigator.pop(context),
+        focusNode: _backFocusNode,
+        onNavigateDown: () => _focusSummaryOr(_focusActions),
+      ),
+      context: context,
+    )!;
+    // Custom fork: on a TV the arrow scrolls away with the header and no title
+    // takes its place, as on the page of a show.
+    if (PlatformDetector.isTV()) {
+      return [
+        Positioned(
+          top: 0,
+          left: 0,
+          child: AnimatedBuilder(
+            animation: scrollController,
+            builder: (context, child) => Transform.translate(
+              offset: Offset(0, scrollController.hasClients ? -scrollController.offset : 0),
+              child: child,
+            ),
+            child: back,
+          ),
+        ),
+      ];
+    }
     return [
       Positioned(
         top: 0,
@@ -795,19 +829,7 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
           ),
         ),
       ),
-      Positioned(
-        top: 0,
-        left: 0,
-        child: DesktopAppBarHelper.buildAdjustedLeading(
-          AppBarBackButton(
-            style: BackButtonStyle.circular,
-            onPressed: () => Navigator.pop(context),
-            focusNode: _backFocusNode,
-            onNavigateDown: () => _focusSummaryOr(_focusActions),
-          ),
-          context: context,
-        )!,
-      ),
+      Positioned(top: 0, left: 0, child: back),
     ];
   }
 

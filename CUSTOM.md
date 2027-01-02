@@ -138,7 +138,7 @@ Staffel, auf der man stehen bleibt. OK oder runter geht zu den Folgen, langes OK
   vom letzten Knopf oben (Sortierung) oder vom letzten Titel.
 - **Sammlungen am Fernseher** haben so viele Cover nebeneinander wie die
   Mediathek (`widthForColumnCount`) und die schmalen Ränder der Startseite
-  (`gridHorizontalInset`).
+  (`gridHorizontalInset`). Pfeil und Titel bleiben beim Scrollen nicht stehen.
 - **Tasten bei stillem Bild:** `InputModeTracker` fordert nach jeder Taste ein
   neues Bild an. Viele Sprünge laufen in `addPostFrameCallback`, und das allein
   löst keins aus; die Taste wirkte dann erst bei der nächsten.
