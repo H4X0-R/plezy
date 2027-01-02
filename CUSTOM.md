@@ -247,13 +247,15 @@ Nur `tv` enthält aus `android/app/src/tv/`:
 
 Steht das Bild 10 Minuten still, legt Toms Fernseher (Philips) sein Logo darüber
 und lässt es dort, egal was man am Stick drückt. Abschalten lässt es sich nicht.
-Bekommt er vorher „Einschalten“, beginnen die 10 Minuten neu, ohne dass man etwas
-sieht. Über HDMI darf eine App das nicht senden, deshalb geht es übers Heimnetz:
+„Einschalten“ übers Heimnetz weckt ihn, setzt die 10 Minuten aber nicht zurück, auch
+keine andere Taste (Tom hat `PowerOn`, `GreenColour` und Lautstärke getestet). Also
+kommt das Signal genau dann, wenn das Logo fällig ist. Über HDMI darf eine App das
+nicht senden:
 
-- `TvAwake.kt` ruft 4 Minuten nach der letzten Taste oder dem Ende der Wiedergabe
-  (Pause, auch per Sprache) und dann immer wieder `POST /fernseher` auf Port 8098
-  auf; klappt es nicht, noch zweimal nach je 20 s. Nicht während ein Video läuft
-  und nicht, wenn der Fernseher aus ist.
+- `TvAwake.kt` ruft ab 9:55 min nach der letzten Taste oder dem Ende der Wiedergabe
+  (Pause, auch per Sprache) 50 s lang alle 5 s `POST /fernseher` auf Port 8098 auf,
+  dann wieder alle 10 min, dazwischen einmal je Minute. Nicht während ein Video
+  läuft und nicht, wenn der Fernseher aus ist.
 - `startzeiten.py` ruft den Webhook in Home Assistant auf, dessen Adresse in
   `programme/fernseher.txt` steht (nur auf dem Server). Die Automation dort schickt
   `remote.send_command` mit `PowerOn`, aber nur, wenn der Fernseher an ist.
