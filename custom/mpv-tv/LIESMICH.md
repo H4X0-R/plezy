@@ -3,9 +3,9 @@
 `android/app/src/main/jniLibs/*/libmpv.so` ist die libmpv aus
 [edde746/mpv-build](https://github.com/edde746/mpv-build) (Commit
 `a788e5899c3ca14189d3dadbc3377becc0d0b590`, AAR siehe `aar.txt`) plus
-`bild-vor-ton.patch` und `untertitel-wechsel.patch`. Alles andere (FFmpeg, libplayer, libc++) kommt weiter aus
+`bild-vor-ton.patch`, `untertitel-wechsel.patch` und `ton-wechsel.patch`. Alles andere (FFmpeg, libplayer, libc++) kommt weiter aus
 dem AAR. Android mit x86_64 behält das Original. Das Handy
-nutzt nur `untertitel-wechsel.patch`: `audio-open-async` bleibt dort auf `no`.
+nutzt nur die beiden letzten: `audio-open-async` bleibt dort auf `no`.
 
 ## Was `bild-vor-ton.patch` macht
 
@@ -46,7 +46,22 @@ Gemessen mit 20-Mbit/s-Film über 40 Mbit/s: 7,2 s Standbild vorher, jetzt keins
 Ist der Puffer fast leer und die Leitung kaum schneller als der Film, puffert es
 weiterhin, aber kürzer.
 
-Der PC hat dieselbe Änderung, siehe `../mpv-windows/LIESMICH.md`.
+## Was `ton-wechsel.patch` macht
+
+Dasselbe für die Tonspur: Die alte Sprache spielt weiter, die neue wird im
+Hintergrund gelesen. Sobald 1,5 s davon da sind, schaltet der Player um. `aid`
+und `track-list` nennen sofort die gewählte Spur. Wer währenddessen spult,
+bekommt an der neuen Stelle gleich die neue Sprache; wer noch einmal umschaltet,
+bricht das Lesen der vorigen ab. Ohne laufenden Ton (aus, Start, Ende der Datei)
+wechselt es wie im Original. Im mpv-Protokoll: „preload track …“ und „switching
+to the audio that was read in the background“.
+
+Gemessen mit 20-Mbit/s-Film über 40 und 100 Mbit/s: 2,2 bis 3,6 s Standbild
+vorher, jetzt keins; die neue Sprache kommt nach 6 und 1,6 s. Muss der Tonausgang
+für ein anderes Format neu öffnen, fehlt rund eine halbe Sekunde Ton, am
+Fernseher läuft das Bild dabei weiter (`audio-open-async`).
+
+Der PC hat beide Änderungen, siehe `../mpv-windows/LIESMICH.md`.
 
 ## Neu bauen (bei neuem mpv-build-Stand)
 
@@ -55,7 +70,7 @@ Unter Linux mit NDK r29:
 1. mpv-build auf dem Commit aus `mpv-build.lock.json` holen,
    `platforms/android/download.sh` ausführen.
 2. In `platforms/android/deps/mpv`: `patch -p1 < bild-vor-ton.patch`,
-   dann `patch -p1 < untertitel-wechsel.patch`.
+   dann `untertitel-wechsel.patch` und `ton-wechsel.patch` genauso.
 3. `platforms/android/build.sh --arch armv7l mpv` und `--arch arm64 mpv`
    (ohne `-n` mit allen Abhängigkeiten).
 4. `llvm-strip --strip-unneeded` auf `prefix/<abi>/lib/libmpv.so`, Ergebnis nach

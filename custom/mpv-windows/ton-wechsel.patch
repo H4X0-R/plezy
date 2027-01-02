@@ -1,0 +1,380 @@
+diff --git a/demux/demux.c b/demux/demux.c
+index 137d57a..a8a084f 100644
+--- a/demux/demux.c
++++ b/demux/demux.c
+@@ -381,6 +381,8 @@ struct demux_stream {
+     bool eager;             // try to keep at least 1 packet queued
+                             // if false, this stream is disabled, or passively
+                             // read (like subtitles)
++    bool preloading;        // selected audio that nothing plays yet: it is read
++                            // in the background, like a new subtitle
+     bool still_image;       // stream consists of multiple sparse still images
+     bool refreshing;        // finding old position after track switches
+     bool eof;               // end of demuxed stream? (true if no more packets)
+@@ -884,7 +886,8 @@ static void update_stream_selection_state(struct demux_internal *in,
+         struct demux_stream *s = in->streams[n]->ds;
+ 
+         s->still_image = s->sh->still_image;
+-        s->eager = s->selected && !s->sh->attached_picture;
++        s->preloading &= s->selected;
++        s->eager = s->selected && !s->sh->attached_picture && !s->preloading;
+         if (s->eager && !s->still_image)
+             any_av_streams |= s->type != STREAM_SUB;
+         any_streams |= s->selected;
+@@ -3982,14 +3985,16 @@ static void initiate_refresh_seek(struct demux_internal *in,
+ 
+         // For a subtitle the other streams can keep their packets. They only
+         // need to skip what they have, up to the end of their queues.
+-        bool keep = stream->type == STREAM_SUB && !stream->eager &&
+-                    in->threading && !in->back_demuxing &&
++        bool keep = (stream->type == STREAM_SUB || stream->preloading) &&
++                    !stream->eager && in->threading && !in->back_demuxing &&
+                     play_ts != MP_NOPTS_VALUE;
+         for (int n = 0; n < in->num_streams; n++) {
+             struct demux_stream *ds = in->streams[n]->ds;
+             if (ds->selected && ds->eager)
+                 keep &= !!ds->queue->tail;
+         }
++        if (stream->preloading && !keep)
++            return;
+ 
+         for (int n = 0; n < in->num_streams; n++) {
+             struct demux_stream *ds = in->streams[n]->ds;
+@@ -4027,7 +4032,16 @@ static void initiate_refresh_seek(struct demux_internal *in,
+ 
+         if (keep) {
+             // All of it has to be read again before the others get anything new.
+-            start_ts = MPMAX(start_ts, play_ts - 3.0);
++            // Subtitles can have begun long ago, audio is next to the video.
++            double back = stream->preloading ? 0 : 3.0;
++            start_ts = MPMAX(start_ts, play_ts - back);
++            // Another one may still be read in the background: no gap in it.
++            for (int n = 0; n < in->num_streams; n++) {
++                struct demux_stream *ds = in->streams[n]->ds;
++                if (ds != stream && ds->selected && !ds->eager &&
++                    ds->refreshing && ds->queue->tail)
++                    start_ts = MP_PTS_MIN(start_ts, ds->queue->last_ts);
++            }
+         }
+ 
+         start_ts -= 1.0; // small offset to get correct overlap
+@@ -4108,6 +4122,90 @@ void demuxer_select_track(struct demuxer *demuxer, struct sh_stream *stream,
+     mp_mutex_unlock(&in->lock);
+ }
+ 
++// Select an audio track that is to replace the one playing, and read it in the
++// background. Nothing else changes for now. Returns false if that is impossible;
++// then the track is not selected.
++bool demuxer_preload_track(struct demuxer *demuxer, struct sh_stream *stream,
++                           double ref_pts)
++{
++    struct demux_internal *in = demuxer->in;
++    struct demux_stream *ds = stream->ds;
++    bool ok = false;
++    mp_mutex_lock(&in->lock);
++    if (!ds->selected && ds->type == STREAM_AUDIO && in->threading &&
++        !in->seeking)
++    {
++        ds->selected = ds->preloading = true;
++        update_stream_selection_state(in, ds);
++        bool was = in->sub_refresh;
++        in->sub_refresh = false;
++        refresh_track(in, stream, ref_pts);
++        ok = in->sub_refresh;
++        if (ok) {
++            MP_VERBOSE(in, "preload track %d\n", stream->index);
++            in->tracks_switched = true;
++            mp_cond_signal(&in->wakeup);
++        } else {
++            in->sub_refresh = was;
++            ds->selected = false;
++            update_stream_selection_state(in, ds);
++        }
++    }
++    mp_mutex_unlock(&in->lock);
++    return ok;
++}
++
++// Whether the track has been read up to pts, or as far as it goes for now.
++bool demux_preload_has(struct sh_stream *stream, double pts)
++{
++    struct demux_stream *ds = stream->ds;
++    struct demux_internal *in = ds->in;
++    mp_mutex_lock(&in->lock);
++    pts = MP_ADD_PTS(pts, -in->ts_offset);
++    bool res = !ds->preloading ||
++        (!in->seeking && in->seeking_in_progress == MP_NOPTS_VALUE &&
++         (!in->sub_refresh || in->eof ||
++          (ds->reader_head && ds->queue->last_ts != MP_NOPTS_VALUE &&
++           ds->queue->last_ts >= pts)));
++    mp_mutex_unlock(&in->lock);
++    return res;
++}
++
++// From now on the track is played, from about pts.
++void demux_preload_end(struct sh_stream *stream, double pts)
++{
++    struct demux_stream *ds = stream->ds;
++    struct demux_internal *in = ds->in;
++    mp_mutex_lock(&in->lock);
++    if (ds->preloading) {
++        pts = MP_ADD_PTS(pts, -in->ts_offset);
++        // What comes before would only be decoded to be thrown away.
++        struct demux_packet *start = ds->reader_head;
++        for (struct demux_packet *dp = start; dp && pts != MP_NOPTS_VALUE;
++             dp = dp->next)
++        {
++            double ts = MP_PTS_OR_DEF(dp->pts, dp->dts);
++            if (ts == MP_NOPTS_VALUE || ts > pts)
++                break;
++            if (dp->keyframe)
++                start = dp;
++        }
++        while (ds->reader_head != start)
++            advance_reader_head(ds);
++        ds->preloading = false;
++        ds->eager = true;
++        // lazy streams are at their end all the time
++        ds->eof &= in->eof;
++        ds->queue->is_eof &= in->eof;
++        for (int n = 0; n < in->num_ranges; n++)
++            update_seek_ranges(in->ranges[n]);
++        in->reading = true;
++        wakeup_ds(ds);
++        mp_cond_signal(&in->wakeup);
++    }
++    mp_mutex_unlock(&in->lock);
++}
++
+ // Whether a newly selected subtitle is still being read in the background.
+ bool demux_is_sub_refreshing(struct sh_stream *stream)
+ {
+diff --git a/demux/demux.h b/demux/demux.h
+index daa3abf..f3bb93b 100644
+--- a/demux/demux.h
++++ b/demux/demux.h
+@@ -333,6 +333,10 @@ void demux_block_reading(struct demuxer *demuxer, bool block);
+ void demuxer_select_track(struct demuxer *demuxer, struct sh_stream *stream,
+                           double ref_pts, bool selected);
+ bool demux_is_sub_refreshing(struct sh_stream *stream);
++bool demuxer_preload_track(struct demuxer *demuxer, struct sh_stream *stream,
++                           double ref_pts);
++bool demux_preload_has(struct sh_stream *stream, double pts);
++void demux_preload_end(struct sh_stream *stream, double pts);
+ void demuxer_refresh_track(struct demuxer *demuxer, struct sh_stream *stream,
+                            double ref_pts);
+ 
+diff --git a/player/command.c b/player/command.c
+index 3344e51..d8e867c 100644
+--- a/player/command.c
++++ b/player/command.c
+@@ -1968,6 +1968,8 @@ static int mp_property_switch_track(void *ctx, struct m_property *prop,
+     enum stream_type type = def[1];
+ 
+     struct track *track = mpctx->current_track[order][type];
++    if (order == 0 && type == STREAM_AUDIO && mpctx->audio_preload)
++        track = mpctx->audio_preload; // what was asked for
+ 
+     switch (action) {
+     case M_PROPERTY_GET:
+@@ -1998,7 +2000,8 @@ static int mp_property_switch_track(void *ctx, struct m_property *prop,
+             do {
+                 track = track_next(mpctx, type, sarg->inc >= 0 ? +1 : -1, track);
+                 mp_switch_track_n(mpctx, order, type, track, FLAG_MARK_SELECTION);
+-            } while (mpctx->current_track[order][type] != track);
++            } while (mpctx->current_track[order][type] != track &&
++                     !(track && track == mpctx->audio_preload));
+             print_track_list(mpctx, "Track switched:");
+         } else {
+             // Simply cycle between "no" and "auto". It's possible that this does
+@@ -2041,7 +2044,11 @@ static int get_track_entry(int item, int action, void *arg, void *ctx)
+         par = p.par_w / (double) p.par_h;
+ 
+     int order = -1;
+-    if (track->selected) {
++    bool selected = track->selected;
++    if (mpctx->audio_preload && track->type == STREAM_AUDIO) {
++        selected = track == mpctx->audio_preload; // what was asked for
++        order = selected ? 0 : -1;
++    } else if (track->selected) {
+         for (int i = 0; i < num_ptracks[track->type]; i++) {
+             if (mpctx->current_track[i][track->type] == track) {
+                 order = i;
+@@ -2071,7 +2078,7 @@ static int get_track_entry(int item, int action, void *arg, void *ctx)
+         {"visual-impaired",  SUB_PROP_BOOL(track->visual_impaired_track)},
+         {"hearing-impaired", SUB_PROP_BOOL(track->hearing_impaired_track)},
+         {"external",    SUB_PROP_BOOL(track->is_external)},
+-        {"selected",    SUB_PROP_BOOL(track->selected)},
++        {"selected",    SUB_PROP_BOOL(selected)},
+         {"main-selection", SUB_PROP_INT(order), .unavailable = order < 0},
+         {"external-filename", SUB_PROP_STR(track->external_filename),
+                         .unavailable = !track->external_filename},
+diff --git a/player/core.h b/player/core.h
+index c3e0816..5792689 100644
+--- a/player/core.h
++++ b/player/core.h
+@@ -324,6 +324,9 @@ typedef struct MPContext {
+     struct ao *ao;
+     struct mp_aframe *ao_filter_fmt; // for weak gapless audio check
+     struct ao_chain *ao_chain;
++    // The audio track that replaces the current one once enough of it is read.
++    // It is selected in the demuxer, but not in track->selected.
++    struct track *audio_preload;
+ 
+     struct vo_chain *vo_chain;
+ 
+@@ -538,6 +541,8 @@ void mark_track_selection(struct MPContext *mpctx, int order,
+ #define FLAG_MARK_SELECTION 1
+ void mp_switch_track(struct MPContext *mpctx, enum stream_type type,
+                      struct track *track, int flags);
++void handle_audio_preload(struct MPContext *mpctx);
++void audio_preload_end(struct MPContext *mpctx);
+ void mp_switch_track_n(struct MPContext *mpctx, int order,
+                        enum stream_type type, struct track *track, int flags);
+ void mp_deselect_track(struct MPContext *mpctx, struct track *track);
+diff --git a/player/loadfile.c b/player/loadfile.c
+index ec39a68..ba788b8 100644
+--- a/player/loadfile.c
++++ b/player/loadfile.c
+@@ -192,6 +192,7 @@ static void kill_demuxers_reentrant(struct MPContext *mpctx,
+ 
+ static void uninit_demuxer(struct MPContext *mpctx)
+ {
++    mpctx->audio_preload = NULL;
+     for (int t = 0; t < STREAM_TYPE_COUNT; t++) {
+         for (int r = 0; r < num_ptracks[t]; r++)
+             mpctx->current_track[r][t] = NULL;
+@@ -665,6 +666,9 @@ static void check_previous_track_selection(struct MPContext *mpctx)
+     talloc_free(h);
+ }
+ 
++static void switch_track(struct MPContext *mpctx, int order, enum stream_type type,
++                         struct track *track, int flags);
++
+ // Update the matching track selection user option to the given value.
+ void mark_track_selection(struct MPContext *mpctx, int order,
+                           enum stream_type type, int value)
+@@ -675,8 +679,93 @@ void mark_track_selection(struct MPContext *mpctx, int order,
+                                    &mpctx->opts->stream_id[order][type]);
+ }
+ 
++// How much of the new audio has to be there before the old one stops.
++#define AUDIO_PRELOAD_SECS 1.5
++
++static void audio_preload_cancel(struct MPContext *mpctx)
++{
++    struct track *track = mpctx->audio_preload;
++    mpctx->audio_preload = NULL;
++    if (track)
++        demuxer_select_track(track->demuxer, track->stream, MP_NOPTS_VALUE, false);
++}
++
++// Let the current audio play on while the new track is read.
++static bool audio_preload_begin(struct MPContext *mpctx, struct track *track)
++{
++    struct track *current = mpctx->current_track[0][STREAM_AUDIO];
++    double pts = get_current_time(mpctx);
++    if (!current || !track || !track->stream || !current->stream ||
++        track->demuxer != current->demuxer || !mpctx->ao_chain ||
++        mpctx->audio_status != STATUS_PLAYING || !mpctx->restart_complete ||
++        !mpctx->vo_chain || mpctx->seek.type || mpctx->play_dir < 0 ||
++        pts == MP_NOPTS_VALUE)
++        return false;
++    if (!demuxer_preload_track(track->demuxer, track->stream,
++                               pts - mpctx->opts->audio_delay))
++        return false;
++    mpctx->audio_preload = track;
++    return true;
++}
++
++// Switch to the track that was read, whether all of it is there or not.
++void audio_preload_end(struct MPContext *mpctx)
++{
++    struct track *track = mpctx->audio_preload;
++    if (!track)
++        return;
++    double pts = get_current_time(mpctx);
++    if (pts != MP_NOPTS_VALUE)
++        pts -= mpctx->opts->audio_delay + 0.5;
++    demux_preload_end(track->stream, pts);
++    mpctx->audio_preload = NULL;
++    MP_VERBOSE(mpctx, "switching to the audio that was read in the background\n");
++    switch_track(mpctx, 0, STREAM_AUDIO, track, 0);
++}
++
++void handle_audio_preload(struct MPContext *mpctx)
++{
++    struct track *track = mpctx->audio_preload;
++    if (!track || mpctx->stop_play)
++        return;
++    double pts = get_current_time(mpctx);
++    if (pts != MP_NOPTS_VALUE)
++        pts += AUDIO_PRELOAD_SECS - mpctx->opts->audio_delay;
++    if (mpctx->audio_status == STATUS_PLAYING &&
++        !demux_preload_has(track->stream, pts))
++    {
++        mp_set_timeout(mpctx, 0.05);
++        return;
++    }
++    audio_preload_end(mpctx);
++}
++
+ void mp_switch_track_n(struct MPContext *mpctx, int order, enum stream_type type,
+                        struct track *track, int flags)
++{
++    if (order == 0 && type == STREAM_AUDIO && mpctx->demuxer) {
++        struct track *current = mpctx->current_track[0][type];
++        if (track && track == mpctx->audio_preload)
++            return; // on its way
++        bool cancelled = !!mpctx->audio_preload;
++        audio_preload_cancel(mpctx);
++        if (track && track != current && !track->selected && !track->sink &&
++            !(current && current->sink) && audio_preload_begin(mpctx, track))
++        {
++            if (flags & FLAG_MARK_SELECTION)
++                mark_track_selection(mpctx, order, type, track->user_tid);
++            mp_notify(mpctx, MP_EVENT_TRACK_SWITCHED, NULL);
++            mp_wakeup_core(mpctx);
++            return;
++        }
++        if (cancelled)
++            mp_notify(mpctx, MP_EVENT_TRACK_SWITCHED, NULL);
++    }
++    switch_track(mpctx, order, type, track, flags);
++}
++
++static void switch_track(struct MPContext *mpctx, int order, enum stream_type type,
++                         struct track *track, int flags)
+ {
+     mp_assert(!track || track->type == type);
+     mp_assert(type >= 0 && type < STREAM_TYPE_COUNT);
+@@ -797,6 +886,8 @@ bool mp_remove_track(struct MPContext *mpctx, struct track *track)
+     mp_deselect_track(mpctx, track);
+     if (track->selected)
+         return false;
++    if (track == mpctx->audio_preload)
++        audio_preload_cancel(mpctx);
+ 
+     struct demuxer *d = track->demuxer;
+ 
+diff --git a/player/playloop.c b/player/playloop.c
+index fa4bf44..1fd7290 100644
+--- a/player/playloop.c
++++ b/player/playloop.c
+@@ -303,6 +303,8 @@ static void mp_seek(MPContext *mpctx, struct seek_params seek)
+     if (!mpctx->demuxer || !seek.type || seek.amount == MP_NOPTS_VALUE)
+         return;
+ 
++    audio_preload_end(mpctx); // the seek starts it anew anyway
++
+     if (seek.type == MPSEEK_CHAPTER) {
+         mpctx->last_chapter_flag = false;
+         seek.type = MPSEEK_ABSOLUTE;
+@@ -1279,6 +1281,7 @@ void run_playloop(struct MPContext *mpctx)
+     if (mpctx->lavfi && mp_filter_has_failed(mpctx->lavfi))
+         mpctx->stop_play = AT_END_OF_FILE;
+ 
++    handle_audio_preload(mpctx);
+     fill_audio_out_buffers(mpctx);
+     write_video(mpctx);
+ 

@@ -547,8 +547,9 @@ Fernseher.
   an die Startzeiten („Start fehlgeschlagen“), samt Player-Protokoll.
 
 Derselbe Kern wechselt den Untertitel, ohne dass der Film steht: Er liest die neuen
-im Hintergrund nach, bis dahin fehlt kurz der Untertitel. Das Handy hat denselben
-Kern, der PC einen eigenen mit derselben Änderung (`custom/mpv-windows`).
+im Hintergrund nach, bis dahin fehlt kurz der Untertitel. Bei der Sprache ebenso: Die
+alte läuft weiter, bis von der neuen genug da ist. Das Handy hat denselben
+Kern, der PC einen eigenen mit denselben Änderungen (`custom/mpv-windows`).
 
 ## Besetzung unter der Zeitleiste
 

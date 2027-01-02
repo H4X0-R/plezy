@@ -23,10 +23,10 @@ string(JSON MPV_SHA256 GET "${MPV_LOCK}" artifacts windows assets "${MPV_ARCH}" 
 set(MPV_URL "${MPV_ASSET_BASE}/${MPV_ASSET}")
 
 # Custom fork: the same libmpv plus custom/mpv-tv/untertitel-wechsel.patch
-# (switching subtitles does not stop the film), see custom/mpv-windows.
+# (switching subtitles or audio does not stop the film), see custom/mpv-windows.
 if(MPV_ARCH STREQUAL "x86_64")
   set(MPV_URL "${CMAKE_CURRENT_SOURCE_DIR}/../custom/mpv-windows/libmpv-windows-x86_64.zip")
-  set(MPV_SHA256 "f6f88b857eb1964bc0835a864e7c8e917f75cc02d97bbff408d07ba023e71540")
+  set(MPV_SHA256 "36f0a9ded90fdf0997d219b2009e66042591611d9e9b7853e0229ee60fd680a8")
 endif()
 
 # Plain zips extract with CMake's built-in libarchive on every host arch, so
